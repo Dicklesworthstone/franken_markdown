@@ -49,6 +49,18 @@ MIME type, owned bytes, original source byte length, asset counts and diagnostic
 
 ## Fidelity and options
 
+All four formats accept an export-only `appearance` preset: `"auto"`, `"light"`,
+`"dark"`, `"charcoal"`, `"high-contrast-light"` or `"high-contrast-dark"`.
+Fixed selections override the viewer's automatic dark mode. Auto keeps the
+existing policy (deterministic light for PDF/SVG); omission preserves legacy
+output. This changes the native publication without changing Canvas colors,
+the source/layout token, or session typography. Each target in a publication
+may select its own palette. The adapter captures the option before rendering
+or worker queueing and checks `result.appearance` against that captured value.
+Explicit selection, including auto, requires matching rebuilt WASM and worker
+packages; missing or conflicting acknowledgments fail with
+`UNSUPPORTED_WASM_PACKAGE`. The same option and receipt apply to `verifyPdf`.
+
 Every publication inherits the session's immutable authoring `profile`, when
 selected at creation. HTML, PDF, EPUB and SVG all receive that same grammar;
 single and batch results report it as `result.profile`. Preview and publication

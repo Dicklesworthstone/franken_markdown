@@ -4,7 +4,7 @@ import { FlowWorkerError, OwnedWorkerRpc, serveOwnedWorker, workerLimits } from 
 
 import { normalizePdfPage } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { analysisAuthoringProfileReceipt, authoringProfileReceipt, isPdfPaginationError, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { analysisAuthoringProfileReceipt, appearanceReceipt, authoringProfileReceipt, normalizeAppearance, isPdfPaginationError, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 
 export { FlowWorkerError } from "./worker_transport.mjs";
 export const DOCUMENT_SOURCE_LIMIT = 4 * 1024 * 1024;
@@ -17,13 +17,13 @@ const FORMATS = Object.freeze({
   epub: ["renderEpub", "application/epub+zip", "epub"],
   "interactive-html": ["renderInteractiveHtml", "text/html; charset=utf-8", "html"],
 });
-const SHARED = ["font", "darkMode", "fontScale", "typeSize"];
+const SHARED = ["font", "darkMode", "appearance", "fontScale", "typeSize"];
 const SETTINGS = {
   html: [...SHARED, "profile", "title", "author", "customCss", "allowRawHtml", "lang", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat", "fontEmbedding"],
   pdf: [...SHARED, "profile", "title", "author", "metadataEpochSeconds", "allowRawHtml", "codeLineNumbers", "pageNumbers", "baseFontSize", "headingScale", "tableFontSize", "lang", "toc", "tocDepth", "fitToPages", "microtype", "microtypeProtrusion", "typography", "optimalPagination", "strictPagination", "footnoteBacklinks", "splitFootnotes", "pdfImages", "fontAssets", "page", "running", "baselineGridPt", "pdfA", "pdfAStrict"],
   svg: [...SHARED, "profile", "maxWidthPt", "pdfImages", "fontAssets", "toc", "tocDepth"],
   epub: [...SHARED, "profile", "title", "author", "lang", "customCss", "toc", "tocDepth", "pdfImages", "fontAssets", "fontEmbedding"],
-  "interactive-html": [...SHARED, "profile", "title", "lang", "customCss", "allowRawHtml", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat"],
+  "interactive-html": [...SHARED.filter(key => key !== "appearance"), "profile", "title", "lang", "customCss", "allowRawHtml", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat"],
 };
 const SLOTS = ["body-regular", "body-bold", "body-italic", "body-bold-italic", "mono-regular"];
 const fail = (code, message) => { throw new FlowWorkerError(code, message); };
@@ -115,6 +115,10 @@ function normalize(format, source, options, knownSourceLength) {
   const out = record(options, SETTINGS[format], "render option");
   if (out.profile !== undefined) {
     try { out.profile = normalizeAuthoringProfile(out.profile); }
+    catch (error) { fail(error.code, error.message); }
+  }
+  if (out.appearance !== undefined) {
+    try { out.appearance = normalizeAppearance(out.appearance); }
     catch (error) { fail(error.code, error.message); }
   }
   if (out.fontEmbedding !== undefined) {
@@ -223,10 +227,11 @@ function verificationEnvelope(value, max, expected) {
   return value;
 }
 
-function verificationReport(report, profile, code) {
+function verificationReport(report, profile, code, appearance) {
   try {
     validatePdfVerificationReport(report, code);
     authoringProfileReceipt(report, profile, code);
+    appearanceReceipt(report, appearance, code);
   } catch (error) { fail(error.code ?? code, error.message); }
   return report;
 }
@@ -236,7 +241,7 @@ function verificationHelpers(value, max, expected) {
   let report;
   try { report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(value.json)); }
   catch { fail("WORKER_PROTOCOL_ERROR", "invalid PDF verification JSON"); }
-  return Object.freeze(verificationReport(report, expected.profile, "WORKER_PROTOCOL_ERROR"));
+  return Object.freeze(verificationReport(report, expected.profile, "WORKER_PROTOCOL_ERROR", expected.appearance));
 }
 function renderProfile(value, expected, code = "WORKER_PROTOCOL_ERROR") {
   // Without a captured request, validate the receipt's shape only. Every native
@@ -244,7 +249,9 @@ function renderProfile(value, expected, code = "WORKER_PROTOCOL_ERROR") {
   // including omission; a worker may never invent or drop a selected dialect.
   const profile = expected === undefined
     ? Object.getOwnPropertyDescriptor(value, "profile")?.value : expected.profile;
-  try { return authoringProfileReceipt(value, profile, code); }
+  const appearance = expected === undefined
+    ? Object.getOwnPropertyDescriptor(value, "appearance")?.value : expected.appearance;
+  try { return { ...authoringProfileReceipt(value, profile, code), ...appearanceReceipt(value, appearance, code) }; }
   catch (error) { fail(error.code, error.message); }
 }
 function result(value, format, max, expectedLength, expectedPolicy, profileCode) {
@@ -513,13 +520,14 @@ async function verifyInWorker(engine, input, max) {
   if (typeof engine?.verifyPdf !== "function")
     fail("UNSUPPORTED_WASM_PACKAGE", "Configured PDF verification requires matching renderer and WASM bindings");
   const report = verificationReport(await engine.verifyPdf(input.source, input.options),
-    input.options.profile, "UNSUPPORTED_WASM_PACKAGE");
+    input.options.profile, "UNSUPPORTED_WASM_PACKAGE", input.options.appearance);
   const jsonText = JSON.stringify(report);
   text(jsonText, Math.min(PDF_VERIFICATION_REPORT_LIMIT, max), "PDF verification report");
   const json = new TextEncoder().encode(jsonText);
   const value = { format: "pdf-verification", sourceLength: input.sourceLength,
-    ...(input.options.profile === undefined ? {} : { profile: input.options.profile }), json };
-  verificationEnvelope(value, max, { sourceLength: input.sourceLength, profile: input.options.profile });
+    ...(input.options.profile === undefined ? {} : { profile: input.options.profile }),
+    ...appearanceReceipt(report, input.options.appearance), json };
+  verificationEnvelope(value, max, { sourceLength: input.sourceLength, profile: input.options.profile, appearance: input.options.appearance });
   return { state: null, value, transfer: [json.buffer] };
 }
 
@@ -586,10 +594,10 @@ export function createWorkerRenderer(options = {}) {
       }
       const expected = format === "compare"
         ? { oldSourceLength: input.oldSourceLength, newSourceLength: input.newSourceLength, profile: input.options.profile }
-        : format === "verify" ? { sourceLength: input.sourceLength, profile: input.options.profile }
+        : format === "verify" ? { sourceLength: input.sourceLength, profile: input.options.profile, appearance: input.options.appearance }
         : format === "publish" ? { sourceLength: input.sourceLength, formats: input.targets.map(target => target.format),
           policies: input.targets.map(target => ({
-            ...normalizePdfArchival(target.options.pdfA, target.options.pdfAStrict), profile: target.options.profile,
+            ...normalizePdfArchival(target.options.pdfA, target.options.pdfAStrict), profile: target.options.profile, appearance: target.options.appearance,
           })) }
         : input.sourceLength;
       return rpc.request(format, input.charge, () => initialPayload ?? prepare(), controls).then(value => {

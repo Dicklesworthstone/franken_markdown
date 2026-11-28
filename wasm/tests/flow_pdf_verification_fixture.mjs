@@ -39,6 +39,7 @@ export function createVerificationFixture(configuration = {}, source = "\ufeff# 
   const render = async (markdown, options) => {
     calls.push({ operation: "pdf", markdown, options }); await pause();
     return { format: "pdf", mimeType: "application/pdf", diagnostics: [],
+      ...(options.appearance === undefined ? {} : { appearance: options.appearance }),
       bytes: new TextEncoder().encode("%PDF-fixture"), ...(options.profile === undefined ? {} : { profile: options.profile }) };
   };
   const verifyPdf = async (markdown, options) => {
@@ -52,6 +53,7 @@ export function createVerificationFixture(configuration = {}, source = "\ufeff# 
       findings: [{ code: "fixture.finding", detail: "native detail \n \"é中😀\"" }],
       pages: [{ number: 1, runs: [{ text: markdown, x: 72, y: 700, size: 11, kind: "body" }] }],
       ...(options.profile === undefined ? {} : { profile: options.profile }),
+      ...(options.appearance === undefined ? {} : { appearance: options.appearance }),
       // Additive native report fields must survive transport unchanged.
       probe: { title: options.title ?? null, page: options.page ?? null, running: options.running ?? null,
         typography: options.typography ?? null, strictPagination: options.strictPagination ?? null,
@@ -60,6 +62,7 @@ export function createVerificationFixture(configuration = {}, source = "\ufeff# 
     state.report = report;
     if (configuration.reportFault === "page-count") report.page_count = 2;
     if (configuration.reportFault === "profile") delete report.profile;
+    if (configuration.reportFault === "appearance") delete report.appearance;
     return report;
   };
   const api = withFlowExports(session, {

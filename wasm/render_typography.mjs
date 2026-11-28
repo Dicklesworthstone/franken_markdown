@@ -13,6 +13,28 @@ export function normalizeAuthoringProfile(value) {
   return value;
 }
 
+/** Shared built-in palette selection. Explicit auto remains a request, so an
+ * older package cannot silently treat an unsupported preset as omission. */
+export function normalizeAppearance(value) {
+  if (value === undefined) return undefined;
+  if (!["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"].includes(value))
+    invalid("appearance must be auto, light, dark, charcoal, high-contrast-light or high-contrast-dark");
+  return value;
+}
+
+/** Checked bindings acknowledge the selected palette additively. A mixed older
+ * facade or worker must not publish bytes that ignored an explicit selection. */
+export function appearanceReceipt(report, expected, code = "UNSUPPORTED_WASM_PACKAGE") {
+  const field = report && typeof report === "object"
+    ? Object.getOwnPropertyDescriptor(report, "appearance") : undefined;
+  const appearance = field?.value;
+  let valid = false;
+  try { valid = normalizeAppearance(appearance) === expected; } catch { /* Invalid receipt. */ }
+  if ((field && !Object.hasOwn(field, "value")) || !valid)
+    throw Object.assign(new Error("Document output did not acknowledge the requested appearance; rebuild matching renderer and worker packages"), { code });
+  return appearance === undefined ? {} : { appearance };
+}
+
 /** Source analysis accepts a grammar choice, without publication/resource grants. */
 export function normalizeAnalysisOptions(value = {}) {
   if (!value || typeof value !== "object" || Array.isArray(value)
@@ -47,7 +69,7 @@ export const analysisAuthoringProfileReceipt = authoringProfileReceipt;
 /** Full layout verification accepts the PDF export controls, without granting
  * archival certification or accepting settings for another output format. */
 const PDF_VERIFICATION_KEYS = [
-  "profile", "font", "darkMode", "fontScale", "typeSize", "title", "author",
+  "profile", "appearance", "font", "darkMode", "fontScale", "typeSize", "title", "author",
   "metadataEpochSeconds", "allowRawHtml", "codeLineNumbers", "pageNumbers",
   "baseFontSize", "headingScale", "tableFontSize", "lang", "toc", "tocDepth",
   "fitToPages", "microtype", "microtypeProtrusion", "typography",
@@ -72,6 +94,7 @@ function verificationRecord(value, keys, label) {
 export function normalizePdfVerificationOptions(value = {}) {
   const out = verificationRecord(value, PDF_VERIFICATION_KEYS, "PDF verification option");
   if (out.profile !== undefined) out.profile = normalizeAuthoringProfile(out.profile);
+  if (out.appearance !== undefined) out.appearance = normalizeAppearance(out.appearance);
   for (const [key, value] of Object.entries(out)) {
     if (["allowRawHtml", "codeLineNumbers", "pageNumbers", "toc", "microtypeProtrusion",
       "optimalPagination", "strictPagination", "footnoteBacklinks", "splitFootnotes"].includes(key)) {

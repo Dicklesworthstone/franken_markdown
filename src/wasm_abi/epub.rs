@@ -158,6 +158,67 @@ pub fn render_epub_configured_metadata(
     authoring_profile: Option<String>,
     author: Option<String>,
 ) -> Result<FmdRenderResult, JsValue> {
+    render_epub_configured_appearance(
+        markdown,
+        font,
+        dark_mode,
+        title,
+        lang,
+        font_scale,
+        custom_css,
+        toc,
+        toc_depth,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        font_embedding,
+        authoring_profile,
+        author,
+        None,
+    )
+}
+
+/// Render EPUB with a selected shared appearance and full publication options.
+///
+/// The final selector uses the same built-in palettes as native rendering.
+/// Omission preserves the prior binding's output and all existing arguments.
+///
+/// # Errors
+/// Rejects unknown appearance names before parsing or loading resources, and
+/// retains the existing option, resource and rendering errors.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderEpubConfiguredAppearance)]
+pub fn render_epub_configured_appearance(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    lang: Option<String>,
+    font_scale: Option<f64>,
+    custom_css: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    font_embedding: Option<String>,
+    authoring_profile: Option<String>,
+    author: Option<String>,
+    appearance: Option<String>,
+) -> Result<FmdRenderResult, JsValue> {
+    let appearance = super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     if author.as_ref().is_some_and(|value| value.len() > 64 * 1024) {
         return Err(JsValue::from_str("EPUB author exceeds 64 KiB"));
     }
@@ -179,6 +240,7 @@ pub fn render_epub_configured_metadata(
     )
     .map_err(JsValue::from_str)?;
     let mut options = options_with_font_and_dark_mode(font, dark_mode)?;
+    super::apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
     options.font_embedding = font_embedding
         .as_deref()

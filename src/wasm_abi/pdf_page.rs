@@ -12,7 +12,7 @@ use crate::PageStyle;
 use crate::wasm;
 
 mod archival;
-pub use archival::render_pdf_configured_profiled;
+pub use archival::{render_pdf_configured_appearance, render_pdf_configured_profiled};
 mod book_advanced;
 mod book_sources;
 mod grid;
@@ -23,7 +23,7 @@ pub use grid::{
     render_book_pdf_configured_grid, render_book_pdf_configured_profiled,
     render_pdf_configured_grid,
 };
-pub use verify::verify_pdf_configured;
+pub use verify::{verify_pdf_configured, verify_pdf_configured_appearance};
 
 /// Render using the ordinary PDF engine with explicit paper and margins.
 ///

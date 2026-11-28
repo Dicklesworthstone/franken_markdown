@@ -131,6 +131,8 @@ installFlowWorker(endpoint, async (source, options) => {
     }
     return {
       format,
+      ...(settings.appearance === undefined || workerData?.appearanceReceipt === "missing" ? {}
+        : { appearance: workerData?.appearanceReceipt === "wrong" ? "light" : settings.appearance }),
       mimeType: format === "html" ? "text/html; charset=utf-8" : format === "epub" ? "application/epub+zip"
         : format === "svg" ? "image/svg+xml" : "application/pdf",
       diagnostics: [],
@@ -138,6 +140,7 @@ installFlowWorker(endpoint, async (source, options) => {
         JSON.stringify({
           markdown,
           font: settings.font,
+          appearance: settings.appearance,
           title: settings.title,
           author: settings.author,
           customCss: settings.customCss,

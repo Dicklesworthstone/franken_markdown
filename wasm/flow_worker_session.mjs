@@ -329,7 +329,7 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
           ? [normalized[0], snapshotDeltas.baseId] : normalized;
         const validate = method === "verifyPdf" ? (value, result) => {
           const next = acknowledgedState(value), expected = normalized[1];
-          const decoded = decodeFlowPdfVerification(result, expected, normalized[0].maxOutputBytes, initial[1].profile);
+          const decoded = decodeFlowPdfVerification(result, expected, normalized[0].maxOutputBytes, initial[1].profile, normalized[0].appearance);
           if (next.token.revision !== expected.revision || next.token.layoutRevision !== expected.layoutRevision
               || decoded.font !== initial[1].font
               || Object.keys(next.layout).some(key => next.layout[key] !== state.layout[key]))
@@ -714,7 +714,7 @@ export function installFlowWorker(endpoint, createSession) {
       if (method === "verifyPdf") {
         if (state.token.revision !== normalized[1].revision || state.token.layoutRevision !== normalized[1].layoutRevision)
           throw new FlowWorkerError("INVALID_WASM_RESPONSE", "verification result mismatched the current session");
-        value = encodeFlowPdfVerification(value, normalized[1], normalized[0].maxOutputBytes, profile);
+        value = encodeFlowPdfVerification(value, normalized[1], normalized[0].maxOutputBytes, profile, normalized[0].appearance);
         transfer = [value.json.buffer];
       } else if (method === "exportDocument") {
         validateFlowProfile(value, profile);

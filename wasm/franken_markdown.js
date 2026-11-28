@@ -1,6 +1,6 @@
 import { pdfPageGeometry } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { normalizeAnalysisOptions, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { normalizeAnalysisOptions, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import * as wasmBindings from "./pkg/franken_markdown.js";
 import initWasm, {
   renderEpubConfigured,
@@ -169,12 +169,17 @@ export async function extractFontCollectionFace(bytes, faceIndex = 0) {
 }
 
 export async function renderHtml(markdown, options = {}) {
+  const appearance = normalizeAppearance(options.appearance);
   const profile = normalizeAuthoringProfile(options.profile);
-  const render = profile === undefined ? renderHtmlConfiguredAdvanced
+  const render = appearance !== undefined
+    ? requireBrowserBinding("renderHtmlConfiguredAppearance", "HTML appearance presets")
+    : profile === undefined ? renderHtmlConfiguredAdvanced
     : requireBrowserBinding("renderHtmlConfiguredProfiled", "Markdown authoring profiles");
+  if (appearance !== undefined) requireBindingArguments(render, 24, "HTML appearance presets");
   if (profile !== undefined) requireBindingArguments(render, 22, "Markdown authoring profiles");
   const author = htmlAuthorOption(options.author);
   const metadataBinding = () => {
+    if (appearance !== undefined) return render;
     const binding = requireBrowserBinding("renderHtmlConfiguredMetadata", "HTML author metadata");
     requireBindingArguments(binding, 23, "HTML author metadata");
     return binding;
@@ -239,6 +244,13 @@ export async function renderHtml(markdown, options = {}) {
   await init();
   applySourceMetadata(args, { title: 3, author: 22, lang: 16, toc: 17, tocDepth: 18 }, toc === undefined);
   args[22] = htmlAuthorOption(args[22]);
+  if (appearance !== undefined) {
+    args[19] = htmlFontFormat;
+    args[20] = fontEmbedding;
+    args[21] = profile;
+    args[23] = appearance;
+    return normalizeResult(render(...args), profile, appearance);
+  }
   if (args[22] !== undefined && args[22] !== "") {
     args[19] = htmlFontFormat;
     args[20] = fontEmbedding;
@@ -253,6 +265,7 @@ export async function renderHtml(markdown, options = {}) {
 
 export async function renderPdf(markdown, options = {}) {
   // Admit and capture geometry before initializing WASM or copying assets.
+  const appearance = normalizeAppearance(options.appearance);
   const profile = normalizeAuthoringProfile(options.profile);
   const archival = normalizePdfArchival(options.pdfA, options.pdfAStrict);
   const baselineGridPt = normalizeBaselineGridPt(options.baselineGridPt);
@@ -260,7 +273,9 @@ export async function renderPdf(markdown, options = {}) {
   validateBaselineGridFit(baselineGridPt, fitToPages);
   const geometry = pdfPageGeometry(options.page);
   const running = pdfRunningOption(options.running);
-  const render = profile !== undefined
+  const render = appearance !== undefined
+    ? requireBrowserBinding("renderPdfConfiguredAppearance", "PDF appearance presets")
+    : profile !== undefined
     ? requireBrowserBinding("renderPdfConfiguredProfiled", "Markdown authoring profiles")
     : archival.pdfA
     ? requireBrowserBinding("renderPdfConfiguredArchival", "single-document PDF/A emission")
@@ -277,6 +292,7 @@ export async function renderPdf(markdown, options = {}) {
     error.code = "UNSUPPORTED_WASM_PACKAGE";
     throw error;
   }
+  if (appearance !== undefined) requireBindingArguments(render, 41, "PDF appearance presets");
   if (profile !== undefined) requireBindingArguments(render, 40, "Markdown authoring profiles");
   if (archival.pdfA) requireBindingArguments(render, baselineGridPt > 0 ? 39 : 38,
     baselineGridPt > 0 ? "PDF/A with baseline-grid support" : "Single-document PDF/A emission");
@@ -348,12 +364,13 @@ export async function renderPdf(markdown, options = {}) {
   await init();
   applySourceMetadata(args, { title: 3, author: 4, lang: 22, toc: 23, tocDepth: 24 }, toc === undefined);
   try {
-    if (profile !== undefined) {
+    if (profile !== undefined || appearance !== undefined) {
       const result = normalizeResult(render(...args, geometry, running?.slots ?? [],
         running?.headerRule ?? false, running?.footerRule ?? false, running?.skipFirstPage ?? false,
         running?.imageDestinations ?? [], running?.imagePositions ?? new Uint32Array(),
         running?.imageHeights ?? new Uint32Array(), typography, archival.pdfA ?? "off",
-        archival.pdfAStrict ?? false, baselineGridPt, profile), profile);
+        archival.pdfAStrict ?? false, baselineGridPt, profile,
+        ...(appearance === undefined ? [] : [appearance])), profile, appearance);
       return archival.pdfA ? Object.freeze({ ...result, ...archival }) : result;
     }
     if (archival.pdfA) {
@@ -391,6 +408,7 @@ export async function renderPdf(markdown, options = {}) {
  * the complete verification report, without emitting or certifying a PDF. */
 export async function verifyPdf(markdown, options = {}) {
   const selected = normalizePdfVerificationOptions(options);
+  const appearance = selected.appearance;
   const profile = selected.profile;
   const baselineGridPt = normalizeBaselineGridPt(selected.baselineGridPt);
   const fitToPages = integerOption(selected.fitToPages, "fitToPages");
@@ -399,8 +417,9 @@ export async function verifyPdf(markdown, options = {}) {
   const running = pdfRunningOption(selected.running === undefined ? undefined
     : normalizePdfRunning(selected.running));
   const typography = typographyOption(selected);
-  const verify = requireBrowserBinding("verifyPdfConfigured", "configured PDF verification");
-  requireBindingArguments(verify, 38, "Configured PDF verification");
+  const verify = requireBrowserBinding(appearance === undefined ? "verifyPdfConfigured"
+    : "verifyPdfConfiguredAppearance", "configured PDF verification with appearance presets");
+  requireBindingArguments(verify, appearance === undefined ? 38 : 39, "Configured PDF verification");
 
   const source = String(markdown);
   archivalPdfTextBytes(source, 32 * 1024 * 1024, "PDF verification");
@@ -430,7 +449,7 @@ export async function verifyPdf(markdown, options = {}) {
     geometry, running?.slots ?? [], running?.headerRule ?? false, running?.footerRule ?? false,
     running?.skipFirstPage ?? false, running?.imageDestinations ?? [],
     running?.imagePositions ?? new Uint32Array(), running?.imageHeights ?? new Uint32Array(),
-    typography, baselineGridPt, profile,
+    typography, baselineGridPt, profile, ...(appearance === undefined ? [] : [appearance]),
   ];
   // Source, controls and exact resource ranges are owned before even a warm
   // asynchronous initialization yields. Reuse export's frontmatter precedence.
@@ -451,7 +470,10 @@ export async function verifyPdf(markdown, options = {}) {
       throw Object.assign(new Error("PDF verification returned a conflicting authoring profile"), { code: "INVALID_WASM_RESPONSE" });
     // This new checked binding parsed the selected grammar. Keep the canonical
     // native digest unchanged and acknowledge explicit selection additively.
-    return Object.freeze(profile === undefined ? report : { ...report, profile });
+    if (Object.hasOwn(report, "appearance") && report.appearance !== appearance)
+      throw Object.assign(new Error("PDF verification returned a conflicting appearance"), { code: "INVALID_WASM_RESPONSE" });
+    return Object.freeze({ ...report, ...(profile === undefined ? {} : { profile }),
+      ...(appearance === undefined ? {} : { appearance }) });
   } catch (error) { throw normalizePdfPaginationError(error); }
 }
 
@@ -622,13 +644,16 @@ function runningImageOption(value, label) {
 }
 
 export async function renderSvg(markdown, options = {}) {
+  const appearance = normalizeAppearance(options?.appearance);
   const profile = normalizeAuthoringProfile(options?.profile);
-  const navigation = wasmBindings.renderSvgConfiguredNavigation;
+  const navigation = appearance === undefined ? wasmBindings.renderSvgConfiguredNavigation
+    : requireBrowserBinding("renderSvgConfiguredAppearance", "SVG appearance presets");
   const supportsNavigation = typeof navigation === "function";
   const render = supportsNavigation ? navigation
     : profile === undefined ? wasmBindings.renderSvgConfiguredResources
     : requireBrowserBinding("renderSvgConfiguredProfiled", "Markdown authoring profiles");
-  if (supportsNavigation) requireBindingArguments(render, 17, "SVG tables of contents");
+  if (appearance !== undefined) requireBindingArguments(render, 18, "SVG appearance presets");
+  else if (supportsNavigation) requireBindingArguments(render, 17, "SVG tables of contents");
   else if (profile !== undefined) requireBindingArguments(render, 15, "Markdown authoring profiles");
   // Capture options and exact owned byte views before initialization yields.
   const prepared = svgArguments(markdown, options, typeof render === "function");
@@ -637,12 +662,13 @@ export async function renderSvg(markdown, options = {}) {
   }
   if (supportsNavigation) prepared.args.push(profile, prepared.toc, prepared.depth);
   else if (profile !== undefined) prepared.args.push(profile);
+  if (appearance !== undefined) prepared.args.push(appearance);
   await init();
   try {
     if (supportsNavigation) {
       applySourceMetadata(prepared.args, { toc: 15, tocDepth: 16 }, prepared.inheritToc);
     }
-    if (typeof render === "function") return normalizeResult(render(...prepared.args), profile);
+    if (typeof render === "function") return normalizeResult(render(...prepared.args), profile, appearance);
     const legacy = normalizeResult(renderSvgConfigured(...prepared.args.slice(0, 5)));
     // New JavaScript cannot give an older binary complete renderer diagnostics.
     return Object.freeze({ ...legacy, diagnostics: [...legacy.diagnostics, {
@@ -758,10 +784,13 @@ function svgTextBytes(text, maximum, label) {
 }
 
 export async function renderEpub(markdown, options = {}) {
+  const appearance = normalizeAppearance(options.appearance);
   const profile = normalizeAuthoringProfile(options.profile);
-  const metadataBinding = wasmBindings.renderEpubConfiguredMetadata;
+  const metadataBinding = appearance === undefined ? wasmBindings.renderEpubConfiguredMetadata
+    : requireBrowserBinding("renderEpubConfiguredAppearance", "EPUB appearance presets");
   const hasMetadata = typeof metadataBinding === "function";
-  if (hasMetadata) requireBindingArguments(metadataBinding, 21, "EPUB author metadata");
+  if (hasMetadata) requireBindingArguments(metadataBinding, appearance === undefined ? 21 : 22,
+    "EPUB metadata and appearance presets");
   const render = hasMetadata ? metadataBinding
     : profile === undefined ? wasmBindings.renderEpubConfiguredAdvanced
       : requireBrowserBinding("renderEpubConfiguredProfiled", "Markdown authoring profiles");
@@ -790,11 +819,12 @@ export async function renderEpub(markdown, options = {}) {
   if (hasMetadata) {
     prepared.args[18] = fontEmbedding;
     prepared.args[19] = profile;
+    if (appearance !== undefined) prepared.args[21] = appearance;
   } else {
     prepared.args.length = legacyArgumentCount;
   }
   if (typeof render === "function") {
-    return normalizeResult(render(...prepared.args), profile);
+    return normalizeResult(render(...prepared.args), profile, appearance);
   }
   if (prepared.requiresAdvanced || prepared.args[7] || prepared.args[8] !== undefined) {
     const error = new Error("EPUB assets, CSS and navigation require a WASM package rebuilt from matching source");
@@ -892,6 +922,7 @@ function epubTextBytes(text, maximum, label) {
 }
 
 export async function renderInteractiveHtml(markdown, options = {}) {
+  rejectUnsupportedAppearance(options, "Interactive HTML does not yet retain appearance presets across edits; use renderHtml for a fixed publication");
   if (typeof wasmBindings.renderInteractiveHtmlConfiguredAdvanced !== "function"
       && typeof wasmBindings.renderInteractiveHtmlConfiguredProfiled !== "function")
     requireBrowserBinding("renderInteractiveHtmlConfigured", "wasm-workspace");
@@ -1123,6 +1154,7 @@ export async function renderSemanticDiff(oldMarkdown, newMarkdown, options = {})
 }
 
 export async function renderBookSite(files, options = {}) {
+  rejectUnsupportedAppearance(options, "Book appearance presets require renderBookSite from the ./book entry point");
   // A render-only package must refuse this feature before inspecting caller
   // source or options, including the font-policy getter. Either supported site
   // ABI admits ordinary requests; full font embedding still requires the new one.
@@ -1284,6 +1316,7 @@ function bookSiteArguments(files, options, fontEmbedding, profile) {
 }
 
 export async function renderBookPdf(files, options = {}) {
+  rejectUnsupportedAppearance(options, "Book appearance presets require renderBookPdf from the ./book entry point");
   if (typeof wasmBindings.renderBookPdfConfiguredPage !== "function"
       && typeof wasmBindings.renderBookPdfConfiguredAdvanced !== "function"
       && typeof wasmBindings.renderBookPdfConfiguredGrid !== "function"
@@ -1518,7 +1551,17 @@ export async function createRenderer(input) {
 // A profile is supplied only after its checked native binding completed. The
 // receipt lets worker/Flow callers reject an older facade that ignores options;
 // unprofiled calls retain their exact legacy envelope.
-function normalizeResult(result, profile) {
+function rejectUnsupportedAppearance(options, message) {
+  const field = options && typeof options === "object"
+    ? Object.getOwnPropertyDescriptor(options, "appearance") : undefined;
+  if (!field) return;
+  if (!Object.hasOwn(field, "value"))
+    throw Object.assign(new TypeError("appearance must be a data property"), { code: "INVALID_OPTIONS" });
+  if (normalizeAppearance(field.value) !== undefined)
+    throw Object.assign(new Error(message), { code: "UNSUPPORTED_WASM_PACKAGE" });
+}
+
+function normalizeResult(result, profile, appearance) {
   let bytes;
   let diagnostics;
   let format;
@@ -1539,6 +1582,7 @@ function normalizeResult(result, profile) {
   }
   const output = {
     ...(profile === undefined ? {} : { profile }),
+    ...(appearance === undefined ? {} : { appearance }),
     format,
     mimeType,
     extension,

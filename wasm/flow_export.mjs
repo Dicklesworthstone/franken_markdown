@@ -4,7 +4,7 @@
 import { normalizePdfPage } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
 import { FLOW_IMAGE_DESTINATION_LIMIT, flowImageDestinationBytes } from "./flow_raster.mjs";
-import { authoringProfileReceipt, isPdfPaginationError, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { appearanceReceipt, authoringProfileReceipt, normalizeAppearance, isPdfPaginationError, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import {
   FLOW_ASSET_LIMIT,
   FLOW_SOURCE_LIMIT,
@@ -27,7 +27,7 @@ const MIME = Object.freeze({
   epub: "application/epub+zip",
   svg: "image/svg+xml",
 });
-const COMMON = ["title", "lang", "toc", "tocDepth", "maxOutputBytes"];
+const COMMON = ["title", "lang", "toc", "tocDepth", "maxOutputBytes", "appearance"];
 const PDF = [
   "author",
   "metadataEpochSeconds",
@@ -133,7 +133,7 @@ export function normalizeFlowExport(format, options = {}, expectedToken, capture
     fail("INVALID_OPTIONS", "export format must be html, pdf, epub or svg");
   if (!options || typeof options !== "object" || Array.isArray(options))
     fail("INVALID_OPTIONS", "export options must be an object");
-  const allowed = format === "svg" ? ["maxWidthPt", "maxOutputBytes", "toc", "tocDepth"] : [
+  const allowed = format === "svg" ? ["maxWidthPt", "maxOutputBytes", "toc", "tocDepth", "appearance"] : [
     ...COMMON,
     ...(format === "pdf" ? PDF : ["darkMode", "fontEmbedding", "customCss"]),
     ...(["html", "epub"].includes(format) ? ["author"] : []),
@@ -148,6 +148,10 @@ export function normalizeFlowExport(format, options = {}, expectedToken, capture
       FLOW_EXPORT_LIMIT,
     ),
   };
+  if (options.appearance !== undefined) {
+    try { result.appearance = normalizeAppearance(options.appearance); }
+    catch (error) { throw new FlowError(error.code, error.message, { cause: error }); }
+  }
   if (format === "svg") {
     // Standalone SVG is a native, single-page poster. Reject HTML/PDF-only
     // settings rather than imply they can affect the SVG renderer.
@@ -269,7 +273,7 @@ export function normalizeFlowPdfVerification(options = {}, expectedToken, captur
   return [normalized, expected];
 }
 
-function verificationMetadata(value, expected, profile) {
+function verificationMetadata(value, expected, profile, appearance) {
   if (!value || value.schemaVersion !== 1 || value.format !== "pdf-verification"
       || value.revision !== expected.revision || value.layoutRevision !== expected.layoutRevision
       || !["sans", "serif"].includes(value.font)
@@ -280,15 +284,17 @@ function verificationMetadata(value, expected, profile) {
     fail("INVALID_WASM_RESPONSE", "inconsistent PDF verification response");
   identity(value.revision); identity(value.layoutRevision);
   validateFlowProfile(value, profile);
-  return { schemaVersion: 1, format: "pdf-verification", ...expected, font: value.font,
+  const palette = appearanceReceipt(value, appearance);
+  return { ...palette, schemaVersion: 1, format: "pdf-verification", ...expected, font: value.font,
     ...(profile === undefined ? {} : { profile }), sourceLengthBytes: value.sourceLengthBytes,
     assetCount: value.assetCount, assetBytes: value.assetBytes };
 }
 
-function verificationReport(report, profile) {
+function verificationReport(report, profile, appearance) {
   try {
     validatePdfVerificationReport(report);
     authoringProfileReceipt(report, profile);
+    appearanceReceipt(report, appearance);
   } catch (error) { throw new FlowError(error.code ?? "INVALID_WASM_RESPONSE", error.message, { cause: error }); }
   return report;
 }
@@ -348,8 +354,8 @@ function verificationJson(report, maximum) {
 
 // Reports travel as one bounded UTF-8 buffer, never an unbounded worker object
 // graph. Retain additive native fields and its canonical digest unchanged.
-export function encodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile) {
-  const metadata = verificationMetadata(value, expected, profile);
+export function encodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile, appearance) {
+  const metadata = verificationMetadata(value, expected, profile, appearance);
   const field = Object.getOwnPropertyDescriptor(value, "report");
   if (!field || !Object.hasOwn(field, "value"))
     fail("INVALID_WASM_RESPONSE", "PDF verification report must be a data property");
@@ -357,12 +363,12 @@ export function encodeFlowPdfVerification(value, expected, max = PDF_VERIFICATIO
   // Admit plain JSON and escaped UTF-8 before semantic validation can iterate
   // arrays, or serialization can invoke accessors/toJSON or allocate output.
   const json = verificationJson(report, limit);
-  verificationReport(report, profile);
+  verificationReport(report, profile, appearance);
   return { ...metadata, json: new TextEncoder().encode(json) };
 }
 
-export function decodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile) {
-  const metadata = verificationMetadata(value, expected, profile);
+export function decodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile, appearance) {
+  const metadata = verificationMetadata(value, expected, profile, appearance);
   const bytes = byteView(value.json, Math.min(max, PDF_VERIFICATION_REPORT_LIMIT));
   let size;
   try { size = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get.call(bytes.buffer); }
@@ -372,7 +378,7 @@ export function decodeFlowPdfVerification(value, expected, max = PDF_VERIFICATIO
   let report;
   try { report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
   catch { fail("INVALID_WASM_RESPONSE", "invalid PDF verification JSON"); }
-  return Object.freeze({ ...metadata, report: Object.freeze(verificationReport(report, profile)) });
+  return Object.freeze({ ...metadata, report: Object.freeze(verificationReport(report, profile, appearance)) });
 }
 
 // A batch is one immutable publication request over one source/layout token.
@@ -621,7 +627,12 @@ export function validateFlowExportResult(value, expected, maxOutputBytes = FLOW_
   }
   identity(value.revision);
   identity(value.layoutRevision);
-  try { pdfArchivalReceipt(value, expectedPolicy); }
+  try {
+    pdfArchivalReceipt(value, expectedPolicy);
+    const appearance = expectedPolicy === undefined
+      ? Object.getOwnPropertyDescriptor(value, "appearance")?.value : expectedPolicy.appearance;
+    appearanceReceipt(value, appearance);
+  }
   catch (error) { throw new FlowError(error.code, error.message, { cause: error }); }
   if (!byteView(value.bytes, maxOutputBytes).length)
     fail("INVALID_WASM_RESPONSE", "empty export result");
@@ -730,10 +741,11 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           fail("BUDGET_EXCEEDED", "combined export output budget exceeded");
         remainingOutputBytes -= bytes.length;
         checkDiagnostics(output.diagnostics, sourceLengthBytes);
-        let archival, authoring;
+        let archival, authoring, palette;
         try {
           authoring = authoringProfileReceipt(output, profile);
           archival = pdfArchivalReceipt(output, settings);
+          palette = appearanceReceipt(output, settings.appearance);
         }
         catch (error) { throw new FlowError(error.code, error.message, { cause: error }); }
         results.push(Object.freeze({
@@ -743,6 +755,7 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           mimeType: MIME[format],
           font,
           ...authoring,
+          ...palette,
           sourceLengthBytes,
           assetCount: assets.pdfImages.length,
           assetBytes: assets.assetBytes,
@@ -795,14 +808,14 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           fence(session, expected);
           validateFlowProfile(session, profile);
           const result = { schemaVersion: 1, format: "pdf-verification", ...expected, font,
-            ...(profile === undefined ? {} : { profile }), sourceLengthBytes,
+            ...(profile === undefined ? {} : { profile }), ...appearanceReceipt(report, normalized.appearance), sourceLengthBytes,
             assetCount: assets.pdfImages.length, assetBytes: assets.assetBytes, report };
           // Own the complete report even when an embedding supplies a backend
           // that reuses result storage on its next render or verification call.
-          const wire = encodeFlowPdfVerification(result, expected, maxOutputBytes, profile);
+          const wire = encodeFlowPdfVerification(result, expected, maxOutputBytes, profile, normalized.appearance);
           fence(session, expected);
           validateFlowProfile(session, profile);
-          return decodeFlowPdfVerification(wire, expected, maxOutputBytes, profile);
+          return decodeFlowPdfVerification(wire, expected, maxOutputBytes, profile, normalized.appearance);
         } catch (error) { throw convertError(error); }
         finally { busy = false; }
       },

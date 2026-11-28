@@ -1,7 +1,7 @@
 // Atomic multi-format publication over one private retained worker client.
 // Capture and transport are injected by book-worker.js; this module neither
 // parses Markdown nor serializes publication formats or creates object URLs.
-import { bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookTextBytes } from "./book_session.mjs";
+import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookTextBytes } from "./book_session.mjs";
 import { bookRenderDiagnosticsReceipt } from "./book_render_diagnostics.mjs";
 import { BOOK_PDF_VERIFICATION_MAX_BYTES, parseBookPdfVerificationReport } from "./book_pdf_verification.mjs";
 const LIMIT = 128 * 1024 * 1024;
@@ -38,7 +38,7 @@ function checkArchive(value, archive) {
     throw error("WORKER_PROTOCOL_ERROR", "An edition output claims an unrequested PDF/A emission policy.");
 }
 
-function publicationOutput(value, format, remaining, previousRevision, sourceLength, archive, embedding, profile) {
+function publicationOutput(value, format, remaining, previousRevision, sourceLength, archive, embedding, profile, appearance) {
   const bytes = value?.bytes, revision = value?.retainedInputRevision;
   if (!Number.isSafeInteger(revision) || revision < 1)
     throw error("UNSUPPORTED_BOOK_PUBLICATION", "Rebuild the matching worker for captured multi-format publication.");
@@ -57,6 +57,7 @@ function publicationOutput(value, format, remaining, previousRevision, sourceLen
   const policy = format === "pdf" ? archive : null;
   checkArchive(value, policy);
   const profileReceipt = bookAuthoringProfileReceipt(value, profile);
+  const paletteReceipt = bookAppearanceReceipt(value, appearance);
   const fontReceipt = bookFontEmbeddingReceipt(value,
     format !== "pdf" && embedding === "full" ? "full" : "subset");
   const renderReceipt = bookRenderDiagnosticsReceipt(value, format);
@@ -67,7 +68,7 @@ function publicationOutput(value, format, remaining, previousRevision, sourceLen
     revision,
     output: Object.freeze({
       format: `book-${format}`, bytes: owned, sourceLength: value.sourceLength,
-      mimeType, extension, ...(policy ?? {}), ...fontReceipt, ...profileReceipt, ...renderReceipt,
+      mimeType, extension, ...(policy ?? {}), ...fontReceipt, ...profileReceipt, ...paletteReceipt, ...renderReceipt,
       blob: () => new Blob([owned], { type: mimeType }),
     }),
   };
@@ -155,7 +156,7 @@ export function createBookPublicationClient({
       // Reserve before format proxies, option/source getters, signal adapters
       // or the worker factory can reenter this public operation.
       active = operation;
-      let selected, input, strictLinks, strictPdf, pdfCapture, archive, embedding, profile;
+      let selected, input, strictLinks, strictPdf, pdfCapture, archive, embedding, profile, appearance;
       try {
         selected = publicationFormats(formats);
         strictPdf = request?.strictPdf;
@@ -193,6 +194,7 @@ export function createBookPublicationClient({
           ? Object.freeze({ pdfA: "2b", pdfAStrict: input.options.pdfAStrict === true }) : null;
         embedding = input.options.fontEmbedding;
         profile = input.options.profile;
+        appearance = input.options.appearance;
         if (strictPdf) {
           pdfCapture = {
             paths: input.files.map(file => file.path),
@@ -257,7 +259,7 @@ export function createBookPublicationClient({
                 ? await client.render(input.files, format, input.options, { signal: abort.signal })
                 : await client.renderSourceUpdate([], format, { expectedRevision: revision }, { signal: abort.signal });
               if (stopped()) return;
-              const admitted = publicationOutput(result, format, maxOutputBytes - total, revision, sourceLength, archive, embedding, profile);
+              const admitted = publicationOutput(result, format, maxOutputBytes - total, revision, sourceLength, archive, embedding, profile, appearance);
               if (stopped()) return;
               revision = admitted.revision;
               sourceLength = admitted.output.sourceLength;
@@ -279,6 +281,7 @@ export function createBookPublicationClient({
                 throw error("INVALID_BOOK_PDF_VERIFICATION", "PDF verification does not match the retained publication.");
               checkArchive(verified, archive);
               bookAuthoringProfileReceipt(verified, profile);
+              bookAppearanceReceipt(verified, appearance);
               pdfReport = parseBookPdfVerificationReport(verified.bytes, pdfCapture.paths);
               if (!pdfReport.layout.page_count || (pdfReport.layout.profile !== undefined && pdfReport.layout.profile !== profile))
                 throw error("INVALID_BOOK_PDF_VERIFICATION", "PDF verification returned inconsistent page or dialect information.");

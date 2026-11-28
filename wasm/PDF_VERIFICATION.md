@@ -184,8 +184,15 @@ The native report retains schema version `"1"` and target `"pdf"`:
 - `findings` retains native codes and details, including parser degradation with
   original source byte offsets.
 - `digest` is the native FNV-1a change detector for the canonical report. It is
-  not a cryptographic signature. An explicit `profile` is acknowledged as an
-  additional property without changing that digest.
+  not a cryptographic signature. Explicit `profile` and `appearance` selections
+  are acknowledged as additional properties without changing that digest.
+
+`appearance` uses the same six native publication palettes as PDF export:
+`"auto"`, `"light"`, `"dark"`, `"charcoal"`, `"high-contrast-light"` and
+`"high-contrast-dark"`. Direct calls, document workers and Flow verification
+capture the selection with the other print settings. Flow acknowledges it in
+both the result envelope and its `report`. This configures the native layout
+audit; it does not constitute a color-contrast certificate or recolor Canvas.
 
 Running bands use the same margin and supplied-image admission as publication.
 They are absent from the verifier's body text-run list. `fitToPages` uses the
@@ -221,6 +228,11 @@ The facade requires a matching generated WASM package with the 38-argument
 `UNSUPPORTED_WASM_PACKAGE` before initialization or payload copying. They do not
 fall back to a default-layout or accessibility-only report. A source checkout
 alone does not update an existing generated package.
+
+An explicit appearance, including `"auto"`, requires the additive 39-argument
+`verifyPdfConfiguredAppearance` binding. Omitted appearance retains the original
+binding. Mixed older renderer/worker packages must acknowledge the selected
+palette or fail with `UNSUPPORTED_WASM_PACKAGE`.
 
 ## Regression coverage
 

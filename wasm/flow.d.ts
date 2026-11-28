@@ -1,4 +1,4 @@
-import type { FmdAuthoringProfile, FmdPdfPage, FmdPdfRunning, FmdPdfTypography, FmdPdfVerificationReport } from "./franken_markdown.js";
+import type { FmdAppearance, FmdAuthoringProfile, FmdPdfPage, FmdPdfRunning, FmdPdfTypography, FmdPdfVerificationReport } from "./franken_markdown.js";
 export type FlowAuthoringProfile = FmdAuthoringProfile;
 export type {
   FmdPdfPage as FlowPdfPage,
@@ -495,6 +495,8 @@ export interface FlowGlyphOutlines {
 
 export type FlowExportFormat = "html" | "pdf" | "epub" | "svg";
 export interface FlowExportOptions {
+  /** Native export palette, captured before enqueue; does not recolor the preview. */
+  appearance?: FmdAppearance;
   title?: string;
   lang?: string;
   toc?: boolean;
@@ -526,8 +528,9 @@ export interface FlowEpubExportOptions extends FlowExportOptions {
   /** Verbatim EPUB stylesheet, at most 4 MiB UTF-8. Empty explicitly disables defaults. */
   customCss?: string;
 }
-/** Native light-only single-page SVG, not a Canvas screenshot. */
+/** Native single-page SVG, not a Canvas screenshot. Auto retains deterministic light. */
 export interface FlowSvgExportOptions {
+  appearance?: FmdAppearance;
   /** Poster width in points: 144..14400, default 612. */
   maxWidthPt?: number;
   /** Insert a native linked body outline; explicit Markdown markers own placement. */
@@ -595,6 +598,7 @@ export interface FlowPdfVerificationResult extends FlowToken {
   readonly schemaVersion: 1;
   readonly format: "pdf-verification";
   readonly profile?: FlowAuthoringProfile;
+  readonly appearance?: FmdAppearance;
   readonly font: "sans" | "serif";
   readonly sourceLengthBytes: number;
   readonly assetCount: number;
@@ -628,6 +632,8 @@ export interface FlowExportDiagnostic {
 export interface FlowExportResult extends FlowToken {
   /** The session dialect used by the document renderer, when explicitly selected. */
   readonly profile?: FlowAuthoringProfile;
+  /** Explicit palette acknowledged by the native exporter for this request. */
+  readonly appearance?: FmdAppearance;
   readonly schemaVersion: 1;
   readonly format: FlowExportFormat;
   readonly mimeType: "text/html; charset=utf-8" | "application/pdf" | "application/epub+zip" | "image/svg+xml";

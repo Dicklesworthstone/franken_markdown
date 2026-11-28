@@ -7,7 +7,7 @@ export { parseBookSourceDiagnosticsReport } from "./book_source_diagnostics.mjs"
 // Pure adapter logic. Engine loading is injected so lifecycle and validation
 // can be tested without replacing the production renderer or its WASM binary.
 import { normalizePdfPage, pdfPageGeometry } from "./pdf_page.mjs";
-import { normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
+import { appearanceReceipt, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
 
 const MAX_CHAPTERS = 4096;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
@@ -146,6 +146,8 @@ function bookRunning(value) {
 }
 function bookRenderOptions(options) {
   const result = {};
+  const appearance = normalizeAppearance(options.appearance);
+  if (appearance !== undefined) result.appearance = appearance;
   const profile = normalizeAuthoringProfile(options.profile);
   if (profile !== undefined) result.profile = profile;
   const embedding = options.fontEmbedding;
@@ -232,6 +234,10 @@ function pdfOptionMethod(settings) {
     ? "setPdfOptionsWithRunningImages" : "setPdfOptions";
 }
 function requireBookOptions(target, settings) {
+  if (settings.appearance !== undefined && typeof target?.setAppearance !== "function") {
+    throw updateError("UNSUPPORTED_BOOK_APPEARANCE",
+      "this WASM build lacks FmdBook.setAppearance; rebuild the matching package for book appearance presets");
+  }
   if (settings.profile !== undefined && typeof target?.setAuthoringProfile !== "function") {
     throw updateError("UNSUPPORTED_BOOK_PROFILE",
       "this WASM build lacks FmdBook.setAuthoringProfile; rebuild the matching package for book authoring profiles");
@@ -279,6 +285,16 @@ export function bookAuthoringProfileReceipt(result, expected) {
       "The book exporter did not acknowledge the captured authoring profile; rebuild matching renderer and worker packages.");
   }
   return profile === undefined ? {} : { profile };
+}
+
+/** Validate and propagate the palette applied by the renderer. An omitted
+ * expectation validates shape only; explicit undefined requires omission. */
+export function bookAppearanceReceipt(result, expected) {
+  if (arguments.length < 2) {
+    expected = result && typeof result === "object"
+      ? Object.getOwnPropertyDescriptor(result, "appearance")?.value : undefined;
+  }
+  return appearanceReceipt(result, expected, "UNSUPPORTED_BOOK_APPEARANCE");
 }
 
 // PDF/A is an emission policy, not a claim of independent conformance. Keep
@@ -598,14 +614,15 @@ export function createBookBindings(loadBookClass) {
     #raw;
     #pdfOptions;
     #htmlReceipt;
-    #profileReceipt;
+    #renderReceipt;
     #chapterPaths;
     #updating = false;
     constructor(raw, settings, paths) {
       this.#raw = raw;
       this.#chapterPaths = [...paths];
-      this.#profileReceipt = Object.freeze(bookAuthoringProfileReceipt(settings));
-      this.#htmlReceipt = Object.freeze({ ...this.#profileReceipt,
+      this.#renderReceipt = Object.freeze({ ...bookAuthoringProfileReceipt(settings),
+        ...bookAppearanceReceipt(settings) });
+      this.#htmlReceipt = Object.freeze({ ...this.#renderReceipt,
         ...(settings.fontEmbedding === "full" ? { fontEmbedding: "full" } : {}) });
       this.#pdfOptions = Object.freeze({ page: settings.page,
         ...archivalOptions(settings.pdfA, settings.pdfAStrict) });
@@ -733,7 +750,7 @@ export function createBookBindings(loadBookClass) {
           const sourceLength = raw.sourceLength;
           const result = consumeBookPdfResult(raw[reported](...args), sourceLength);
           return output(result.bytes, "pdf", sourceLength,
-            { ...archive, ...this.#profileReceipt, diagnostics: result.diagnostics });
+            { ...archive, ...this.#renderReceipt, diagnostics: result.diagnostics });
         } catch (error) {
           error = normalizePdfPaginationError(error);
           if (typeof error === "string") throw new Error(error.slice(0, 2048));
@@ -753,11 +770,11 @@ export function createBookBindings(loadBookClass) {
           if (typeof error === "string") throw new Error(error.slice(0, 2048));
           throw error;
         }
-        return output(bytes, "pdf", raw.sourceLength, { ...archive, ...this.#profileReceipt });
+        return output(bytes, "pdf", raw.sourceLength, { ...archive, ...this.#renderReceipt });
       }
       if (page === undefined) {
         try {
-          return output(raw.renderPdf(), "pdf", raw.sourceLength, this.#profileReceipt);
+          return output(raw.renderPdf(), "pdf", raw.sourceLength, this.#renderReceipt);
         } catch (error) {
           throw normalizePdfPaginationError(error);
         }
@@ -775,7 +792,7 @@ export function createBookBindings(loadBookClass) {
         if (typeof error === "string") throw new Error(error.slice(0, 2048));
         throw error;
       }
-      return output(bytes, "pdf", raw.sourceLength, this.#profileReceipt);
+      return output(bytes, "pdf", raw.sourceLength, this.#renderReceipt);
     }
     verifyPdf(options = {}) {
       this.#live();
@@ -803,7 +820,7 @@ export function createBookBindings(loadBookClass) {
       if (report.navigation.chapters.length !== raw.chapterCount) {
         throw updateError("INVALID_BOOK_PDF_VERIFICATION", "PDF verification does not match the retained chapter count.");
       }
-      return output(bytes, "pdfVerification", raw.sourceLength, { ...archive, ...this.#profileReceipt });
+      return output(bytes, "pdfVerification", raw.sourceLength, { ...archive, ...this.#renderReceipt });
     }
     renderEpub() {
       const raw = this.#live();
@@ -967,6 +984,7 @@ export function createBookBindings(loadBookClass) {
       raw.setMetadata(settings.title, settings.author, settings.lang);
       raw.setCustomCss(settings.customCss);
       raw.setTheme(settings.font, settings.darkMode);
+      if (settings.appearance !== undefined) raw.setAppearance(settings.appearance);
       raw.setNavigation(settings.toc, settings.pageNumbers);
       if (settings.fontScale !== undefined) raw.setFontScale(settings.fontScale);
       if (settings.baselineGridPt !== undefined) raw.setBaselineGridPt(settings.baselineGridPt);

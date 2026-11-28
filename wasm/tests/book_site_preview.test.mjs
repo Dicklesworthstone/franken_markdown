@@ -8,6 +8,7 @@ import {
   decodeBookSiteArchive,
   parseBookPreview,
   renderBookPreview,
+  renderBookSessionChapterPreview,
   resolveBookPreviewLink,
 } from "../book_site_preview.mjs";
 
@@ -452,4 +453,20 @@ test("128 chapters with every canonical auxiliary file fit; an extra chapter rem
   };
   assert.equal((await decodeBookSiteArchive(make(128))).pages.length, 128);
   await rejects(make(129), "PREVIEW_LIMIT");
+});
+
+test("site previews and legacy selected-chapter fallback preserve the acknowledged appearance", async () => {
+  const source = entries(), bytes = archive(source), appearance = "high-contrast-dark";
+  const site = () => ({ bytes, sourceLength: 77, appearance });
+  const preview = await renderBookPreview({ renderBookSite: site }, [], { appearance });
+  assert.equal(preview.appearance, appearance);
+  assert.equal(parseBookPreview(preview.bytes).pages[0].html, source[0][1]);
+  const selected = await renderBookSessionChapterPreview({
+    chapterCount: 2, supportsChapterPreview: false, renderSite: site,
+  }, 1);
+  assert.equal(selected.previewMode, "site-fallback");
+  assert.equal(selected.appearance, appearance);
+  assert.equal(JSON.parse(new TextDecoder().decode(selected.bytes)).html, source[1][1]);
+  await assert.rejects(renderBookPreview({ renderBookSite: site }, [], { appearance: "light" }),
+    { code: "UNSUPPORTED_BOOK_APPEARANCE" });
 });

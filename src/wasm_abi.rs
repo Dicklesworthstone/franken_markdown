@@ -25,14 +25,15 @@ mod pdf_page;
 pub use pdf_page::{
     render_book_pdf_configured_advanced, render_book_pdf_configured_grid,
     render_book_pdf_configured_page, render_book_pdf_configured_profiled,
-    render_book_pdf_configured_sources, render_pdf_configured_grid, render_pdf_configured_page,
-    render_pdf_configured_profiled, verify_pdf_configured,
+    render_book_pdf_configured_sources, render_pdf_configured_appearance, render_pdf_configured_grid,
+    render_pdf_configured_page, render_pdf_configured_profiled, verify_pdf_configured,
+    verify_pdf_configured_appearance,
 };
 
 mod epub;
 pub use epub::{
-    render_epub_configured_advanced, render_epub_configured_metadata,
-    render_epub_configured_profiled,
+    render_epub_configured_advanced, render_epub_configured_appearance,
+    render_epub_configured_metadata, render_epub_configured_profiled,
 };
 
 #[cfg(test)]
@@ -44,6 +45,9 @@ mod authoring_profile_tests;
 #[cfg(test)]
 mod interactive_profile_tests;
 
+#[cfg(test)]
+mod appearance_tests;
+
 mod analysis_profiles;
 pub use analysis_profiles::{
     render_semantic_diff_html_profiled, search_index_profiled, semantic_diff_profiled,
@@ -51,8 +55,8 @@ pub use analysis_profiles::{
 
 mod svg;
 pub use svg::{
-    render_svg_configured_navigation, render_svg_configured_profiled,
-    render_svg_configured_resources,
+    render_svg_configured_appearance, render_svg_configured_navigation,
+    render_svg_configured_profiled, render_svg_configured_resources,
 };
 
 mod font_collection;
@@ -69,6 +73,29 @@ pub(crate) fn parse_authoring_profile(
         Some("commonmark-gfm") => Ok(Some(crate::Profile::CommonMarkGfm)),
         Some("gfm-plus") => Ok(Some(crate::Profile::GfmPlus)),
         Some(_) => Err("profile must be commonmark-gfm or gfm-plus"),
+    }
+}
+
+/// Preserve the difference between an omitted selector and an explicit preset.
+/// No host preferences, environment variables or system colours are consulted.
+pub(crate) fn parse_appearance(
+    value: Option<&str>,
+) -> Result<Option<crate::SystemAppearance>, &'static str> {
+    value.map(str::parse).transpose()
+}
+
+/// Select the native built-in palettes without resetting independent geometry,
+/// font, spacing, code or legacy dark-mode settings. In particular, selecting
+/// `auto` after a fixed preset must restore both default palettes.
+pub(crate) fn apply_appearance(
+    options: &mut WasmRenderOptions,
+    appearance: Option<crate::SystemAppearance>,
+) {
+    if let Some(appearance) = appearance {
+        let preset = Theme::for_appearance(appearance);
+        options.theme.appearance = preset.appearance;
+        options.theme.colors = preset.colors;
+        options.theme.dark_colors = preset.dark_colors;
     }
 }
 
@@ -919,9 +946,75 @@ pub fn render_html_configured_metadata(
     authoring_profile: Option<String>,
     author: Option<String>,
 ) -> std::result::Result<FmdRenderResult, JsValue> {
+    render_html_configured_appearance(
+        markdown,
+        font,
+        dark_mode,
+        title,
+        custom_css,
+        allow_raw_html,
+        font_scale,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        lang,
+        toc,
+        toc_depth,
+        html_font_format,
+        font_embedding,
+        authoring_profile,
+        author,
+        None,
+    )
+}
+
+/// Render HTML with a selected shared appearance and full publication options.
+///
+/// The final selector uses the same built-in palettes as native rendering.
+/// Omission preserves the prior binding's output and all existing arguments.
+///
+/// # Errors
+/// Rejects unknown appearance names before parsing or loading resources, and
+/// retains the existing option, resource and rendering errors.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderHtmlConfiguredAppearance)]
+pub fn render_html_configured_appearance(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    custom_css: Option<String>,
+    allow_raw_html: bool,
+    font_scale: Option<f64>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    lang: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    html_font_format: Option<String>,
+    font_embedding: Option<String>,
+    authoring_profile: Option<String>,
+    author: Option<String>,
+    appearance: Option<String>,
+) -> std::result::Result<FmdRenderResult, JsValue> {
+    let appearance = parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile =
         parse_authoring_profile(authoring_profile.as_deref()).map_err(JsValue::from_str)?;
     let mut options = options_with_font_and_dark_mode(font, dark_mode)?;
+    apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
     options.font_embedding = font_embedding
         .as_deref()

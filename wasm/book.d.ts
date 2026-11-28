@@ -1,4 +1,4 @@
-import type { FmdAuthoringProfile, FmdDiagnostic, FmdPdfPage, FmdPdfRunningImage, FmdPdfVerificationReport } from "./franken_markdown.js";
+import type { FmdAppearance, FmdAuthoringProfile, FmdDiagnostic, FmdPdfPage, FmdPdfRunningImage, FmdPdfVerificationReport } from "./franken_markdown.js";
 
 /** One chapter. Array order is reading order; paths are book-relative. */
 export interface BookFile {
@@ -63,6 +63,10 @@ export interface BookOptions {
   lang?: string;
   font?: "sans" | "serif";
   darkMode?: "auto" | "disabled" | "light" | "system";
+  /** Shared rendered palette; omission preserves legacy behavior. Explicit auto
+   * also requires FmdBook.setAppearance. Independent of font, page geometry,
+   * spacing and the legacy darkMode setting. */
+  appearance?: FmdAppearance;
   /** Replacement HTML/EPUB CSS; the empty string is preserved. */
   customCss?: string;
   /** Finite, positive numeric scale. String presets are not accepted here. */
@@ -146,6 +150,8 @@ export interface BookOptions {
 }
 
 export interface BookOutput {
+  /** Explicit appearance preset applied by the native renderer. */
+  readonly appearance?: FmdAppearance;
   /** Present after the native renderer applied an explicit authoring dialect. */
   readonly profile?: FmdAuthoringProfile;
   /** Successful complete-font export receipt; omitted on PDF and subsets. */
@@ -457,6 +463,8 @@ export interface BookPdfVerificationReport {
   }>;
 }
 export interface BookPdfVerificationOutput {
+  /** Explicit appearance preset used for the verified layout. */
+  readonly appearance?: FmdAppearance;
   readonly format: "book-pdf-verification";
   readonly mimeType: "application/json";
   readonly extension: "json";
@@ -492,6 +500,8 @@ export interface BookChapterPreview {
   readonly html: string;
 }
 export interface BookChapterPreviewOutput {
+  /** Explicit appearance preset applied to the selected chapter. */
+  readonly appearance?: FmdAppearance;
   /** Explicit authoring dialect applied to the selected chapter. */
   readonly profile?: FmdAuthoringProfile;
   /** Successful complete-font preview receipt; omitted for subsets. */

@@ -138,6 +138,59 @@ pub fn render_svg_configured_navigation(
     toc: bool,
     toc_depth: Option<u32>,
 ) -> Result<FmdRenderResult, JsValue> {
+    render_svg_configured_appearance(
+        markdown,
+        font,
+        dark_mode,
+        font_scale,
+        max_width_pt,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        authoring_profile,
+        toc,
+        toc_depth,
+        None,
+    )
+}
+
+/// Render an SVG poster with a selected shared appearance and full navigation/resources.
+///
+/// The final selector uses the same built-in palettes as native rendering.
+/// Omission preserves the prior binding's output and all existing arguments.
+///
+/// # Errors
+/// Rejects unknown appearance names before parsing or loading resources, and
+/// retains the existing option, resource and rendering errors.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderSvgConfiguredAppearance)]
+pub fn render_svg_configured_appearance(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    font_scale: Option<f64>,
+    max_width_pt: Option<f64>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    authoring_profile: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    appearance: Option<String>,
+) -> Result<FmdRenderResult, JsValue> {
+    let appearance = super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile =
         super::parse_authoring_profile(authoring_profile.as_deref()).map_err(JsValue::from_str)?;
     admit_assets(
@@ -157,6 +210,7 @@ pub fn render_svg_configured_navigation(
     .map_err(JsValue::from_str)?;
     let width = geometry(font_scale, max_width_pt).map_err(JsValue::from_str)?;
     let mut options = options_with_font_and_dark_mode(font, dark_mode)?;
+    super::apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
     options.toc = toc;
     options.toc_depth = super::heading_depth(toc_depth)?;

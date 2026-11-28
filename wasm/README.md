@@ -377,6 +377,49 @@ surrogates, ambiguous image destinations and unsupported byte storage reject
 with a `TypeError`; byte/count budget refusals use a `RangeError`. Worker, Flow
 and demo APIs have their own source, queue and output limits.
 
+### Appearance presets
+
+HTML, PDF, SVG and EPUB publications accept `appearance` with one of six exact
+values: `"auto"`, `"light"`, `"dark"`, `"charcoal"`, `"high-contrast-light"` or
+`"high-contrast-dark"`. These are the shared native palettes. Explicit fixed
+appearances take precedence over host light/dark media preferences. `"auto"`
+retains the existing `darkMode` policy: HTML/EPUB can respond to their viewer's
+dark-mode preference when `darkMode: "auto"`; `darkMode: "disabled"` keeps
+automatic output light. Static PDF/SVG auto output is deterministic light.
+Omitting `appearance` preserves the original behavior and legacy binding calls.
+
+```js
+const html = await fmd.renderHtml(source, { appearance: "charcoal", font: "serif" });
+const pdf = await fmd.renderPdf(source, {
+  appearance: "high-contrast-light", page: { size: "a4" },
+});
+const report = await fmd.verifyPdf(source, { appearance: "high-contrast-light" });
+```
+
+The same option works in `document-worker` renders, publications and PDF
+verification; Flow `exportDocument`, `exportDocuments` and `verifyPdf`; and
+retained `book`/`book-worker` publications and previews. Each successful output
+acknowledges an explicit selection as `result.appearance`, including `"auto"`.
+Verification also retains it in the complete report without altering the native
+report digest. Requests capture the palette before asynchronous initialization
+or queueing. Flow appearance changes publication only; it does not recolor the
+Canvas preview or change the session's authoring profile.
+
+Explicit selection requires rebuilt, matching `render*ConfiguredAppearance`
+or `verifyPdfConfiguredAppearance` bindings. A mixed renderer/worker package
+that cannot honor or acknowledge the selection fails with
+`UNSUPPORTED_WASM_PACKAGE`; retained books require `FmdBook.setAppearance` and
+report `UNSUPPORTED_BOOK_APPEARANCE`. Unknown names fail with `INVALID_OPTIONS`.
+Palette changes preserve selected fonts, page geometry, running bands, spacing,
+authoring dialect and archival settings. Custom CSS retains its existing role
+as a replacement stylesheet and can override the palette in HTML/EPUB.
+
+Editable standalone/native workspaces do not yet retain this option and reject
+it. For a fixed HTML publication use `renderHtml`. Legacy root `renderBookPdf`
+and `renderBookSite` also reject it; import the corresponding helper or
+`createBook` from `@franken-suite/franken-markdown/book` instead. See
+[Flow export options](EXPORT.md#fidelity-and-options) and [book settings](BOOK.md).
+
 ### Markdown authoring profiles
 
 Single-document HTML, PDF (including PDF/A), SVG and EPUB exports accept

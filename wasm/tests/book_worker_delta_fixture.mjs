@@ -6,7 +6,8 @@ import { isMainThread, parentPort, workerData } from "node:worker_threads";
 import { createBookBindings } from "../book_session.mjs";
 import { createRetainedBook, installBookWorker } from "../book_worker.mjs";
 
-export function nativeFixture({ counters, old = false, oldProfile = false, oldProfileConstruction = false } = {}) {
+export function nativeFixture({ counters, old = false, oldProfile = false, oldProfileConstruction = false,
+  oldAppearance = false, appearanceFailure = false } = {}) {
   const stats = { creates: 0, updates: 0, exports: 0, frees: 0 };
   const constructions = [];
   const bump = (key, index) => { stats[key]++; if (counters) Atomics.add(counters, index, 1); };
@@ -35,6 +36,11 @@ export function nativeFixture({ counters, old = false, oldProfile = false, oldPr
     setAuthoringProfile(profile) { this.settings.profile = profile; }
     setMetadata(...value) { this.settings.metadata = value; }
     setTheme(...value) { this.settings.theme = value; }
+    setAppearance(value) {
+      assert(this.settings.theme, "legacy theme must be set before the palette");
+      if (appearanceFailure) throw Object.assign(Error("Native appearance fixture rejection"), { code: "FIXTURE_APPEARANCE" });
+      this.settings.appearance = value;
+    }
     setCustomCss(value) { this.settings.css = value; }
     setNavigation(...value) { this.settings.navigation = value; }
     setFontScale(value) { this.settings.fontScale = value; }
@@ -76,6 +82,7 @@ export function nativeFixture({ counters, old = false, oldProfile = false, oldPr
     free() { assert(!this.dead, "double free"); this.dead = true; bump("frees", 3); }
   }
   if (old) NativeBook.prototype.updateSources = undefined;
+  if (oldAppearance) NativeBook.prototype.setAppearance = undefined;
   if (oldProfile) NativeBook.prototype.setAuthoringProfile = undefined;
   if (oldProfileConstruction) {
     NativeBook.newWithProfile = undefined;

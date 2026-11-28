@@ -1,7 +1,7 @@
-import type { FmdDiagnostic, FmdRenderOptions, FmdPdfRenderOptions, FmdPdfVerifyOptions, FmdPdfVerificationReport, FmdInteractiveRenderOptions, FmdDiffOptions, FmdSemanticDiff, FmdAuthoringProfile } from "./franken_markdown.js";
+import type { FmdAppearance, FmdDiagnostic, FmdRenderOptions, FmdPdfRenderOptions, FmdPdfVerifyOptions, FmdPdfVerificationReport, FmdInteractiveRenderOptions, FmdDiffOptions, FmdSemanticDiff, FmdAuthoringProfile } from "./franken_markdown.js";
 
 export type DocumentFormat = "html" | "pdf" | "svg" | "epub" | "interactive-html";
-type Shared = Pick<FmdRenderOptions, "profile" | "font" | "darkMode" | "fontScale" | "typeSize">;
+type Shared = Pick<FmdRenderOptions, "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize">;
 export interface DocumentOptions {
   html: Shared & Pick<FmdRenderOptions, "title" | "author" | "customCss" | "allowRawHtml" | "lang" | "toc" | "tocDepth" | "pdfImages" | "fontAssets" | "htmlFontFormat" | "fontEmbedding">;
   pdf: Shared & Pick<FmdPdfRenderOptions, "title" | "author" | "metadataEpochSeconds" | "allowRawHtml" | "codeLineNumbers" | "pageNumbers" | "baseFontSize" | "headingScale" | "tableFontSize" | "lang" | "toc" | "tocDepth" | "fitToPages" | "microtype" | "microtypeProtrusion" | "typography" | "optimalPagination" | "strictPagination" | "footnoteBacklinks" | "splitFootnotes" | "baselineGridPt" | "pdfImages" | "fontAssets" | "page" | "running" | "pdfA" | "pdfAStrict">;
@@ -17,6 +17,8 @@ export interface DocumentOutput<K extends DocumentFormat = DocumentFormat> {
   /** Acknowledged by the renderer and checked against this request's dialect.
    * Omitted when no profile was selected, including editable HTML. */
   readonly profile?: FmdAuthoringProfile;
+  /** Checked against the captured selection; editable HTML does not support palettes. */
+  readonly appearance?: K extends "interactive-html" ? never : FmdAppearance;
   readonly bytes: Uint8Array;
   /** Source-byte findings and optional document scope/reason codes are preserved. */
   readonly diagnostics: FmdDiagnostic[];

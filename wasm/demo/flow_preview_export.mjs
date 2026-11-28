@@ -1,7 +1,7 @@
 // Export admission over the preview controller's private state. No rendering or
 // source reconstruction; the session exports its own captured native document.
 
-import { decodeFlowPdfVerification, encodeFlowPdfVerification, normalizeFlowPdfVerification, validateFlowExportResult } from "../flow_export.mjs";
+import { decodeFlowPdfVerification, encodeFlowPdfVerification, normalizeFlowExport, normalizeFlowPdfVerification, validateFlowExportResult } from "../flow_export.mjs";
 import { FlowError } from "../flow_session.mjs";
 
 const same = (a, b) => a?.revision === b?.revision && a?.layoutRevision === b?.layoutRevision;
@@ -38,6 +38,8 @@ export function createPreviewExport(readState) {
       if (current.supportsPdfVerification !== true || typeof current.verifyPdf !== "function")
         fail("UNSUPPORTED_WASM_PACKAGE", "this Flow package cannot verify configured PDF layouts");
       [options] = normalizeFlowPdfVerification(options, expected);
+    } else {
+      [, options] = normalizeFlowExport(format, options, expected);
     }
     const ticket = {};
     job = ticket;
@@ -69,15 +71,15 @@ export function createPreviewExport(readState) {
       if (after.imagesBusy)
         fail("ASSET_BUSY", "selected images are still loading; prepare a fresh export after they finish");
       if (verifying) {
-        const wire = encodeFlowPdfVerification(output, expected, options.maxOutputBytes, before.profile);
+        const wire = encodeFlowPdfVerification(output, expected, options.maxOutputBytes, before.profile, options.appearance);
         if (wire.sourceLengthBytes !== new TextEncoder().encode(source).length
             || (before.font !== undefined && wire.font !== before.font))
           fail("INVALID_WASM_RESPONSE", "verification does not acknowledge the captured source and font");
-        return decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, before.profile);
+        return decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, before.profile, options.appearance);
       }
       if (output?.format !== format)
         fail("INVALID_WASM_RESPONSE", "export format does not match the request");
-      return validateFlowExportResult(output, expected, options?.maxOutputBytes);
+      return validateFlowExportResult(output, expected, options?.maxOutputBytes, options);
     } finally {
       if (job === ticket) job = null;
     }

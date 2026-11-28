@@ -254,6 +254,20 @@ impl FmdBook {
         Ok(())
     }
 
+    /// Select a built-in shared appearance for all subsequent publications.
+    /// Font family, legacy dark-mode policy, page geometry and spacing survive.
+    /// `auto` restores the default light/dark palettes after a fixed preset.
+    ///
+    /// # Errors
+    /// Invalid names leave the entire retained book unchanged.
+    #[wasm_bindgen(js_name = setAppearance)]
+    pub fn set_appearance(&mut self, appearance: &str) -> Result<(), JsValue> {
+        let appearance = crate::wasm_abi::parse_appearance(Some(appearance))
+            .map_err(JsValue::from_str)?;
+        crate::wasm_abi::apply_appearance(self.renderer.options_mut(), appearance);
+        Ok(())
+    }
+
     /// Configure table-of-contents generation and PDF running page numbers.
     /// EPUB's required navigation document is generated independently of this
     /// optional in-content table of contents.

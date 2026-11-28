@@ -9,6 +9,9 @@ export type FmdOutputFormat =
   | "book-pdf";
 export type FmdFont = "sans" | "serif";
 export type FmdDarkMode = "auto" | "disabled";
+/** Shared native palette. Auto retains the theme's existing darkMode policy. */
+export type FmdAppearance = "auto" | "light" | "dark" | "charcoal"
+  | "high-contrast-light" | "high-contrast-dark";
 
 export type FmdFontCollectionBytes = ArrayBuffer | ArrayBufferView;
 export type FmdFontCollectionErrorCode =
@@ -95,6 +98,9 @@ export interface FmdRenderOptions {
   profile?: FmdAuthoringProfile;
   font?: FmdFont;
   darkMode?: FmdDarkMode;
+  /** Built-in palette for HTML/PDF/SVG/EPUB. Explicit values, including auto,
+   * require matching appearance-aware WASM bindings. Omission retains legacy behavior. */
+  appearance?: FmdAppearance;
   /** HTML/PDF/EPUB title; omitted metadata inherits source frontmatter with matching WASM bindings. */
   title?: string;
   /** Ordinary HTML/EPUB replacement stylesheet. Empty explicitly disables defaults. */
@@ -235,7 +241,7 @@ export interface FmdPdfRenderOptions extends FmdRenderOptions {
  * not certify PDF/A or PDF/UA. Other-format settings and pdfA/pdfAStrict are
  * rejected. A fit target reports the resulting page count, not a hard cap. */
 export interface FmdPdfVerifyOptions extends Pick<FmdPdfRenderOptions,
-  "profile" | "font" | "darkMode" | "fontScale" | "typeSize" | "title" | "author" |
+  "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize" | "title" | "author" |
   "metadataEpochSeconds" | "allowRawHtml" | "codeLineNumbers" | "pageNumbers" |
   "baseFontSize" | "headingScale" | "tableFontSize" | "lang" | "toc" | "tocDepth" |
   "fitToPages" | "microtype" | "microtypeProtrusion" | "typography" |
@@ -249,6 +255,8 @@ export interface FmdPdfVerificationReport {
   readonly schema_version: "1";
   readonly target: "pdf";
   readonly profile?: FmdAuthoringProfile;
+  /** Acknowledged palette; additive metadata does not change the native digest. */
+  readonly appearance?: FmdAppearance;
   readonly verdict: "clean" | "findings";
   readonly page_count: number;
   /** Native FNV-1a change detector for the canonical report, not a signature. */
@@ -280,6 +288,8 @@ export interface FmdInteractiveRenderOptions extends Pick<FmdRenderOptions,
 export interface FmdRenderOutput {
   /** Present only after a matching native renderer applied an explicit dialect. */
   readonly profile?: FmdAuthoringProfile;
+  /** Present only after a matching native renderer applied the selected palette. */
+  readonly appearance?: FmdAppearance;
   format: FmdOutputFormat;
   mimeType: string;
   extension: "html" | "pdf" | "svg" | "epub" | "zip";
@@ -304,11 +314,11 @@ export interface FmdDiffRenderOutput extends FmdRenderOutput {
 /** Single-page SVG options. Assets are snapshotted before asynchronous init;
  * a matching resource-capable WASM binary is required when assets are supplied.
  * TOC options require the navigation-capable binding; explicit markers also
- * render linked outlines in matching packages. Explicit darkMode selects the
- * shared theme palette; Auto is deterministic light.
+ * render linked outlines in matching packages. Appearance selects a shared
+ * native palette; auto is deterministic light for static SVG.
  */
 export interface FmdSvgRenderOptions extends Pick<FmdRenderOptions,
-  "profile" | "font" | "darkMode" | "fontScale" | "typeSize" | "maxWidthPt" | "pdfImages" | "fontAssets" | "toc" | "tocDepth"> {}
+  "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize" | "maxWidthPt" | "pdfImages" | "fontAssets" | "toc" | "tocDepth"> {}
 export interface FmdSvgRenderOutput extends FmdRenderOutput {
   format: "svg";
   mimeType: "image/svg+xml";
@@ -330,9 +340,9 @@ export interface FmdBookSourceOptions {
 
 /** Root one-shot PDF options. Include resources or disabled expansion require
  * renderBookPdfConfiguredSources in the matching generated WASM package.
- * Chapter-aware PDF/A remains available from the ./book entry point.
+ * Chapter-aware PDF/A and appearance selection are available from ./book.
  */
-export interface FmdBookPdfOptions extends Omit<FmdPdfRenderOptions, "pdfA" | "pdfAStrict">,
+export interface FmdBookPdfOptions extends Omit<FmdPdfRenderOptions, "pdfA" | "pdfAStrict" | "appearance">,
   FmdBookSourceOptions {}
 
 /** Canonical offline HTML-site options. PDF-only settings are rejected rather

@@ -28,6 +28,8 @@ use std::borrow::Cow;
 
 use crate::ast::{Align, Block, DefinitionItem, Document, Inline, List, ListItem, Table};
 
+mod table_spans;
+
 /// Deepest nesting raw HTML may add (inline formatting frames, and block
 /// containers such as quotes, lists and tables). Deeper tags keep their
 /// content but add no level, so flat adversarial input like ten thousand
@@ -47,6 +49,9 @@ const MAX_TABLE_PADDING_CELLS: usize = 512 * 1024;
 /// its source rows as paragraphs, with visible cell separators and a strong
 /// first row. Inline content and row order are retained without expanding the
 /// sparse grid. Tables within the limit keep their ordinary native structure.
+/// Supported HTML spans retain each cell at its original grid origin, with
+/// empty covered slots. Overlapping or row-extending spans use the same text
+/// fallback; the native AST does not claim merged-cell painting.
 #[must_use]
 pub fn lower(doc: &Document) -> Cow<'_, Document> {
     if !blocks_have_html(&doc.blocks) {
@@ -1189,10 +1194,13 @@ enum Container {
     Item(Vec<Block>),
     Table {
         before: Vec<Block>,
-        rows: Vec<Vec<Vec<Inline>>>,
-        row: Option<Vec<Vec<Inline>>>,
+        rows: Vec<table_spans::Row>,
+        row: Option<table_spans::Row>,
+        group: usize,
+        section: Option<String>,
+        footer: bool,
     },
-    Cell(Vec<Inline>),
+    Cell(table_spans::Cell),
 }
 
 impl Container {
@@ -1234,7 +1242,7 @@ impl BlockBuilder {
             Some(Container::Root(blocks) | Container::Quote(blocks) | Container::Item(blocks)) => {
                 blocks.push(block);
             }
-            Some(Container::Cell(cell)) => append_cell_block(block, cell),
+            Some(Container::Cell(cell)) => append_cell_block(block, &mut cell.inlines),
             Some(Container::Table { before, .. }) => before.push(block),
             Some(Container::List { items, .. }) => items.push(ListItem {
                 task: None,
@@ -1302,7 +1310,8 @@ impl BlockBuilder {
         match name {
             "p" | "div" | "center" | "section" | "article" | "header" | "footer" | "main"
             | "nav" | "aside" | "figure" | "figcaption" | "address" | "hgroup" | "details"
-            | "caption" | "thead" | "tbody" | "tfoot" | "dl" | "dt" | "dd" => self.flush(),
+            | "caption" | "dl" | "dt" | "dd" => self.flush(),
+            "thead" | "tbody" | "tfoot" => self.table_section(tag),
             "summary" => {
                 self.flush();
                 self.summary = !tag.closing;
@@ -1364,21 +1373,21 @@ impl BlockBuilder {
                         before: Vec::new(),
                         rows: Vec::new(),
                         row: None,
+                        group: 0,
+                        section: None,
+                        footer: false,
                     });
                 }
             }
             "tr" => {
                 self.flush();
-                if matches!(self.stack.last(), Some(Container::Cell(_))) {
-                    self.pop_container();
-                }
-                if let Some(Container::Table { rows, row, .. }) = self.stack.last_mut() {
-                    if let Some(done) = row.take() {
-                        rows.push(done);
-                    }
-                    if !tag.closing {
-                        *row = Some(Vec::new());
-                    }
+                self.finish_table_row();
+                if !tag.closing
+                    && let Some(Container::Table {
+                        row, group, footer, ..
+                    }) = self.stack.last_mut()
+                {
+                    *row = Some(table_spans::Row::new(*group, *footer));
                 }
             }
             "td" | "th" => {
@@ -1387,10 +1396,64 @@ impl BlockBuilder {
                     self.pop_container();
                 }
                 if !tag.closing && matches!(self.stack.last(), Some(Container::Table { .. })) {
-                    self.stack.push(Container::Cell(Vec::new()));
+                    self.stack
+                        .push(Container::Cell(table_spans::Cell::new(&tag.attrs)));
                 }
             }
             _ => self.para.push(Inline::Html(source.to_string())),
+        }
+    }
+
+    /// Close only the nearest table's descendants. Nested tables own their
+    /// own cells/groups; a missing row or cell end tag cannot change the outer
+    /// table's span occupation.
+    fn finish_table_row(&mut self) {
+        let Some(table) = self
+            .stack
+            .iter()
+            .rposition(|container| matches!(container, Container::Table { .. }))
+        else {
+            return;
+        };
+        while self.stack.len() > table + 1 {
+            self.pop_container();
+        }
+        if let Some(Container::Table { rows, row, .. }) = self.stack.last_mut()
+            && let Some(done) = row.take()
+        {
+            rows.push(done);
+        }
+    }
+
+    fn table_section(&mut self, tag: &Tag) {
+        let Some(table) = self
+            .stack
+            .iter()
+            .rposition(|container| matches!(container, Container::Table { .. }))
+        else {
+            self.flush();
+            return;
+        };
+        // Stray group closes are ignored, like the existing unmatched
+        // container closes. They must not terminate another group's rowspan=0.
+        if tag.closing
+            && let Container::Table { section, .. } = &self.stack[table]
+            && section.as_deref() != Some(tag.name.as_str())
+        {
+            return;
+        }
+        self.flush();
+        self.finish_table_row();
+        if let Some(Container::Table {
+            group,
+            section,
+            footer,
+            ..
+        }) = self.stack.last_mut()
+        {
+            *group += 1;
+            *section = (!tag.closing).then(|| tag.name.clone());
+            *footer = !tag.closing && tag.name == "tfoot";
         }
     }
 
@@ -1444,15 +1507,22 @@ impl BlockBuilder {
                     }));
                 }
             }
-            Container::Cell(inlines) => {
-                if let Some(Container::Table { row, .. }) = self.stack.last_mut() {
-                    row.get_or_insert_with(Vec::new).push(merge_texts(inlines));
+            Container::Cell(mut cell) => {
+                cell.inlines = merge_texts(cell.inlines);
+                if let Some(Container::Table {
+                    row, group, footer, ..
+                }) = self.stack.last_mut()
+                {
+                    row.get_or_insert_with(|| table_spans::Row::new(*group, *footer))
+                        .cells
+                        .push(cell);
                 }
             }
             Container::Table {
                 before,
                 mut rows,
                 row,
+                ..
             } => {
                 for block in before {
                     self.push_block(block);
@@ -1460,8 +1530,7 @@ impl BlockBuilder {
                 if let Some(row) = row {
                     rows.push(row);
                 }
-                rows.retain(|row| !row.is_empty());
-                for block in table_blocks_from_rows(rows) {
+                for block in table_blocks_from_spanned_rows(rows) {
                     self.push_block(block);
                 }
             }
@@ -1496,6 +1565,32 @@ fn merge_texts(inlines: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
+fn table_blocks_from_spanned_rows(rows: Vec<table_spans::Row>) -> Vec<Block> {
+    if !table_spans::has_spans(&rows) {
+        return table_blocks_from_rows(table_spans::source_rows(rows));
+    }
+    match table_spans::plan(&rows, MAX_TABLE_PADDING_CELLS) {
+        Some(plan) if plan.columns > 0 => table_blocks_from_rows(plan.into_grid(rows)),
+        _ => table_rows_as_paragraphs(table_spans::source_rows(rows)),
+    }
+}
+
+fn table_rows_as_paragraphs(rows: Vec<Vec<Vec<Inline>>>) -> Vec<Block> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let inlines = table_row_inlines(row);
+            // The ordinary native table treats its first row as a header.
+            // Retain that distinction without synthesizing another grid.
+            Block::Paragraph(if index == 0 {
+                vec![Inline::Strong(inlines)]
+            } else {
+                inlines
+            })
+        })
+        .collect()
+}
+
 fn table_blocks_from_rows(mut rows: Vec<Vec<Vec<Inline>>>) -> Vec<Block> {
     let Some(columns) = rows
         .iter()
@@ -1516,20 +1611,7 @@ fn table_blocks_from_rows(mut rows: Vec<Vec<Vec<Inline>>>) -> Vec<Block> {
         })
         .is_some();
     if !admitted {
-        return rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                let inlines = table_row_inlines(row);
-                // The ordinary native table treats its first row as a header.
-                // Retain that distinction without synthesizing another grid.
-                Block::Paragraph(if index == 0 {
-                    vec![Inline::Strong(inlines)]
-                } else {
-                    inlines
-                })
-            })
-            .collect();
+        return table_rows_as_paragraphs(rows);
     }
     for row in &mut rows {
         row.resize_with(columns, Vec::new);

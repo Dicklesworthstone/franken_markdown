@@ -1259,6 +1259,14 @@ Honest about what the renderer does not do yet.
   Raw HTML lowering checks the same padding budget before allocating a grid.
   An over-budget HTML table retains every source row as a paragraph, with cell
   separators and an emphasized header; styles, links and images remain intact.
+- **HTML table spans preserve column placement in native output.** PDF and SVG
+  retain each `rowspan`/`colspan` cell at its original grid
+  origin and leave covered slots empty, so later values stay under the right
+  columns. Row-group boundaries and `rowspan="0"` remain meaningful. This is
+  a rectangular projection, without merged borders or multi-level header
+  associations; overlapping, row-extending or over-budget spans preserve the
+  authored rows as readable paragraphs. HTML and EPUB retain their sanitized
+  span markup. See [HTML table spans](docs/HTML_TABLE_SPANS.md).
 - **Wide PDF tables use successive column panels.** Each panel can continue
   across pages with repeated headers. The first column repeats as row context
   when at least two columns fit; very narrow pages use single-column panels in

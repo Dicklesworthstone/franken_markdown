@@ -654,3 +654,70 @@ fn height_fits_are_reported_without_mutating_source_or_cached_geometry() {
             .all(|run| !run.text.contains('\u{1e}'))
     );
 }
+
+#[test]
+fn repeated_tables_fit_formulas_for_each_preceding_heading() {
+    let source = matrix(30);
+    let table = format!(
+        "| Formula | Label |\n| --- | --- |\n| [${source}$](https://example.com/formula) | café |\n"
+    );
+    let opts = options();
+    let heading = "# Prelude\n\n";
+    let height = |bounds: Rect| bounds[3] - bounds[1];
+    // Each occurrence must agree with a fresh render under the same heading
+    // keep. The standalone outputs are deliberately different: the heading
+    // and its underline consume real page room before the formula's row.
+    let standalone: Vec<_> = ["", heading]
+        .into_iter()
+        .map(|prefix| {
+            let pdf = render_pdf(&format!("{prefix}{table}"), &opts).unwrap();
+            assert_formulas_inside(&pdf, 1);
+            let bounds = Objects::new(&pdf).formula_bounds();
+            assert_eq!(bounds.len(), 1);
+            height(bounds[0])
+        })
+        .collect();
+    assert!(
+        standalone[0] > standalone[1] + 10.0,
+        "the probe must need different measured formula fits: {standalone:?}"
+    );
+
+    for (prefixes, expected) in [
+        (["", heading], [standalone[0], standalone[1]]),
+        ([heading, ""], [standalone[1], standalone[0]]),
+        ([heading, heading], [standalone[1], standalone[1]]),
+    ] {
+        let markdown = format!("{}{table}\n{}{table}", prefixes[0], prefixes[1]);
+        let pdf = render_pdf(&markdown, &opts).unwrap();
+        assert_formulas_inside(&pdf, 2);
+        let objects = Objects::new(&pdf);
+        let bounds = objects.formula_bounds();
+        assert_eq!(bounds.len(), 2);
+        for (index, (&bounds, expected)) in bounds.iter().zip(expected).enumerate() {
+            assert!(
+                (height(bounds) - expected).abs() < 0.04,
+                "occurrence {index} under {prefixes:?}: expected {expected}, got {}",
+                height(bounds)
+            );
+        }
+        assert_eq!(objects.formula_links().len(), 2);
+        assert_eq!(
+            visible_prose(&objects, [24.0, 24.0, 192.0, 192.0])
+                .matches("café")
+                .count(),
+            2
+        );
+        assert_eq!(
+            pdf,
+            render_pdf_emitted(
+                &markdown,
+                &opts,
+                PdfEmitOptions {
+                    emission: PdfPageEmission::Monolithic,
+                    ..PdfEmitOptions::default()
+                }
+            )
+            .unwrap()
+        );
+    }
+}

@@ -5022,6 +5022,7 @@ impl SimpleParagraphLayoutCache {
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct TableLayoutKey {
     note_source: usize,
+    preceding_heading_height_bits: u32,
     indent_bits: u32,
     page_width_bits: u32,
     page_height_bits: u32,
@@ -5051,6 +5052,7 @@ impl TableLayoutKey {
         page: PageGeom,
         font_size: f32,
         spacing: spacing::Policy,
+        preceding_heading_height: f32,
     ) -> Option<Self> {
         let cell_count = table
             .head
@@ -5076,6 +5078,7 @@ impl TableLayoutKey {
 
         Some(Self {
             note_source: 0,
+            preceding_heading_height_bits: preceding_heading_height.to_bits(),
             indent_bits: indent.to_bits(),
             page_width_bits: page.width.to_bits(),
             page_height_bits: page.height.to_bits(),
@@ -18895,7 +18898,18 @@ fn layout_table(
         width_cache: &cx.width_cache,
         links: &mut cx.links,
     };
-    let Some(mut key) = TableLayoutKey::new(table, indent, page, nominal_size, spacing) else {
+    // Tall formulas reserve room for the immediately preceding heading chain.
+    // That room is occurrence-specific even when table source and page settings
+    // are identical; reusing another occurrence's fitted geometry can strand a
+    // heading or unnecessarily shrink the later table's formula.
+    let Some(mut key) = TableLayoutKey::new(
+        table,
+        indent,
+        page,
+        nominal_size,
+        spacing,
+        page.preceding_heading_height(out),
+    ) else {
         layout_table_uncached(table, spec, out);
         return;
     };
@@ -38036,7 +38050,8 @@ mod pdf_writer_tests {
         };
 
         assert!(
-            TableLayoutKey::new(&table, 0.0, test_page_geom(), 10.0, Default::default()).is_none(),
+            TableLayoutKey::new(&table, 0.0, test_page_geom(), 10.0, Default::default(), 0.0)
+                .is_none(),
             "the table cache key must bound inline node count, not just text bytes"
         );
     }

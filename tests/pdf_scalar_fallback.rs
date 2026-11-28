@@ -107,10 +107,7 @@ fn literal_code_wraps_at_the_fallback_glyph_width_without_losing_source() {
     opts.theme.page.margins.right_pt = 20.0;
     let code = "xᵢᵗʰ".repeat(24);
     let source = format!("`xᵢ  nᵗʰ`\n\n```text\n{code}\n```\n");
-    let base = source
-        .replace('ᵢ', "i")
-        .replace('ᵗ', "t")
-        .replace('ʰ', "h");
+    let base = source.replace('ᵢ', "i").replace('ᵗ', "t").replace('ʰ', "h");
     let pdf = render_pdf(&source, &opts).unwrap();
     pdf_content::assert_same_paint(&pdf, &render_pdf(&base, &opts).unwrap());
     let layer = verification_text_layer(&parse_markdown(&source), &opts).unwrap();
@@ -148,7 +145,11 @@ fn a_real_source_glyph_wins_and_unavailable_replacements_still_warn() {
     let mut sans = options();
     sans.theme.font = FontFamily::Sans;
     let source = "2² 3³";
-    let font = fonts::body_font(FontFamily::Sans, fonts::FontStyle::Regular).unwrap();
+    let font = franken_markdown::text::Font::parse(fonts::body_bytes(
+        FontFamily::Sans,
+        fonts::FontStyle::Regular,
+    ))
+    .unwrap();
     assert_ne!(font.glyph_index('²'), 0);
     assert_ne!(font.glyph_index('³'), 0);
     assert!(actual_text(&render_pdf(source, &sans).unwrap()).is_empty());

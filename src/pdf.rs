@@ -36928,6 +36928,8 @@ mod pdf_writer_tests {
             super::word_protrusion(
                 &[inline_math_tok],
                 font_size_of(11.0),
+                &faces,
+                &std::cell::RefCell::new(super::WidthCache::default()),
                 crate::layout::MicrotypeOptions::CONSERVATIVE,
             ),
             crate::layout::Protrusion::default()

@@ -729,6 +729,29 @@ fn tag(name: String, closing: bool, self_closing: bool, attrs: Vec<(String, Stri
     }
 }
 
+// The existing HTML entity grammar admits at most 32 bytes between '&' and
+// ';'. Bound the search itself, not just the length of a discovered candidate:
+// repeated unterminated ampersands must never rescan the remaining document.
+const MAX_ENTITY_BODY_BYTES: usize = 32;
+
+#[cfg(test)]
+std::thread_local! {
+    static ENTITY_SEARCH_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn entity_end(after_ampersand: &str) -> Option<usize> {
+    after_ampersand
+        .as_bytes()
+        .iter()
+        .take(MAX_ENTITY_BODY_BYTES + 1)
+        .position(|&byte| {
+            #[cfg(test)]
+            ENTITY_SEARCH_BYTES.with(|work| work.set(work.get().saturating_add(1)));
+            byte == b';'
+        })
+        .filter(|&end| end > 0)
+}
+
 /// Decode HTML character references (named, decimal and hexadecimal).
 fn decode_entities(text: &str) -> String {
     if !text.contains('&') {
@@ -739,22 +762,18 @@ fn decode_entities(text: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp + 1..];
-        let decoded = after
-            .find(';')
-            .filter(|&semi| semi > 0 && semi <= 32)
-            .and_then(|semi| {
-                let body = &after[..semi];
-                let value = if let Some(hex) =
-                    body.strip_prefix("#x").or_else(|| body.strip_prefix("#X"))
-                {
+        let decoded = entity_end(after).and_then(|semi| {
+            let body = &after[..semi];
+            let value =
+                if let Some(hex) = body.strip_prefix("#x").or_else(|| body.strip_prefix("#X")) {
                     numeric_reference(hex, 16)
                 } else if let Some(dec) = body.strip_prefix('#') {
                     numeric_reference(dec, 10)
                 } else {
                     crate::parse::entities::lookup(body).map(str::to_string)
                 };
-                value.map(|value| (value, semi + 1))
-            });
+            value.map(|value| (value, semi + 1))
+        });
         match decoded {
             Some((value, consumed)) => {
                 out.push_str(&value);
@@ -768,6 +787,50 @@ fn decode_entities(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+#[cfg(test)]
+mod entity_bounds_tests {
+    use super::{ENTITY_SEARCH_BYTES, MAX_ENTITY_BODY_BYTES, decode_entities, entity_end};
+
+    #[test]
+    fn repeated_invalid_entities_have_linear_candidate_search_work() {
+        for count in [2, 32, 4096] {
+            for (source, expected) in [
+                ("&".repeat(count), "&".repeat(count)),
+                (
+                    format!("{};", "&".repeat(count)),
+                    format!("{};", "&".repeat(count)),
+                ),
+                (
+                    format!("{}&amp;", "&bad".repeat(count)),
+                    format!("{}&", "&bad".repeat(count)),
+                ),
+            ] {
+                ENTITY_SEARCH_BYTES.with(|work| work.set(0));
+                assert_eq!(decode_entities(&source), expected);
+                let work = ENTITY_SEARCH_BYTES.with(std::cell::Cell::get);
+                assert!(
+                    work <= source.len() * (MAX_ENTITY_BODY_BYTES + 1),
+                    "entity scans examined {work} bytes for {} source bytes",
+                    source.len()
+                );
+                assert!(work > 0, "the fixture must exercise candidate searches");
+            }
+        }
+    }
+
+    #[test]
+    fn bounded_search_keeps_first_semicolon_and_utf8_boundaries() {
+        assert_eq!(entity_end(";amp;"), None);
+        assert_eq!(entity_end("amp;later;"), Some(3));
+        assert_eq!(entity_end(&format!("{};", "x".repeat(32))), Some(32));
+        assert_eq!(entity_end(&format!("{};", "x".repeat(33))), None);
+        // The search window may end within a multibyte scalar, but slicing is
+        // done only at an actual ASCII semicolon, which is a UTF-8 boundary.
+        assert_eq!(entity_end(&format!("{}é;", "x".repeat(31))), None);
+        assert_eq!(entity_end(&format!("{}é;", "x".repeat(30))), Some(32));
+    }
 }
 
 fn numeric_reference(digits: &str, radix: u32) -> Option<String> {
@@ -1091,9 +1154,13 @@ fn has_visible_content(inlines: &[Inline]) -> bool {
 /// Drop leading/trailing whitespace and breaks a removed tag or comment left
 /// at a paragraph edge.
 fn trim_inlines(mut inlines: Vec<Inline>) -> Vec<Inline> {
-    while inlines.first().is_some_and(is_blank_inline) {
-        inlines.remove(0);
-    }
+    // Compact the surviving suffix once. Removing each leading break/text
+    // separately shifts the whole Vec repeatedly on otherwise tiny HTML.
+    let leading = inlines
+        .iter()
+        .take_while(|inline| is_blank_inline(inline))
+        .count();
+    inlines.drain(..leading);
     while inlines.last().is_some_and(is_blank_inline) {
         inlines.pop();
     }

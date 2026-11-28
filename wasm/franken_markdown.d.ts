@@ -148,7 +148,12 @@ export interface FmdRenderOptions {
   typography?: FmdPdfTypography;
   /** Globally optimal (Plass) PDF page breaking instead of greedy. */
   optimalPagination?: boolean;
-  /** Host-supplied image bytes for HTML, PDF, EPUB and SVG; each export enforces resource limits. */
+  /** Host-supplied image bytes for HTML, PDF, EPUB and SVG.
+   * HTML/PDF admit at most 4096 images; destinations are unique after trimming
+   * and occupy at most 64 KiB UTF-8 in total. Each image/font contains 1 byte through 32 MiB,
+   * with at most 128 MiB combined. Shared/detached storage is refused.
+   * Only the exact intrinsic buffer/view range is captured before init yields.
+   * EPUB/SVG retain their documented export-specific resource limits. */
   pdfImages?: FmdPdfImageAsset[];
   /** Host-supplied TrueType font bytes by renderer slot. */
   fontAssets?: FmdFontAsset[];
@@ -530,11 +535,15 @@ export function renderBookSite(
   options?: FmdBookSiteOptions,
 ): Promise<FmdBookSiteOutput>;
 export function renderEpub(markdown: string, options?: FmdRenderOptions): Promise<FmdRenderOutput>;
+/** Render well-formed Unicode Markdown, at most 32 MiB UTF-8. Invalid source
+ * or resource limits reject before initialization and payload copies. */
 export function renderHtml(markdown: string, options?: FmdRenderOptions): Promise<FmdRenderOutput>;
 export function renderInteractiveHtml(
   markdown: string,
   options?: FmdInteractiveRenderOptions,
 ): Promise<FmdRenderOutput>;
+/** Every PDF route admits the same well-formed, 32 MiB UTF-8 source and
+ * FmdRenderOptions resource limits before initialization and payload copies. */
 export function renderPdf(markdown: string, options?: FmdPdfRenderOptions): Promise<FmdRenderOutput>;
 export function renderSemanticDiff(
   oldMarkdown: string,

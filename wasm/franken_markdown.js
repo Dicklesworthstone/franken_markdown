@@ -189,8 +189,12 @@ export async function renderHtml(markdown, options = {}) {
   const htmlFontFormat = stringOption(options.htmlFontFormat);
   if (htmlFontFormat !== undefined)
     requireBindingArguments(render, 20, "HTML font format selection");
-  const pdfImages = pdfImagesOption(options.pdfImages);
-  const fontAssets = fontAssetsOption(options.fontAssets).map(asset => ({
+  const source = markdownSource(markdown, 32 * 1024 * 1024);
+  const imageInput = options.pdfImages, fontInput = options.fontAssets;
+  admitDocumentAssetCounts(imageInput, fontInput, "HTML");
+  const pdfImages = pdfImagesOption(imageInput), fonts = fontAssetsOption(fontInput);
+  admitArchivalPdfAssets(pdfImages, fonts, "HTML");
+  const fontAssets = fonts.map(asset => ({
     ...asset, bytes: new Uint8Array(asset.bytes),
   }));
   const fontScale = fontScaleOption(options.fontScale ?? options.typeSize);
@@ -205,7 +209,7 @@ export async function renderHtml(markdown, options = {}) {
     offset += image.bytes.length;
   }
   const args = [
-    String(markdown),
+    source,
     stringOption(options.font),
     darkModeOption(options.darkMode),
     verbatimOption(options.title),
@@ -281,18 +285,11 @@ export async function renderPdf(markdown, options = {}) {
     const count = archival.pdfA ? 38 : baselineGridPt > 0 ? 37 : running?.hasImages ? 36 : running ? 33 : geometry.length ? 29 : 28;
     requireBindingArguments(render, count, "PDF typography, pagination and footnote backlinks");
   }
-  const bounded = profile !== undefined || archival.pdfA !== undefined;
-  const source = bounded ? String(markdown) : undefined;
+  const source = markdownSource(markdown, 32 * 1024 * 1024);
   const imageInput = options.pdfImages, fontInput = options.fontAssets;
-  if (bounded) {
-    archivalPdfTextBytes(source, 32 * 1024 * 1024);
-    for (const [input, maximum, label] of [[imageInput, 4096, "pdfImages"], [fontInput, 5, "fontAssets"]]) {
-      if (input != null && (!Array.isArray(input) || input.length > maximum))
-        throw new RangeError(`PDF/A ${label} must be an array with at most ${maximum} entries`);
-    }
-  }
+  admitDocumentAssetCounts(imageInput, fontInput, "PDF");
   const pdfImages = pdfImagesOption(imageInput), fonts = fontAssetsOption(fontInput);
-  if (bounded) admitArchivalPdfAssets(pdfImages, fonts);
+  admitArchivalPdfAssets(pdfImages, fonts, "PDF");
   const fontAssets = fonts.map(asset => ({
     ...asset, bytes: new Uint8Array(asset.bytes),
   }));
@@ -315,7 +312,7 @@ export async function renderPdf(markdown, options = {}) {
 
   const toc = options.toc;
   const args = [
-    source ?? String(markdown),
+    source,
     stringOption(options.font),
     darkModeOption(options.darkMode),
     verbatimOption(options.title),
@@ -456,6 +453,23 @@ export async function verifyPdf(markdown, options = {}) {
     // native digest unchanged and acknowledge explicit selection additively.
     return Object.freeze(profile === undefined ? report : { ...report, profile });
   } catch (error) { throw normalizePdfPaginationError(error); }
+}
+
+// Keep the legacy String coercion, but refuse source that UTF-8 encoding would
+// silently replace. Do not normalize BOMs, line endings or Unicode spelling.
+// Analysis/comparison retain their existing size policy; publication supplies
+// its established byte ceiling before resource normalization or initialization.
+function markdownSource(value, maximum = Number.MAX_SAFE_INTEGER) {
+  const source = String(value);
+  archivalPdfTextBytes(source, maximum, "Markdown source");
+  return source;
+}
+
+function admitDocumentAssetCounts(images, fonts, label) {
+  for (const [input, maximum, field] of [[images, 4096, "pdfImages"], [fonts, 5, "fontAssets"]]) {
+    if (input != null && (!Array.isArray(input) || input.length > maximum))
+      throw new RangeError(`${label} ${field} must be an array with at most ${maximum} entries`);
+  }
 }
 
 // Match the bounded native admission before allocating host payload copies.
@@ -1045,7 +1059,7 @@ async function analyzeDocument(markdown, options, ordinary, name, label) {
   const analyze = profile === undefined ? ordinary
     : requireBrowserBinding(name, "profile-aware document analysis");
   if (profile !== undefined) requireBindingArguments(analyze, 2, "Profile-aware document analysis");
-  const source = String(markdown);
+  const source = markdownSource(markdown);
   await init();
   const report = parseJson(profile === undefined ? analyze(source) : analyze(source, profile), label);
   if (profile === undefined) return report;
@@ -1081,7 +1095,7 @@ function semanticDiffRequest(oldMarkdown, newMarkdown, options, ordinary, name) 
   if (profile !== undefined) requireBindingArguments(render, 5, "Profile-aware revision comparison");
   // Preserve the existing label coercion and four-argument legacy ABI, while
   // capturing both source strings, names and grammar before even warm init.
-  const args = [String(oldMarkdown), String(newMarkdown),
+  const args = [markdownSource(oldMarkdown), markdownSource(newMarkdown),
     verbatimOption(options.oldName), verbatimOption(options.newName),
     ...(profile === undefined ? [] : [profile])];
   return { render, args, profile };
@@ -1876,14 +1890,17 @@ function fontWeightOption(value, label) {
 }
 
 function bytesOption(value, label) {
-  if (value instanceof Uint8Array) {
-    return value;
+  // Normalize the exact intrinsic range before any budget check or copy. A
+  // typed array may shadow its public buffer/offset/length or iterator, and a
+  // budget based on those properties would not bound the subsequent copy.
+  try {
+    const isView = ArrayBuffer.isView(value);
+    const buffer = isView ? collectionViewField(value, "buffer") : value;
+    const length = collectionBufferLength.call(buffer); // Reject shared storage.
+    return new Uint8Array(buffer,
+      isView ? collectionViewField(value, "byteOffset") : 0,
+      isView ? collectionViewField(value, "byteLength") : length);
+  } catch {
+    throw new TypeError(`${label} must be an attached, non-shared ArrayBuffer or typed-array view`);
   }
-  if (value instanceof ArrayBuffer) {
-    return new Uint8Array(value);
-  }
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
-  throw new TypeError(`${label} must be a Uint8Array, ArrayBuffer, or typed-array view`);
 }

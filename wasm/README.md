@@ -357,6 +357,26 @@ caller buffers do not retarget that render. This applies after initialization
 has already completed too. Submit another call to render later changes.
 PDF, SVG and EPUB already use the same request-ownership model.
 
+### Source and resource admission
+
+Direct HTML and PDF rendering admit at most 32 MiB of UTF-8 Markdown before
+copying image/font payloads or initializing WASM. Every PDF configuration uses
+the same limits, including the default renderer, custom paper, running bands,
+baseline grids, authoring profiles and PDF/A. Up to 4096 images and five font
+slots are accepted. Each image/font contains 1 byte through 32 MiB, with at most
+128 MiB combined. Image destinations must be unique after trimming and occupy
+at most 64 KiB of UTF-8 text in total.
+
+Inputs retain their exact buffer/view ranges; shared or detached storage is
+refused. Shadowed typed-array properties cannot change the admitted range or
+bypass a byte budget. HTML/PDF, document analysis and revision comparison reject
+unpaired UTF-16 surrogates instead of letting the native UTF-8 encoder silently
+replace source characters. Valid source keeps its BOM, line endings and Unicode
+spelling, and the existing one-time string coercion is preserved. Unpaired
+surrogates, ambiguous image destinations and unsupported byte storage reject
+with a `TypeError`; byte/count budget refusals use a `RangeError`. Worker, Flow
+and demo APIs have their own source, queue and output limits.
+
 ### Markdown authoring profiles
 
 Single-document HTML, PDF (including PDF/A), SVG and EPUB exports accept

@@ -474,7 +474,7 @@ function admitArchivalPdfAssets(images, fonts, label = "PDF/A") {
   const destinations = new Set();
   let textBytes = 0, total = 0;
   for (const image of images) {
-    textBytes += archivalPdfTextBytes(image.destination, 8192, label);
+    textBytes += archivalPdfTextBytes(image.destination, 65536, label);
     if (textBytes > 65536) throw new RangeError(`${label} image destinations exceed 64 KiB`);
     if (destinations.has(image.destination)) throw new TypeError(`${label} image destinations must be unique`);
     destinations.add(image.destination);
@@ -670,7 +670,7 @@ function svgArguments(markdown, options, supportsResources) {
   const imageViews = [], fontViews = [];
   let imageBytes = 0, nameBytes = 0, fontBytes = 0;
   for (const image of images) {
-    nameBytes += svgTextBytes(image.destination, 8192, "image destination");
+    nameBytes += svgTextBytes(image.destination, 65536, "image destination");
     if (nameBytes > 65536) throw new RangeError("SVG image destinations exceed 64 KiB");
     if (/[\u0000-\u001f\u007f-\u009f]/u.test(image.destination)) {
       throw new TypeError("SVG image destinations must not contain controls");
@@ -818,7 +818,7 @@ function epubArguments(markdown, options, fontEmbedding, profile) {
   const destinations = new Set();
   let imageBytes = 0, destinationBytes = 0, fontBytes = 0;
   for (const image of images) {
-    destinationBytes += epubTextBytes(image.destination, 8192, "image destination");
+    destinationBytes += epubTextBytes(image.destination, 65536, "image destination");
     if (destinationBytes > 65536) throw new RangeError("EPUB image destinations exceed 64 KiB");
     if (destinations.has(image.destination)) throw new TypeError("EPUB image destinations must be unique");
     destinations.add(image.destination);

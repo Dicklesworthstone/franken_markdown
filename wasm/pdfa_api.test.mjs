@@ -216,7 +216,7 @@ test("archival resource admission rejects native-limit violations before copying
   for (const options of [
     { pdfImages: [{ destination: "empty", bytes: new Uint8Array() }] },
     { pdfImages: [{ destination: "same", bytes: new Uint8Array([1]) }, { destination: "same", bytes: new Uint8Array([2]) }] },
-    { pdfImages: [{ destination: "x".repeat(8193), bytes: new Uint8Array([1]) }] },
+    { pdfImages: [{ destination: "x".repeat(65537), bytes: new Uint8Array([1]) }] },
     { pdfImages: [{ destination: "shared", bytes: new Uint8Array(new SharedArrayBuffer(1)) }] },
   ]) await assert.rejects(f.api.renderPdf("source", { ...options, pdfA: "2b" }));
   const payload = new Uint8Array(32 * 1024 * 1024);

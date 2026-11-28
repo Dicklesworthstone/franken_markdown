@@ -42,6 +42,14 @@ fn options() -> WasmRenderOptions {
 }
 
 #[test]
+fn embedded_image_destinations_share_the_aggregate_utf8_budget() {
+    let exact = "é".repeat(32 * 1024);
+    assert!(admit_inputs("", &[exact.clone()], b"a", &[1], [&[]; 5]).is_ok());
+    assert!(admit_inputs("", &[format!("{exact}x")], b"a", &[1], [&[]; 5]).is_err());
+    assert!(admit_inputs("", &[exact, "b".into()], b"ab", &[1, 1], [&[]; 5]).is_err());
+}
+
+#[test]
 fn archival_admission_is_exact_and_does_not_silently_change_profiles() {
     assert_eq!(archival_settings("off", false).unwrap(), PdfASettings::OFF);
     assert_eq!(archival_settings("2b", false).unwrap(), PdfASettings::a2b());

@@ -259,11 +259,11 @@ pub(super) fn admit_inputs(
     let mut text_bytes = 0usize;
     for destination in destinations {
         if destination.trim().is_empty()
-            || destination.len() > 8192
+            || destination.len() > 64 * 1024
             || !seen.insert(destination.as_str())
         {
             return Err(
-                "archival PDF image destinations must be nonempty, unique and at most 8 KiB",
+                "archival PDF image destinations must be nonempty, unique and at most 64 KiB",
             );
         }
         text_bytes += destination.len();

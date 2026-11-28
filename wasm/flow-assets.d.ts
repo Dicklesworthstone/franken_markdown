@@ -33,6 +33,17 @@ export interface FlowImageLoadContext {
   /** Enforce while reading, before returning bytes; no ambient fetch is used. */
   readonly maxBytes: number;
 }
+/** Explicitly authorize source-carried PNG/JPEG/GIF/SVG bytes, without I/O.
+ * Accepts base64, percent-escaped bytes/base64 and literal UTF-8, with optional
+ * charset=utf-8 before base64. Destinations are bounded to 64 KiB UTF-8; decoded
+ * bytes are counted against context.maxBytes before allocation. Raw URL controls
+ * must be percent-escaped. Returns null for other schemes; malformed/unsupported
+ * data URLs throw FlowAssetError. Full container/pixel checks remain the asset
+ * manager's responsibility. Never used as an automatic fallback after refusal. */
+export function loadEmbeddedFlowImage(
+  request: Readonly<FlowAssetRequest>,
+  context: FlowImageLoadContext,
+): Uint8Array | null;
 export interface FlowImageDecodeContext {
   readonly signal: AbortSignal;
   readonly mime: "image/png" | "image/jpeg" | "image/gif" | "image/svg+xml";

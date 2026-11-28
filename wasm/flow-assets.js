@@ -1,6 +1,6 @@
-import { assetFailure, decodeRaster, FlowAssetError, rasterInfo } from "./flow_raster.mjs";
+import { assetFailure, decodeRaster, flowImageDestinationBytes, FlowAssetError, rasterInfo } from "./flow_raster.mjs";
 
-export { FlowAssetError } from "./flow_raster.mjs";
+export { FlowAssetError, loadEmbeddedFlowImage } from "./flow_raster.mjs";
 
 const fail = (code, message) => {
   throw assetFailure(code, message);
@@ -60,8 +60,7 @@ function request(value, revision) {
     !value ||
     wireId(value.generation) !== revision ||
     typeof value.kind !== "string" ||
-    typeof value.url !== "string" ||
-    value.url.length > 65536 ||
+    flowImageDestinationBytes(value.url) === null ||
     typeof value.altText !== "string" ||
     value.altText.length > 65536 ||
     !Number.isSafeInteger(value.enclosingSourceByteOffset) ||

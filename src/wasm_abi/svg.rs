@@ -218,10 +218,8 @@ fn admit_assets(
     let mut unique = std::collections::BTreeSet::new();
     for (destination, &length) in destinations.iter().zip(lengths) {
         let name = destination.trim();
-        if name.is_empty() || destination.len() > 8192 || name.chars().any(char::is_control) {
-            return Err(
-                "SVG image needs a nonempty, control-free destination of at most 8192 bytes",
-            );
+        if name.is_empty() || destination.len() > 64 * 1024 || name.chars().any(char::is_control) {
+            return Err("SVG image needs a nonempty, control-free destination of at most 64 KiB");
         }
         if !unique.insert(name) {
             return Err("SVG image destinations must be unique after trimming");
@@ -531,7 +529,7 @@ mod tests {
         ] {
             assert!(admit_assets(0, &names, 2, &[1, 1], &[0; 5], &[]).is_err());
         }
-        assert!(admit_assets(0, &["a".repeat(8193)], 1, &[1], &[0; 5], &[]).is_err());
+        assert!(admit_assets(0, &["a".repeat(64 * 1024 + 1)], 1, &[1], &[0; 5], &[]).is_err());
     }
 
     #[test]
@@ -554,6 +552,14 @@ mod tests {
         assert!(admit_assets(0, &[], 0, &[], &[0; 5], &[0, 0, 0, 0, 1001]).is_err());
         assert!(admit_assets(0, &[], 0, &[], &[0; 5], &[400]).is_err());
         assert!(admit_assets(0, &[], 0, &[], &[0; 5], &[100, 400, 700, 900, 1000]).is_ok());
+    }
+
+    #[test]
+    fn embedded_image_destinations_share_the_aggregate_utf8_budget() {
+        let exact = "é".repeat(32 * 1024);
+        assert!(admit_assets(0, &[exact.clone()], 1, &[1], &[0; 5], &[]).is_ok());
+        assert!(admit_assets(0, &[format!("{exact}x")], 1, &[1], &[0; 5], &[]).is_err());
+        assert!(admit_assets(0, &[exact, "b".into()], 2, &[1, 1], &[0; 5], &[]).is_err());
     }
 
     #[test]

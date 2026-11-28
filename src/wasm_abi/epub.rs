@@ -235,8 +235,8 @@ fn admit_assets(
     let mut destination_bytes = 0usize;
     let mut unique = std::collections::BTreeMap::new();
     for (destination, payload) in split_nonempty_image_assets(destinations, bytes, lengths)? {
-        if destination.trim().is_empty() || destination.len() > 8192 || payload.is_empty() {
-            return Err("EPUB image needs a nonempty destination (at most 8192 bytes) and payload");
+        if destination.trim().is_empty() || destination.len() > 64 * 1024 || payload.is_empty() {
+            return Err("EPUB image needs a nonempty destination (at most 64 KiB) and payload");
         }
         destination_bytes = destination_bytes
             .checked_add(destination.len())
@@ -441,6 +441,16 @@ mod tests {
         assert!(admit_assets(0, 0, &[], &[], &[], &[32 * MIB + 1]).is_err());
         assert!(admit_assets(0, 0, &[], &[], &[], &[32 * MIB; 5]).is_err());
         assert!(admit_assets(0, 0, &vec![String::new(); 4097], &[], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn embedded_image_destinations_share_the_aggregate_utf8_budget() {
+        // Source-carried images can have a longer destination than a file path.
+        // The existing total destination budget still bounds the entire pack.
+        let exact = "é".repeat(32 * 1024);
+        assert!(admit_assets(0, 0, &[exact.clone()], b"a", &[1], &[]).is_ok());
+        assert!(admit_assets(0, 0, &[format!("{exact}x")], b"a", &[1], &[]).is_err());
+        assert!(admit_assets(0, 0, &[exact, "b".into()], b"ab", &[1, 1], &[]).is_err());
     }
 
     #[test]

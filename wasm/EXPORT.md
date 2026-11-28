@@ -141,8 +141,8 @@ templates reject before reading the session or dispatching work to a worker.
 These explicit images are export inputs and do not change Markdown, the live
 preview, session asset grants or the source/layout token. Exact non-shared
 `Uint8Array` views are deeply copied before enqueueing. Admission allows at most
-1,024 entries, 8 MiB per image, 32 MiB total supplied bytes and 64 Ki UTF-16
-destination units. The merged session/explicit inventory shares the existing
+1,024 entries, 8 MiB per image, 32 MiB total supplied bytes and 64 KiB of UTF-8
+destination bytes, both per key and in aggregate. The merged session/explicit inventory shares the existing
 export count, unique-byte, destination and copy/comparison bounds. Trimmed keys
 with equal bytes deduplicate; conflicting payloads fail
 `AMBIGUOUS_EXPORT_ASSET`. Worker queue byte limits apply as usual. This option
@@ -160,6 +160,15 @@ not fetch, invent placeholders or silently omit that image. After a source edit
 or asset reload, authorize and supply the new generation before exporting again.
 The existing `reuseAssets` option remains an explicit host attestation, not an
 automatic export optimization.
+
+Source-carried `data:` images use the same authority and completeness checks.
+Hosts may explicitly resolve them with `loadEmbeddedFlowImage` from `./flow-assets`
+and retain their decoded original bytes. A host refusal remains unresolved; an
+explicit replacement payload takes precedence over the bytes in the source URL.
+The 64 KiB UTF-8 destination bound is shared with preview and the bounded
+HTML/PDF/EPUB/SVG publication path. Encoded URL expansion counts toward the
+destination budget; image bytes have their own existing limits. See `ASSETS.md`
+for supported headers, percent/base64 decoding and revocation controls.
 
 Complete collection requires the matching generated WASM package with
 `FmdFlowSession.assetInventoryJson`. Older artifacts continue to support editing,

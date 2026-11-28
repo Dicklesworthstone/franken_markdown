@@ -34,6 +34,54 @@ images.dispose();
 // The host still owns painter and session; dispose each when it is no longer used.
 ```
 
+## Embedded source images
+
+Hosts can explicitly permit images carried inside Markdown with the exported
+`loadEmbeddedFlowImage` callback. It decodes source bytes locally and returns
+`null` for non-`data:` destinations. It never fetches a URL or reads a file.
+
+```js
+import { FlowImageAssets, loadEmbeddedFlowImage }
+  from "@franken-suite/franken-markdown/flow-assets";
+
+const images = new FlowImageAssets(session, {
+  load: loadEmbeddedFlowImage,
+  retainSourceBytes: true,
+});
+await images.loadPending();
+```
+
+To combine this with selected files or another authorization policy, make that
+choice in your `load` callback. Check any host refusal or explicit override
+before calling `loadEmbeddedFlowImage`. The manager never tries an embedded
+fallback after your loader returns `null`, so a refusal stays unresolved and an
+override supplies the exact bytes used for preview and publication.
+
+Supported MIME headers are PNG, JPEG, GIF and SVG, case-insensitively. Source
+payloads can contain canonical base64, percent-escaped bytes or literal UTF-8;
+base64 symbols may themselves be percent-escaped. One optional `charset=utf-8`
+parameter may precede `base64`. Malformed escapes, noncanonical padding,
+unsupported or repeated parameters and unpaired Unicode surrogates are refused.
+Raw URL control characters must be percent-escaped. This follows the native
+source-image decoding forms; WebP and other containers remain unsupported by
+the measured Flow image profile.
+
+Each complete destination is limited to **65,536 UTF-8 bytes**, including its
+header and encoded payload. Preview and publication use this same per-key bound;
+exports also retain the existing **65,536-byte aggregate destination budget**.
+Base64 expansion and percent escapes count toward the URL limit, while decoded
+bytes count separately against the loader's `maxBytes`. Decoding validates and
+counts the payload before allocating an exact-sized byte array. No URL or source
+is truncated or rewritten. Larger images should use explicit selected-file
+assets with short destinations.
+
+The existing container walker, pixel limits, immutable snapshots and revocation
+checks still apply before decoding or native delivery. GIF preview receives only
+the first frame; SVG preview receives only the admitted static representation.
+With `retainSourceBytes: true`, publication receives the complete original
+decoded GIF/SVG bytes, including animation and source formatting. Retention is
+still required for every image before Flow export can proceed.
+
 ## Loading, layout, and ownership
 
 The manager reads every pending-request page under one source/layout token
@@ -228,6 +276,14 @@ claim real Rust/WASM or browser decoding. Marker admission tests cover direct
 shape properties, target types, reference cycles, implicit-segment and nested
 fanout, unchanged resource ceilings, original-byte retention and revocation.
 
+`node --test wasm/flow_embedded_images.test.mjs wasm/flow_embedded_images_demo.test.mjs wasm/flow_embedded_images_api.test.mjs`
+exercises the production source decoder, image manager, publication adapters,
+public wrappers and live-preview entrypoint. Cases include all four admitted
+formats, percent/base64/Unicode bytes, exact and excessive destination limits,
+host refusal/override, active SVG rejection, original-byte exports and explicit
+revocation through edits, restarts and page suspension. Native sessions, browser
+bitmap decoding and renderer bindings are explicit doubles in these Node tests.
+
 `python wasm/tests/run_flow_assets.py --chromium /usr/bin/chromium` runs actual
 PNG/JPEG/GIF/static SVG decoding, oriented dimensions, drawing and pixel assertions in Chromium,
 including all six color patches in the four CMYK/YCCK fixtures and real animated
@@ -242,6 +298,12 @@ and generated-WASM integration still require the package gates on a build host.
 
 The assembled `demo/flow-canvas.html` now includes an explicit local PNG/JPEG/GIF/SVG
 picker, an **Insert image references at cursor** action, and **Revoke all images**.
+**Show embedded images** is initially enabled for self-contained Markdown.
+Disabling it restarts the preview and revokes embedded image bytes. **Revoke all
+image access** disables embedded images and clears selected files together;
+source edits, document replacement and ordinary restarts do not enable it again.
+Page suspension also revokes both grants, including when returning from the
+browser's page cache. Re-enable the control explicitly to show embedded images.
 Files are authorized by exact name (or their explicitly constructed percent-encoded
 alias); no directory traversal, arbitrary URL resolution or network fallback is
 allowed. Filename collisions and ambiguous encoded aliases refuse the entire

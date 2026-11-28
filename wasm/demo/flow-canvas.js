@@ -1,5 +1,5 @@
 import { createCanvasNavigationControls } from "./flow_canvas_navigation.mjs";
-import { FlowImageAssets } from "../flow-assets.js";
+import { FlowImageAssets, loadEmbeddedFlowImage } from "../flow-assets.js";
 import { FlowCanvasRenderer } from "../flow-canvas.js";
 import { readFlowDocument } from "../flow-reader.js";
 import { createWorkerFlowSession } from "../flow-worker.js";
@@ -20,6 +20,7 @@ const link = document.querySelector("#hit"),
   restart = document.querySelector("#restart");
 const files = document.querySelector("#images"),
   imageStatus = document.querySelector("#image-status");
+const embeddedImages = document.querySelector("#embedded-images");
 const insertImages = document.querySelector("#insert-images"),
   clearImages = document.querySelector("#clear-images");
 let controller = null,
@@ -98,10 +99,16 @@ function start() {
     createSession: createWorkerFlowSession,
     painter,
     readDocument: readFlowDocument,
-    createAssets: (session) =>
-      localSources.count
-        ? new FlowImageAssets(session, { load: localSources.load, retainSourceBytes: true })
-        : null,
+    createAssets: (session) => {
+      // Capture both authorizations for this manager generation. An old async
+      // request must never borrow a later picker or embedded-image grant.
+      const selected = localSources, embedded = embeddedImages.checked;
+      return selected.count || embedded ? new FlowImageAssets(session, {
+        load: (request, context) => embedded && request.url.slice(0, 5).toLowerCase() === "data:"
+          ? loadEmbeddedFlowImage(request, context) : selected.load(request, context),
+        retainSourceBytes: true,
+      }) : null;
+    },
     onState(state) {
       canvasNavigation.update();
       readingControls.update(state);
@@ -113,12 +120,12 @@ function start() {
         extent.style.height = `${Math.max(viewport.clientHeight, frame.totalBounds.y + frame.totalBounds.height)}px`;
         const detail =
           images?.status === "loading"
-            ? "Loading explicitly selected images; text remains usable."
+            ? "Loading authorized images; text remains usable."
             : images?.status === "ready"
               ? `Images: ${images.loaded} loaded, ${images.failed} failed, ${images.skipped} unchanged or unauthorized.${images.errors.length ? ` First failure: ${images.errors[0].code}.` : ""}`
               : images?.status === "error"
                 ? `Image loading: ${images.code}. Text remains available.`
-                : "Only explicitly selected local images can be loaded. No image URLs are fetched.";
+                : "Image loading is disabled. Select files or enable embedded images to show them.";
         status.textContent = `Source ${frame.revision} · layout ${frame.layoutRevision} · ${frame.glyphs} viewport glyphs. ${detail}`;
       } else if (state.status === "error") {
         status.textContent = `${state.error.code}: ${state.error.message} Last successful pixels are unchanged; your source is still in the editor. Restart explicitly after worker loss.`;
@@ -178,12 +185,13 @@ function changeImages(next) {
   verificationControls?.invalidate();
   localSources = next;
   insertImages.disabled = next.count === 0;
-  clearImages.disabled = next.count === 0;
-  imageStatus.textContent = next.count
+  clearImages.disabled = next.count === 0 && !embeddedImages.checked;
+  const localStatus = next.count
     ? next.rootName
       ? `${next.count} images authorized from ${next.rootName}; Markdown path: ${next.documentPath || "folder root"}. Nested references use this captured base. Nothing is uploaded.`
       : `${next.count} local image files authorized. Insert references or use their exact filenames. Nothing is uploaded.`
-    : "No local images authorized. Network image loading is disabled.";
+    : "No local images authorized.";
+  imageStatus.textContent = `${localStatus} Embedded images are ${embeddedImages.checked ? "enabled" : "disabled"}. Network image loading is disabled.`;
   if (suspended) return;
   try {
     if (!controller || controller.disposed) start();
@@ -209,8 +217,13 @@ files.addEventListener("change", () => {
 });
 clearImages.addEventListener("click", () => {
   files.value = "";
+  embeddedImages.checked = false;
   folderImages.clear();
   changeImages(createLocalImageSources([]));
+});
+embeddedImages.addEventListener("change", () => {
+  if (suspended) { embeddedImages.checked = false; return; }
+  changeImages(localSources);
 });
 insertImages.addEventListener("click", () => {
   if (suspended || !localSources.count) return;
@@ -256,10 +269,12 @@ window.addEventListener("pagehide", (event) => {
   exportControls?.dispose();
   verificationControls?.dispose();
   localSources = createLocalImageSources([]);
+  embeddedImages.checked = false;
+  embeddedImages.disabled = true;
   files.value = "";
   folderImages.suspend();
   insertImages.disabled = clearImages.disabled = true;
-  imageStatus.textContent = "Image access revoked while the page is suspended. Select files or a folder again after returning.";
+  imageStatus.textContent = "Image access revoked while the page is suspended. Select files or enable embedded images again after returning.";
   if (!event.persisted) { folderImages.dispose(); canvasNavigation.dispose(); unsubscribeSettings(); }
   if (scheduled) cancelAnimationFrame(scheduled);
   scheduled = 0;
@@ -268,6 +283,7 @@ window.addEventListener("pagehide", (event) => {
 window.addEventListener("pageshow", (event) => {
   if (event.persisted) {
     suspended = false;
+    embeddedImages.disabled = false;
     canvasNavigation.resume();
     folderImages.resume();
     observer.observe(viewport);

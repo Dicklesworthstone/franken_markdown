@@ -17,6 +17,112 @@ const invalid = () => {
   throw assetFailure("INVALID_IMAGE", "invalid or unsupported image structure");
 };
 
+// Shared request/publication bound. Count UTF-8 bytes without allocating an
+// encoded copy or accepting TextEncoder's replacement of unpaired surrogates.
+export const FLOW_IMAGE_DESTINATION_LIMIT = 64 * 1024;
+export function flowImageDestinationBytes(value) {
+  if (typeof value !== "string" || value.length > FLOW_IMAGE_DESTINATION_LIMIT) return null;
+  let bytes = 0;
+  for (const character of value) {
+    const scalar = character.codePointAt(0);
+    if (scalar >= 0xd800 && scalar <= 0xdfff) return null;
+    bytes += scalar < 0x80 ? 1 : scalar < 0x800 ? 2 : scalar < 0x10000 ? 3 : 4;
+    if (bytes > FLOW_IMAGE_DESTINATION_LIMIT) return null;
+  }
+  return bytes;
+}
+
+/** Explicit source-only loader. A host chooses this callback; the manager never
+ * invokes it as a fallback after another loader declines an image. Container,
+ * pixel and SVG admission still run in FlowImageAssets before any decoder. */
+export function loadEmbeddedFlowImage(request, context) {
+  const source = request?.url;
+  if (typeof source !== "string")
+    throw assetFailure("INVALID_OPTIONS", "an image request destination is required");
+  if (source.slice(0, 5).toLowerCase() !== "data:") return null;
+  if (flowImageDestinationBytes(source) === null)
+    throw assetFailure("ASSET_BYTE_LIMIT", "embedded image destination exceeds 64 KiB of valid UTF-8");
+  const maxBytes = context?.maxBytes, signal = context?.signal;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1
+      || typeof signal?.throwIfAborted !== "function")
+    throw assetFailure("INVALID_OPTIONS", "an image byte limit and abort signal are required");
+  signal.throwIfAborted();
+  const malformed = () => { throw assetFailure("INVALID_IMAGE", "malformed embedded image URL"); };
+  // All supported headers are short; never repeatedly scan a candidate suffix.
+  const comma = source.slice(0, 256).indexOf(",");
+  if (comma < 0 || /[\u0000-\u001f\u007f-\u009f]/u.test(source)) malformed();
+  const fields = source.slice(5, comma).toLowerCase().split(";");
+  if (!["image/png", "image/jpeg", "image/gif", "image/svg+xml"].includes(fields[0]))
+    throw assetFailure("UNSUPPORTED_IMAGE", "embedded image must name PNG, JPEG, GIF or SVG");
+  let base64 = false, charset = false;
+  for (const field of fields.slice(1)) {
+    if (field === "base64" && !base64) base64 = true;
+    else if (field === "charset=utf-8" && !base64 && !charset) charset = true;
+    else malformed();
+  }
+  const hex = code => code >= 48 && code <= 57 ? code - 48
+    : code >= 65 && code <= 70 ? code - 55 : code >= 97 && code <= 102 ? code - 87 : -1;
+  const sextet = code => code >= 65 && code <= 90 ? code - 65
+    : code >= 97 && code <= 122 ? code - 71 : code >= 48 && code <= 57 ? code + 4
+      : code === 43 ? 62 : code === 47 ? 63 : -1;
+  const walk = output => {
+    let size = 0, used = 0, padded = false;
+    const quartet = [];
+    const emit = byte => {
+      if (size >= maxBytes)
+        throw assetFailure("ASSET_BYTE_LIMIT", "embedded image exceeds the encoded-byte limit");
+      if (output) output[size] = byte;
+      size++;
+    };
+    const byte = value => {
+      if (!base64) { emit(value); return; }
+      if (padded || value !== 61 && sextet(value) < 0) malformed();
+      quartet[used++] = value;
+      if (used !== 4) return;
+      const [a, b, c, d] = quartet.map(sextet);
+      if (a < 0 || b < 0 || quartet[2] === 61 && quartet[3] !== 61) malformed();
+      const padding = quartet[2] === 61 ? 2 : quartet[3] === 61 ? 1 : 0;
+      if (padding === 2 && (b & 15) || padding === 1 && (c & 3)) malformed();
+      emit((a << 2) | (b >> 4));
+      if (padding < 2) emit(((b & 15) << 4) | (c >> 2));
+      if (!padding) emit(((c & 3) << 6) | d);
+      padded = padding > 0;
+      used = 0;
+    };
+    for (let i = comma + 1; i < source.length; i++) {
+      const code = source.charCodeAt(i);
+      if (code === 37) {
+        const high = hex(source.charCodeAt(i + 1)), low = hex(source.charCodeAt(i + 2));
+        if (high < 0 || low < 0) malformed();
+        byte(high * 16 + low); i += 2;
+      } else if (code < 128) byte(code);
+      else {
+        if (base64) malformed();
+        // Unicode was checked before either pass. Preserve literal UTF-8 and
+        // percent-escaped bytes exactly, including '+' and encoded whitespace.
+        const scalar = source.codePointAt(i);
+        if (scalar < 0x800) { byte(0xc0 | scalar >> 6); byte(0x80 | scalar & 63); }
+        else if (scalar < 0x10000) {
+          byte(0xe0 | scalar >> 12); byte(0x80 | scalar >> 6 & 63); byte(0x80 | scalar & 63);
+        } else {
+          byte(0xf0 | scalar >> 18); byte(0x80 | scalar >> 12 & 63);
+          byte(0x80 | scalar >> 6 & 63); byte(0x80 | scalar & 63); i++;
+        }
+      }
+    }
+    if (!size || used) malformed();
+    return size;
+  };
+  // Validate and measure before allocating. Both passes visit every input unit
+  // at most once; no unbounded decoded intermediate string is materialized.
+  const size = walk(null);
+  signal.throwIfAborted();
+  const result = new Uint8Array(size);
+  walk(result);
+  signal.throwIfAborted();
+  return result;
+}
+
 export function rasterInfo(bytes, limits) {
   if (
     !ArrayBuffer.isView(bytes) ||

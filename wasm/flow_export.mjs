@@ -3,6 +3,7 @@
 // are fixed imports in flow.js; neither code nor URLs come from worker messages.
 import { normalizePdfPage } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
+import { FLOW_IMAGE_DESTINATION_LIMIT, flowImageDestinationBytes } from "./flow_raster.mjs";
 import { authoringProfileReceipt, isPdfPaginationError, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import {
   FLOW_ASSET_LIMIT,
@@ -60,6 +61,12 @@ function text(value, name, max) {
   if (typeof value !== "string" || value.length > max) fail("INVALID_OPTIONS", `invalid ${name}`);
   return sourceText(value, name);
 }
+function imageDestination(value) {
+  const destination = text(value, "image destination", FLOW_IMAGE_DESTINATION_LIMIT).trim();
+  if (!destination || flowImageDestinationBytes(destination) === null)
+    fail("INVALID_OPTIONS", "image destinations require 1..65536 UTF-8 bytes");
+  return destination;
+}
 function token(value) {
   if (!value || typeof value !== "object")
     fail("INVALID_IDENTITY", "an export source/layout token is required");
@@ -105,13 +112,12 @@ export function normalizeFlowExportImages(value, capture = true) {
     if (!entry || !Object.hasOwn(entry, "value"))
       fail("INVALID_OPTIONS", "pdfImages must contain data entries without holes or accessors");
     const image = runningRecord(entry.value, ["destination", "bytes"], `pdfImages[${i}]`);
-    const destination = text(image.destination, "image destination", 8192).trim();
-    if (!destination) fail("INVALID_OPTIONS", "empty image destination");
+    const destination = imageDestination(image.destination);
     const bytes = byteView(image.bytes, FLOW_ASSET_LIMIT, "INVALID_OPTIONS");
     if (!bytes.length) fail("INVALID_OPTIONS", "image assets require encoded bytes");
     total += bytes.length;
-    destinationUnits += destination.length;
-    if (total > IMAGE_BYTES || destinationUnits > 64 * 1024)
+    destinationUnits += flowImageDestinationBytes(destination);
+    if (total > IMAGE_BYTES || destinationUnits > FLOW_IMAGE_DESTINATION_LIMIT)
       fail("BUDGET_EXCEEDED", "explicit export images exceed aggregate payload or destination limits");
     images.push({ destination, bytes });
   }
@@ -453,8 +459,8 @@ function collectImages(session, expected, readInventory) {
     }
     if (bytes.length > IMAGE_BYTES - retained)
       fail("BUDGET_EXCEEDED", "export image payload limit exceeded");
-    destinationUnits += destination.length;
-    if (destinationUnits > 64 * 1024)
+    destinationUnits += flowImageDestinationBytes(destination);
+    if (destinationUnits > FLOW_IMAGE_DESTINATION_LIMIT)
       fail("BUDGET_EXCEEDED", "export image destination limit exceeded");
     retained += bytes.length;
     images.set(destination, { destination, bytes: new Uint8Array(bytes) });
@@ -493,7 +499,7 @@ function collectImages(session, expected, readInventory) {
       try {
         if (typeof item.requestId !== "string") throw new Error("expected a string request ID");
         id = identity(item.requestId);
-        destination = text(item.destination, "image destination", 8192).trim();
+        destination = imageDestination(item.destination);
       } catch {
         fail("INVALID_WASM_RESPONSE", "invalid export image identity or destination");
       }
@@ -545,8 +551,8 @@ function mergeExplicitImages(base, extraImages = []) {
     }
     if (image.bytes.length > IMAGE_BYTES - retained)
       fail("BUDGET_EXCEEDED", "export image payload limit exceeded");
-    destinationUnits += image.destination.length;
-    if (destinationUnits > 64 * 1024)
+    destinationUnits += flowImageDestinationBytes(image.destination);
+    if (destinationUnits > FLOW_IMAGE_DESTINATION_LIMIT)
       fail("BUDGET_EXCEEDED", "export image destination limit exceeded");
     retained += image.bytes.length;
     images.set(image.destination, {

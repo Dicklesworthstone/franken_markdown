@@ -151,7 +151,7 @@ test("invalid or ambiguous image payloads never initialize or enter native code"
   const { api, bindings } = await fixture();
   const image = (destination, bytes = new Uint8Array([1])) => ({ destination, bytes });
   const cases = [[image("same"), image(" same ")], [image(" ")], [image("a", new Uint8Array())],
-    [image("x".repeat(8193))], [image("\ud800")], [image("a", new Uint8Array(32 * 1024 * 1024 + 1))]];
+    [image("x".repeat(65537))], [image("\ud800")], [image("a", new Uint8Array(32 * 1024 * 1024 + 1))]];
   if (typeof SharedArrayBuffer === "function") cases.push([image("a", new Uint8Array(new SharedArrayBuffer(1)))]);
   const detached = new Uint8Array(1); structuredClone(detached.buffer, { transfer: [detached.buffer] });
   cases.push([image("a", detached)]);

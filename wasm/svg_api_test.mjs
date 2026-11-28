@@ -259,7 +259,7 @@ test("UTF-8 admission preserves astral text and rejects unpaired surrogates", as
 });
 
 test("destination limits count UTF-8 and total bytes, not character count", async () => {
-  await refuses({ pdfImages: [image(undefined, "é".repeat(4097))] }, /byte limit/);
+  await refuses({ pdfImages: [image(undefined, "é".repeat(32769))] }, /byte limit/);
   await refuses({ pdfImages: [image(undefined, "a\nq")] }, /controls/);
   const names = Array.from({ length: 9 }, (_, index) => `${index}${"a".repeat(8191)}`);
   await refuses({ pdfImages: names.map(name => image(undefined, name)) }, /64 KiB/);

@@ -490,6 +490,86 @@ fn unsupported_and_excessive_equations_retain_source_with_typed_warning() {
 }
 
 #[test]
+fn unsupported_display_math_preserves_literal_spaces_and_selected_body_size() {
+    let source = r"  \notacommand{a  b}   c  ";
+    let document = equation(source);
+    let options = PdfOptions {
+        base_font_size: Some(17.0),
+        ..PdfOptions::default()
+    };
+    let layer = franken_markdown::pdf::verification_text_layer_result(&document, &options).unwrap();
+    let runs: Vec<_> = layer.pages.iter().flat_map(|page| &page.runs).collect();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].text, source);
+    assert_eq!(runs[0].size, 17.0);
+    assert!(runs[0].overshoot.unwrap_or(0.0) < 0.02);
+    assert!(matches!(
+        render_warnings(&document, &options).as_slice(),
+        [RenderWarning::MathFallback { .. }]
+    ));
+    let pdf = render_pdf_document(&document, &options).unwrap();
+    assert!(!String::from_utf8_lossy(&pdf).contains("/S /Formula "));
+    assert_eq!(
+        pdf,
+        render_pdf_document_emitted(&document, &options, PdfEmitOptions::monolithic()).unwrap()
+    );
+}
+
+#[test]
+fn unsupported_display_math_preserves_physical_lines_and_blank_rows() {
+    let first = r"  \notacommand{x}  ";
+    let last = r"    \alpha   y  ";
+    let options = PdfOptions::default();
+    for newline in ["\n", "\r\n"] {
+        let document = equation(&format!("{first}{newline}{newline}{last}"));
+        let layer =
+            franken_markdown::pdf::verification_text_layer_result(&document, &options).unwrap();
+        let runs: Vec<_> = layer.pages.iter().flat_map(|page| &page.runs).collect();
+        assert_eq!(
+            runs.iter().map(|run| run.text.as_str()).collect::<Vec<_>>(),
+            [first, "", last],
+            "source line endings: {newline:?}"
+        );
+        assert!(runs[0].y > runs[1].y && runs[1].y > runs[2].y);
+    }
+}
+
+#[test]
+fn unsupported_display_math_wraps_inside_the_page_without_inserting_hyphens() {
+    let source = r"  \notacommand{characteristically  incomprehensibility}  ";
+    let document = equation(source);
+    let mut options = PdfOptions {
+        base_font_size: Some(17.0),
+        ..PdfOptions::default()
+    };
+    options.theme.page.size = PageSize {
+        name: "math-source",
+        width_pt: 160.0,
+        height_pt: 280.0,
+    };
+    options.theme.page.margins = PageMargins {
+        top_pt: 24.0,
+        right_pt: 24.0,
+        bottom_pt: 24.0,
+        left_pt: 24.0,
+    };
+    let layer = franken_markdown::pdf::verification_text_layer_result(&document, &options).unwrap();
+    let runs: Vec<_> = layer.pages.iter().flat_map(|page| &page.runs).collect();
+    assert!(runs.len() > 2, "the source must wrap in the narrow measure");
+    assert_eq!(
+        runs.iter().map(|run| run.text.as_str()).collect::<String>(),
+        source
+    );
+    for run in runs {
+        assert_eq!(run.size, 17.0);
+        assert!(run.overshoot.unwrap_or(0.0) < 0.02, "{run:?}");
+        assert!(run.x >= 23.98 && run.x <= 136.02, "{run:?}");
+        assert!(run.y >= 23.98 && run.y <= 256.02, "{run:?}");
+    }
+    assert!(!render_pdf_document(&document, &options).unwrap().is_empty());
+}
+
+#[test]
 fn quoted_list_equations_keep_structure_and_invalid_nested_math_is_reported() {
     let document = Document {
         blocks: vec![Block::BlockQuote(vec![Block::List(List {

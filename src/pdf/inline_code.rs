@@ -27,6 +27,28 @@ pub(super) fn push_token(source: &str, strike: bool, link: Option<u32>, out: &mu
     }
 }
 
+/// Preserve a block's source spacing and physical lines when it falls back to
+/// readable text. Line endings are layout breaks, never missing font glyphs or
+/// elastic prose spaces; every other source character keeps its literal box.
+pub(super) fn push_source_lines(source: &str, out: &mut Vec<Tok>) {
+    for (index, line) in source.split('\n').enumerate() {
+        if index != 0 {
+            out.push(Tok {
+                text: String::new(),
+                slot: F_MONO,
+                space: true,
+                hard_break: true,
+                literal: true,
+                list_label: false,
+                note_spans: crate::pdf::note_tags::Spans::default(),
+                link: None,
+                strike: false,
+            });
+        }
+        push_token(line.strip_suffix('\r').unwrap_or(line), false, None, out);
+    }
+}
+
 /// Flush a source word containing code. Adjacent prose stays attached to its
 /// source spelling; crossing a code boundary must not add a dictionary hyphen.
 pub(super) fn flush_word(built: &mut BuiltParagraph, word: &mut Vec<Tok>, cx: PdfWordContext<'_>) {

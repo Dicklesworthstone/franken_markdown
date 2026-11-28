@@ -3130,7 +3130,7 @@ fn collect_text(
             Block::MathBlock(code) => {
                 if !supported_math.contains(code.as_str()) {
                     let mut toks = Vec::new();
-                    push_text_tokens(code, F_MONO, false, None, &mut toks);
+                    inline_code::push_source_lines(code, &mut toks);
                     collect_token_text(toks, out, faces);
                 }
             }
@@ -5760,13 +5760,13 @@ fn layout_block_content(block: &Block, indent: f32, out: &mut Vec<Line>, cx: &mu
                 return;
             }
             let mut toks = Vec::new();
-            push_text_tokens(math_text, F_MONO, false, None, &mut toks);
+            inline_code::push_source_lines(math_text, &mut toks);
             apply_symbol_fallback(&mut toks, cx.faces);
             let group = cx.alloc_flow();
             layout_inlines(
                 toks,
                 indent + 12.0,
-                11.0,
+                cx.type_scale.body,
                 7.0,
                 out,
                 cx,

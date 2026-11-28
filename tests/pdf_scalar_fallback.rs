@@ -145,10 +145,9 @@ fn a_real_source_glyph_wins_and_unavailable_replacements_still_warn() {
     let mut sans = options();
     sans.theme.font = FontFamily::Sans;
     let source = "2² 3³";
-    let font = franken_markdown::text::Font::parse(fonts::body_bytes(
-        FontFamily::Sans,
-        fonts::FontStyle::Regular,
-    ))
+    let font = franken_markdown::text::Font::parse(
+        fonts::body_bytes(FontFamily::Sans, fonts::FontStyle::Regular).to_vec(),
+    )
     .unwrap();
     assert_ne!(font.glyph_index('²'), 0);
     assert_ne!(font.glyph_index('³'), 0);

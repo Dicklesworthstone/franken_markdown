@@ -1019,9 +1019,24 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
             let assets = resources::parse(args)?;
             options.font_assets = assets.fonts;
             options.image_assets = assets.images;
-            let doc = crate::parse_markdown_with_profile(source, options.profile);
-            let report = crate::verify::verify_pdf_result(&doc, &options)
+            // Verification must expose bounded parser degradation as well as
+            // layout findings. Keep original UTF-8 source offsets and select
+            // the grammar before parsing, as native and browser audits do.
+            let parsed = crate::parse_markdown_spanned_with_profile(source, options.profile);
+            let parse_findings = parsed
+                .diagnostics
+                .iter()
+                .map(|diagnostic| crate::verify::VerifyFinding {
+                    code: diagnostic.code,
+                    detail: format!(
+                        "{} (source bytes {}..{})",
+                        diagnostic.message, diagnostic.span.start, diagnostic.span.end,
+                    ),
+                })
+                .collect();
+            let report = crate::verify::verify_pdf_result(&parsed.into_document(), &options)
                 .map_err(|error| engine_failure(error, "Verification failed", "verify_failed"))?;
+            let report = crate::verify::with_extra_findings(report, parse_findings);
             let report = if boolean(args, "a11y") {
                 crate::verify::filter_a11y(report)
             } else {

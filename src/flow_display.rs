@@ -28,6 +28,7 @@ mod footnotes;
 mod inline;
 mod limits;
 mod lists;
+mod normalize;
 use inline::emit_inlines;
 pub use inline::{FlowInlineRun, FlowInlineStyle, FlowMathStyle, active_link_target};
 pub use lists::FlowListItem;
@@ -221,7 +222,12 @@ struct BlockMeta {
     ordered: bool,
     task: Option<bool>,
     inline_runs: Vec<FlowInlineRun>,
+    inline_images: Vec<inline::FlowInlineImage>,
     cell_runs: Vec<Vec<FlowInlineRun>>,
+    cell_images: Vec<Vec<inline::FlowInlineImage>>,
+    // An original HTML image erased by code/pre lowering still owns an
+    // authorized publication request, without inventing paint or reading text.
+    publication_only: bool,
     // One allocation per parsed table, shared by its header and all body rows.
     table_alignments: std::sync::Arc<[Align]>,
     // Opt-in table presentation remains attached to real source rows.
@@ -231,8 +237,8 @@ struct BlockMeta {
     table_decimal_anchors: Vec<Option<usize>>,
     table_source_row: Option<usize>,
     image_link: Option<std::sync::Arc<str>>,
-    // Images retained as alt text or literal HTML in the live preview still
-    // require occurrence-specific ownership before publishing the source.
+    // Inline images and images retained only for publication share the same
+    // occurrence-specific ownership before publishing the original source.
     publication_assets: Vec<UnresolvedAsset>,
 }
 
@@ -351,8 +357,8 @@ impl ResumableFlowDisplay {
         &self.blocks
     }
 
-    /// Every emitted image occurrence, including images whose preview contains
-    /// only alt text or literal HTML. Occurrences retain their identities after
+    /// Every emitted image occurrence, including inline images and images
+    /// retained only for publication. Occurrences retain their identities after
     /// resolution. The accompanying span is the enclosing source block, not an
     /// invented exact position within a heading, table cell, or HTML fragment.
     pub fn asset_occurrences(&self) -> impl Iterator<Item = (&UnresolvedAsset, SourceSpan)> {
@@ -533,6 +539,7 @@ impl ResumableFlowDisplay {
     pub fn to_display_list(&self) -> DisplayList {
         let mut list = DisplayList::new();
         let math = reflow::math::MathRenderer::default();
+        let images = reflow::inline_images::Sources::new(self);
         let mut math_commands = 0usize;
         let mut math_bytes = 0usize;
         let math_byte_limit = FlowLayoutOptions::default().max_total_shape_bytes;
@@ -544,6 +551,9 @@ impl ResumableFlowDisplay {
             .map(|result| (result.request_id, result))
             .collect();
         for (block, meta) in self.blocks.iter().zip(&self.metadata) {
+            if meta.publication_only {
+                continue;
+            }
             let x = f32::from(meta.list_depth) * 20.0 + f32::from(meta.quote_depth) * 16.0;
             let width = (800.0 - x).max(1.0);
             let span = meta.span;
@@ -555,8 +565,30 @@ impl ResumableFlowDisplay {
                         3 => 18.0,
                         _ => 16.0,
                     };
-                    let bounds = DisplayRect::new(x, y, width, size * 1.5);
-                    push_text(&mut list, text, bounds, size, "heading", span);
+                    let estimated = images.estimate_text(
+                        text,
+                        &meta.inline_images,
+                        x,
+                        y,
+                        width,
+                        size,
+                        size * 1.5,
+                        "heading",
+                        span,
+                    );
+                    let bounds = DisplayRect::new(
+                        x,
+                        y,
+                        width,
+                        estimated
+                            .as_ref()
+                            .map_or(size * 1.5, |content| content.height),
+                    );
+                    if let Some(content) = estimated {
+                        content.paint(&mut list);
+                    } else {
+                        push_text(&mut list, text, bounds, size, "heading", span);
+                    }
                     if let Some(id) = &meta.heading_id {
                         list.push_item(DisplayItem::Anchor(DisplaySemanticAnchor {
                             bounds,
@@ -578,8 +610,27 @@ impl ResumableFlowDisplay {
                 DisplayBlock::Paragraph { text }
                 | DisplayBlock::ListItem { text, .. }
                 | DisplayBlock::Quote { text } => {
-                    let bounds =
-                        DisplayRect::new(x, y, width, text.lines().count().max(1) as f32 * 20.0);
+                    let estimated = images.estimate_text(
+                        text,
+                        &meta.inline_images,
+                        x,
+                        y,
+                        width,
+                        14.0,
+                        20.0,
+                        "text",
+                        span,
+                    );
+                    let bounds = DisplayRect::new(
+                        x,
+                        y,
+                        width,
+                        estimated
+                            .as_ref()
+                            .map_or(text.lines().count().max(1) as f32 * 20.0, |content| {
+                                content.height
+                            }),
+                    );
                     if meta.quote_depth > 0 {
                         push_vector(
                             &mut list,
@@ -612,7 +663,11 @@ impl ResumableFlowDisplay {
                             push_text(&mut list, marker, marker_bounds, 14.0, "text", span);
                         }
                     }
-                    push_text(&mut list, text, bounds, 14.0, "text", span);
+                    if let Some(content) = estimated {
+                        content.paint(&mut list);
+                    } else {
+                        push_text(&mut list, text, bounds, 14.0, "text", span);
+                    }
                     let role = match block {
                         DisplayBlock::ListItem { .. } => AccessibleReadingRole::ListItem,
                         DisplayBlock::Quote { .. } => AccessibleReadingRole::BlockQuote,
@@ -726,7 +781,31 @@ impl ResumableFlowDisplay {
                     y += 16.0;
                 }
                 DisplayBlock::TableHeader { cells } | DisplayBlock::TableRow { cells } => {
-                    let bounds = DisplayRect::new(x, y, width, 20.0);
+                    let header = matches!(block, DisplayBlock::TableHeader { .. });
+                    let cell_width = width / cells.len().max(1) as f32;
+                    let role = if header { "heading" } else { "text" };
+                    let estimated_cells: Vec<_> = cells
+                        .iter()
+                        .enumerate()
+                        .map(|(index, cell)| {
+                            images.estimate_text(
+                                cell,
+                                meta.cell_images.get(index).map_or(&[], Vec::as_slice),
+                                x + index as f32 * cell_width,
+                                y,
+                                cell_width,
+                                14.0,
+                                20.0,
+                                role,
+                                span,
+                            )
+                        })
+                        .collect();
+                    let row_height = estimated_cells
+                        .iter()
+                        .filter_map(|content| content.as_ref().map(|content| content.height))
+                        .fold(20.0_f32, f32::max);
+                    let bounds = DisplayRect::new(x, y, width, row_height);
                     push_vector(
                         &mut list,
                         bounds,
@@ -734,20 +813,22 @@ impl ResumableFlowDisplay {
                         "table-border",
                         span,
                     );
-                    let header = matches!(block, DisplayBlock::TableHeader { .. });
-                    let cell_width = width / cells.len().max(1) as f32;
                     let mut children = Vec::new();
-                    for (index, cell) in cells.iter().enumerate() {
-                        let cell_bounds =
-                            DisplayRect::new(x + index as f32 * cell_width, y, cell_width, 20.0);
-                        push_text(
-                            &mut list,
-                            cell,
-                            cell_bounds,
-                            14.0,
-                            if header { "heading" } else { "text" },
-                            span,
-                        );
+                    for ((index, cell), estimated) in cells.iter().enumerate().zip(estimated_cells)
+                    {
+                        let cell_x = x + index as f32 * cell_width;
+                        if let Some(content) = estimated {
+                            content.paint(&mut list);
+                        } else {
+                            push_text(
+                                &mut list,
+                                cell,
+                                DisplayRect::new(cell_x, y, cell_width, 20.0),
+                                14.0,
+                                role,
+                                span,
+                            );
+                        }
                         children.push(AccessibleReadingNode {
                             role: if header {
                                 AccessibleReadingRole::TableHeaderCell
@@ -756,7 +837,7 @@ impl ResumableFlowDisplay {
                             },
                             text: cell.clone(),
                             source_span: span,
-                            bounds: cell_bounds,
+                            bounds: DisplayRect::new(cell_x, y, cell_width, row_height),
                             children: Vec::new(),
                         });
                     }
@@ -775,7 +856,7 @@ impl ResumableFlowDisplay {
                                 &mut list,
                                 DisplayRect::new(
                                     x + column as f32 * cell_width + 4.0,
-                                    y + 20.0 + stroke as f32 * 2.0,
+                                    y + row_height + stroke as f32 * 2.0,
                                     (cell_width - 8.0).max(0.0),
                                     0.7,
                                 ),
@@ -796,7 +877,7 @@ impl ResumableFlowDisplay {
                         bounds,
                         children,
                     });
-                    y += 24.0 + footing_height;
+                    y += row_height + 4.0 + footing_height;
                 }
                 DisplayBlock::UnresolvedAsset(asset) => {
                     let result = resolved.get(&asset.id);
@@ -889,6 +970,7 @@ enum Work<'a> {
     Block(&'a Block, BlockMeta),
     Item(&'a ListItem, FlowListItem, BlockMeta),
     Note(usize),
+    PublicationAssets(&'a [normalize::ImageReference], SourceSpan),
 }
 
 fn prepare_document(
@@ -898,31 +980,64 @@ fn prepare_document(
 ) -> Result<VecDeque<PreparedBlock>, FlowDisplayError> {
     let document = crate::parse_markdown_spanned_with_profile(source, profile);
     limits::audit_document(&document, source, limits)?;
-    let notes = footnotes::Footnotes::new(&document);
+    let mut normalized = normalize::Normalized::new(&document, limits, profile)?;
+    let mut slugs = std::mem::take(&mut normalized.reserved_heading_ids);
+    let mut aliases = std::mem::take(&mut normalized.aliases);
+    let notes = footnotes::Footnotes::from_blocks(normalized.blocks());
     let mut work = Vec::new();
     // The source frontier still controls admission after reordering: a moved
     // note retains its original definition span, never a synthesized offset.
     for &index in notes.order().iter().rev() {
         work.push(Work::Note(index));
     }
-    for block in document.blocks().iter().rev() {
-        work.push(Work::Block(
-            &block.node,
-            BlockMeta {
-                span: block.span,
-                ..BlockMeta::default()
-            },
-        ));
+    for group in normalized.groups.iter().rev() {
+        for block in group.blocks.iter().rev() {
+            work.push(Work::Block(
+                block,
+                BlockMeta {
+                    span: group.span,
+                    ..BlockMeta::default()
+                },
+            ));
+        }
+        if !group.publication_images.is_empty() {
+            work.push(Work::PublicationAssets(
+                &group.publication_images,
+                group.span,
+            ));
+        }
     }
     let mut output = Projection::new(limits);
-    let mut slugs = HashMap::<String, usize>::new();
-    let mut aliases = crate::anchors::HeadingAliases::default();
     let mut next_request_id = 1;
     let mut next_list_id = 1_u64;
     let mut list_bytes = 0_usize;
     let mut table_alignment_bytes = 0_usize;
     while let Some(item) = work.pop() {
         match item {
+            Work::PublicationAssets(images, span) => {
+                let mut meta = BlockMeta {
+                    span,
+                    publication_only: true,
+                    ..BlockMeta::default()
+                };
+                let mut remaining = output.remaining_bytes();
+                for (destination, alt) in images {
+                    inline::record_publication_asset(
+                        &mut meta,
+                        &output,
+                        &mut next_request_id,
+                        destination,
+                        alt,
+                        &mut remaining,
+                    )?;
+                }
+                output.push_back(PreparedBlock {
+                    block: DisplayBlock::Paragraph {
+                        text: String::new(),
+                    },
+                    meta,
+                })?;
+            }
             Work::Note(index) => {
                 let note = notes.note(index);
                 // A compact, navigable note section. Reuse normal heading
@@ -990,27 +1105,14 @@ fn prepare_document(
             }
             Work::Block(block, mut meta) => match block {
                 Block::Heading { level, inlines } => {
-                    let mut base = slug_inlines(inlines);
-                    if base.is_empty() {
-                        base.push_str("section");
+                    let native_id = normalized.native_heading_id(block);
+                    let id = native_id
+                        .map_or_else(|| normalize::heading_id(inlines, &mut slugs), str::to_owned);
+                    if native_id.is_none() && !normalized.has_native_heading_ids() {
+                        aliases.heading(inlines, &id);
                     }
-                    let mut suffix = slugs.get(&base).copied().unwrap_or(1);
-                    let id = loop {
-                        let candidate = if suffix == 1 {
-                            base.clone()
-                        } else {
-                            format!("{base}-{suffix}")
-                        };
-                        suffix += 1;
-                        if !slugs.contains_key(&candidate) {
-                            break candidate;
-                        }
-                    };
-                    slugs.insert(id.clone(), 1);
-                    slugs.insert(base, suffix);
-                    aliases.heading(inlines, &id);
                     meta.heading_id = Some(id);
-                    let (text, runs, _) = inline::collect(
+                    let (text, runs, images, _) = inline::collect(
                         &notes.inlines(inlines),
                         &mut meta,
                         &output,
@@ -1018,6 +1120,7 @@ fn prepare_document(
                         output.remaining_bytes(),
                     )?;
                     meta.inline_runs = runs;
+                    meta.inline_images = images;
                     output.push_back(PreparedBlock {
                         block: DisplayBlock::Heading {
                             level: *level,
@@ -1150,7 +1253,7 @@ fn prepare_document(
                         }
                         let mut remaining = output.remaining_bytes();
                         for cell in row {
-                            let (text, runs, rest) = inline::collect(
+                            let (text, runs, images, rest) = inline::collect(
                                 &notes.inlines(cell),
                                 &mut row_meta,
                                 &output,
@@ -1160,6 +1263,7 @@ fn prepare_document(
                             remaining = rest;
                             cells.push(text);
                             row_meta.cell_runs.push(runs);
+                            row_meta.cell_images.push(images);
                         }
                         let block = if index == 0 {
                             DisplayBlock::TableHeader { cells }
@@ -1266,8 +1370,9 @@ fn emit_text(
     meta: &mut BlockMeta,
     output: &mut Projection<'_>,
 ) -> Result<(), FlowDisplayError> {
-    if text.trim().is_empty() && meta.marker.is_none() {
+    if text.trim().is_empty() && meta.marker.is_none() && meta.inline_images.is_empty() {
         meta.inline_runs.clear();
+        meta.inline_images.clear();
         return Ok(());
     }
     let block = if meta.marker.is_some() {
@@ -1287,6 +1392,7 @@ fn emit_text(
     meta.marker = None;
     meta.task = None;
     meta.inline_runs.clear();
+    meta.inline_images.clear();
     meta.publication_assets.clear();
     Ok(())
 }

@@ -97,7 +97,7 @@ pipeline, a second PDF-only parser, Mermaid.js, or a JavaScript runtime.
 
 | Area | Current functionality |
 |---|---|
-| Parser and AST | Clean-room block and inline parser with GFM tables, task lists, fenced code, links, images, source spans, recoverable diagnostics, GitHub-style sanitizing of raw HTML by default (an allowlisted subset stays markup in HTML and becomes native nodes in PDF/SVG/EPUB; unknown tags stay escaped), and a ratcheted CommonMark 0.31.2 conformance floor |
+| Parser and AST | Clean-room block and inline parser with GFM tables, task lists, fenced code, links, images, source spans, recoverable diagnostics, GitHub-style sanitizing of raw HTML by default (an allowlisted subset stays markup in HTML and becomes native content in PDF/SVG/EPUB and Flow; unknown tags stay escaped), and a ratcheted CommonMark 0.31.2 conformance floor |
 | HTML output | Self-contained preview document with inlined CSS, deterministic embedded TTF font subsets, local PNG/SVG/JPEG/GIF images embedded as data URIs for file-input renders, dark-mode support, responsive tables, polished blockquotes/code blocks, safe escaping, GitHub emoji shortcodes (`:rocket:` becomes 🚀), shared syntax highlighting, and optional stylesheet replacement |
 | PDF typography | Curated embedded font subsets, real metrics, focused GPOS kerning, GSUB ligatures, Knuth-Plass line breaking, Liang/TeX hyphenation, UAX #14 CJK line breaking, body justification, selectable text, hierarchical heading bookmarks, metadata, links, compressed streams, and hierarchical tagged-PDF structure |
 | PDF tables | Per-column min-content and max-content measurement feeds a constrained wrapping-badness allocator, so dense headers get useful width instead of equal-column squeeze |
@@ -161,6 +161,22 @@ or locale-specific Japanese glyph substitutions. Unsupported characters still
 produce `missing_glyphs` diagnostics in PDF/SVG. See the [font source and exact
 repertoire](fmd-font/fonts/noto-sans-cjk/README.md) for the pinned license,
 reproduction command, and independent geometry check.
+
+### Safe HTML and inline images in Flow
+
+Flow previews lower supported README HTML into the same native headings, lists,
+tables, details summaries and styled text used by publication output. Original
+Markdown heading targets and source spans stay stable. HTML table spans retain
+their grid placement under the shared bounded projection; unsupported markup
+remains inert. See [safe HTML in Flow](docs/FLOW_SAFE_HTML.md).
+
+Badges and other images now stay inside measured headings, table cells and
+paragraphs that mix text with images. Their real dimensions participate in
+wrapping and line height, including text beside mathematics. Image-only
+paragraphs keep the existing full-size figure layout. Reading text retains the
+original alt text, and hosts still authorize each resource explicitly. See
+[Flow inline images](docs/FLOW_INLINE_IMAGES.md). Browser consumers must rebuild
+the WASM package with its matching wrappers.
 
 ### Portable Flow projects
 
@@ -1248,7 +1264,7 @@ Core modules:
 | Input is refused as too large (exit 66) | Raise the guard explicitly, for example `fmd --max-input-bytes 134217728 big.md --out big.html` |
 | `SOURCE_DATE_EPOCH must be non-negative decimal seconds` | Use plain decimal seconds: `SOURCE_DATE_EPOCH=1700000000 fmd doc.md --to pdf --out doc.pdf` |
 | HTML printed to the terminal | That is stdout. Pass `--out file.html` or redirect: `fmd doc.md > doc.html` |
-| Raw HTML appears as escaped text | By default fmd keeps a GitHub-style safe subset (`<div align>`, `<p>`, `<img src width>`, `<a href>`, `<b>`, `<kbd>`, `<sup>`, `<details>`/`<summary>`, headings, lists, tables; comments vanish): balanced, re-serialized markup with vetted URLs in HTML, native nodes in PDF/SVG/EPUB. Any other tag or attribute is escaped or dropped. Pass `--allow-html` only for trusted input |
+| Raw HTML appears as escaped text | By default fmd keeps a GitHub-style safe subset (`<div align>`, `<p>`, `<img src width>`, `<a href>`, `<b>`, `<kbd>`, `<sup>`, `<details>`/`<summary>`, headings, lists, tables; comments vanish): balanced, re-serialized markup with vetted URLs in HTML, native content in PDF/SVG/EPUB and Flow. Any other tag or attribute is escaped or dropped. Pass `--allow-html` only for trusted input |
 | Custom CSS removed all styling | `--css` replaces the stylesheet entirely; include every rule you want to keep |
 | `unknown config key ...` | Run `fmd capabilities --json` or see [Configuration](#configuration) for the supported key list |
 | `config set` errors with `--no-config` | They are mutually exclusive; drop `--no-config` to write config |
@@ -1274,7 +1290,7 @@ Honest about what the renderer does not do yet.
   Raw HTML lowering checks the same padding budget before allocating a grid.
   An over-budget HTML table retains every source row as a paragraph, with cell
   separators and an emphasized header; styles, links and images remain intact.
-- **HTML table spans preserve column placement in native output.** PDF and SVG
+- **HTML table spans preserve column placement in native output.** PDF, SVG and Flow
   retain each `rowspan`/`colspan` cell at its original grid
   origin and leave covered slots empty, so later values stay under the right
   columns. Row-group boundaries and `rowspan="0"` remain meaningful. This is

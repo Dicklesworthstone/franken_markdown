@@ -148,6 +148,34 @@ checked; `null` means a known dimension-only result. Bytes returned to JS are
 owned copies. Stop presenting old snapshots immediately when authorization is
 revoked, including when a refresh transaction fails.
 
+## Safe HTML and inline image layout
+
+Supported raw HTML uses the shared native lowering path. Headings, lists,
+blockquotes, details summaries, tables, emphasis, code, links, line breaks and
+images become ordinary Flow content. Table `rowspan` and `colspan` retain their
+grid origin through the bounded rectangular projection. Unsupported markup
+remains inert; this API does not execute HTML.
+
+Every lowered child retains its original enclosing Markdown source span.
+Source Copy returns the original markup. Original Markdown heading IDs and
+compatibility aliases remain reserved when HTML introduces additional headings.
+Both the original and normalized trees are audited against the session's limits;
+cumulative synthetic table padding is charged before allocation. See
+[the safe HTML contract](../docs/FLOW_SAFE_HTML.md).
+
+Images inside headings and table cells, and images mixed with prose, participate
+in measured line layout. Their aspect ratio is preserved without upscaling,
+capped at 1.75 times the font size in height and 36 times the font size in width,
+and fitted again to the available lane. A paragraph containing only images and
+whitespace retains the full-size figure layout.
+
+Images remain atomic during wrapping and share line height and baseline
+placement with styled text and mathematics. Their public reading text contains
+the original alt text exactly once; decorative empty alt stays empty. Dimension
+completion and reflow use the existing asset generation and display tokens.
+Hosts still own authorization and decoding. No resource is fetched by rendering.
+See [the inline image contract](../docs/FLOW_INLINE_IMAGES.md).
+
 ## Portable projects in the demo
 
 The Canvas workspace provides a separate `.fmdflow.bundle.json` download that

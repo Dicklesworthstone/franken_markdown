@@ -27,14 +27,22 @@ pub(super) struct Footnotes<'a> {
 impl<'a> Footnotes<'a> {
     /// Called only after the flow engine's source/AST/depth admission audit.
     pub fn new(document: &'a SpannedDocument) -> Self {
+        Self::from_blocks(
+            document
+                .blocks()
+                .iter()
+                .map(|block| (&block.node, block.span)),
+        )
+    }
+
+    /// Borrow normalized native blocks while retaining their original
+    /// enclosing source spans, including bodies moved into note sections.
+    pub fn from_blocks(
+        blocks: impl DoubleEndedIterator<Item = (&'a Block, SourceSpan)> + Clone,
+    ) -> Self {
         let mut definitions = Vec::new();
         let mut indices = BTreeMap::new();
-        let mut stack: Vec<_> = document
-            .blocks()
-            .iter()
-            .rev()
-            .map(|block| (&block.node, block.span))
-            .collect();
+        let mut stack: Vec<_> = blocks.clone().rev().collect();
         while let Some((block, span)) = stack.pop() {
             match block {
                 Block::FootnoteDefinition { id, blocks } => {
@@ -62,8 +70,8 @@ impl<'a> Footnotes<'a> {
             order: Vec::with_capacity(definitions.len()),
         };
         if !definitions.is_empty() {
-            for block in document.blocks() {
-                references(&block.node, &mut |id| numbering.reference(&indices, id));
+            for (block, _) in blocks {
+                references(block, &mut |id| numbering.reference(&indices, id));
             }
             let mut visited = 0;
             numbering.follow(&definitions, &indices, &mut visited);

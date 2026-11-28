@@ -42,6 +42,18 @@ pub struct FlowInlineRun {
     pub math: Option<FlowMathStyle>,
 }
 
+/// Private image ownership in the unchanged reading-text coordinate space.
+/// Empty alt text has an empty range; adjacent decorative images remain distinct.
+#[derive(Clone, Debug)]
+pub(super) struct FlowInlineImage {
+    pub range: Range<usize>,
+    pub request_id: AssetRequestId,
+    pub style: FlowInlineStyle,
+    pub link: Option<Arc<str>>,
+}
+
+type CollectedInlines = (String, Vec<FlowInlineRun>, Vec<FlowInlineImage>, usize);
+
 /// Preserve formula identity even through the three-argument shaping API while
 /// retaining its established omission of inline face and link styling. Literal
 /// code ownership is also retained when prose break hints need interpretation.
@@ -238,7 +250,8 @@ impl ResumableFlowDisplay {
             .map(Vec::as_slice)
     }
 
-    /// Retained link destination enclosing an image, including blocked targets.
+    /// Retained link destination enclosing a standalone image block, including
+    /// blocked targets. Mixed inline images expose their active display anchors.
     #[must_use]
     pub fn image_link_for_block(&self, index: usize) -> Option<&str> {
         self.metadata.get(index)?.image_link.as_deref()
@@ -432,7 +445,7 @@ fn images_in_inline_html(inlines: &[Inline]) -> impl Iterator<Item = (String, St
         .flatten()
 }
 
-/// Register one publication-only occurrence under the same count/byte limits
+/// Register one inline or publication-only occurrence under the same count/byte limits
 /// as painted images. Admission precedes copying destination and alt strings.
 pub(super) fn record_publication_asset(
     meta: &mut BlockMeta,
@@ -467,8 +480,7 @@ pub(super) fn record_publication_asset(
     Ok(())
 }
 
-/// Headings/table cells retain their existing reading-text representation of
-/// images (alt text), while every occurrence remains discoverable for export.
+/// Retain image occurrences beside their unchanged alt-text reading ranges.
 /// The returned remaining byte budget includes text, links and asset metadata,
 /// allowing subsequent cells in the same row to share one admission budget.
 pub(super) fn collect(
@@ -477,8 +489,9 @@ pub(super) fn collect(
     output: &Projection<'_>,
     next_id: &mut u64,
     limit: usize,
-) -> Result<(String, Vec<FlowInlineRun>, usize), FlowDisplayError> {
+) -> Result<CollectedInlines, FlowDisplayError> {
     let mut builder = Builder::default();
+    let mut images = Vec::new();
     let mut remaining = limit;
     for (leaf, style, link) in Walker::new(inlines) {
         match leaf {
@@ -489,8 +502,21 @@ pub(super) fn collect(
                 style: math,
             } => builder.append(source, style, link, Some(math), remaining)?,
             Leaf::Image { alt, dest } => {
+                let request_id = AssetRequestId(*next_id);
                 record_publication_asset(meta, output, next_id, dest, alt, &mut remaining)?;
-                builder.append(alt, style, link, None, remaining)?;
+                remaining = remaining
+                    .checked_sub(link.as_ref().map_or(0, |target| target.len()))
+                    .ok_or_else(|| {
+                        FlowDisplayError::BudgetExceeded("inline image link bytes".to_owned())
+                    })?;
+                let start = builder.text.len();
+                builder.append(alt, style, link.clone(), None, remaining)?;
+                images.push(FlowInlineImage {
+                    range: start..builder.text.len(),
+                    request_id,
+                    style,
+                    link,
+                });
             }
         }
     }
@@ -500,7 +526,7 @@ pub(super) fn collect(
     for (destination, alt) in images_in_inline_html(inlines) {
         record_publication_asset(meta, output, next_id, &destination, &alt, &mut remaining)?;
     }
-    Ok((builder.text, builder.runs, remaining))
+    Ok((builder.text, builder.runs, images, remaining))
 }
 
 pub(super) fn emit_inlines(
@@ -509,6 +535,25 @@ pub(super) fn emit_inlines(
     output: &mut Projection<'_>,
     next_id: &mut u64,
 ) -> Result<(), FlowDisplayError> {
+    // Preserve standalone figures for image-only paragraphs. A real mixture
+    // of prose/formulas and images belongs to one measured inline flow.
+    let mut has_image = false;
+    let mut has_content = false;
+    for (leaf, _, _) in Walker::new(inlines) {
+        match leaf {
+            Leaf::Image { .. } => has_image = true,
+            Leaf::Text(text) => has_content |= !text.trim().is_empty(),
+            Leaf::Html(raw) => has_content |= !raw.trim().is_empty(),
+            Leaf::Math { .. } => has_content = true,
+        }
+    }
+    if has_image && has_content {
+        let (text, runs, images, _) =
+            collect(inlines, meta, output, next_id, output.remaining_bytes())?;
+        meta.inline_runs = runs;
+        meta.inline_images = images;
+        return emit_text(text, meta, output);
+    }
     let mut remaining = output.remaining_bytes();
     for (destination, alt) in images_in_inline_html(inlines) {
         record_publication_asset(meta, output, next_id, &destination, &alt, &mut remaining)?;
@@ -575,7 +620,7 @@ mod tests {
         let output = Projection::new(&limits);
         let mut meta = BlockMeta::default();
         let mut next_id = 1;
-        let (text, runs, _) = collect(&input, &mut meta, &output, &mut next_id, 4096).unwrap();
+        let (text, runs, _, _) = collect(&input, &mut meta, &output, &mut next_id, 4096).unwrap();
         assert_eq!(text, "before ab\\frac{1}{\n2}$literal$");
         let formulas: Vec<_> = runs.iter().filter(|run| run.math.is_some()).collect();
         assert_eq!(formulas.len(), 3);
@@ -627,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn style_is_retained_in_headings_tables_and_across_image_splits() {
+    fn style_is_retained_in_headings_tables_and_through_inline_images() {
         let source =
             "# **Title**\n\n| *Head* |\n| --- |\n| `cell` |\n\n**before ![alt](x.png) after**\n";
         let mut engine = ResumableFlowDisplay::new(source, 1);
@@ -652,9 +697,16 @@ mod tests {
             8,
         );
         engine.process_all().unwrap();
-        assert_eq!(engine.image_link_for_block(0), Some("https://example.com"));
-        let runs = engine.inline_runs_for_block(1).unwrap();
-        let bad = runs.iter().find(|run| run.link.is_some()).unwrap();
+        assert_eq!(engine.blocks().len(), 1);
+        assert_eq!(
+            engine.metadata[0].inline_images[0].link.as_deref(),
+            Some("https://example.com")
+        );
+        let runs = engine.inline_runs_for_block(0).unwrap();
+        let bad = runs
+            .iter()
+            .find(|run| run.link.as_deref() == Some("javascript:alert"))
+            .unwrap();
         assert_eq!(bad.link.as_deref(), Some("javascript:alert"));
         assert_eq!(bad.active_link_target(), None);
         for target in [

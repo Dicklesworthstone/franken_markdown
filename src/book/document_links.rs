@@ -112,12 +112,10 @@ impl DocumentLinkAnalysis {
         };
         let index = lookup(&id)
             .or_else(|| self.heading_aliases.resolve_alias(&id).and_then(lookup))
-            .ok_or_else(|| {
-                (
-                    "missing_anchor",
-                    "The target chapter has no emitted heading or referenced-footnote anchor with this ID.",
-                )
-            })?;
+            .ok_or((
+                "missing_anchor",
+                "The target chapter has no emitted heading or referenced-footnote anchor with this ID.",
+            ))?;
         let anchor = &self.anchors[index];
         if anchor.occurrences != 1 {
             return Err((

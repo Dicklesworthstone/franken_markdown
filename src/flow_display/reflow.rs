@@ -13,6 +13,7 @@ mod diagram;
 mod discretionary;
 mod financial;
 mod gutters;
+pub(super) mod inline_images;
 mod inline_math;
 mod long_content;
 pub(super) mod math;
@@ -229,10 +230,14 @@ impl ResumableFlowDisplay {
             .filter(|result| result.generation == self.generation)
             .map(|result| (result.request_id, result))
             .collect();
+        let image_sources = inline_images::Sources::new(self);
         let mut y = 0.0;
         let mut table_edges = Vec::new();
         let mut table_decimals = Vec::new();
         for (block_index, (block, meta)) in self.blocks.iter().zip(&self.metadata).enumerate() {
+            if meta.publication_only {
+                continue;
+            }
             let x = gutters.indent(meta);
             let width = options.viewport_width - x;
             if width <= 0.0 {
@@ -260,9 +265,11 @@ impl ResumableFlowDisplay {
                         _ => 16.0 / 14.0,
                     };
                     let size = options.body_size * factor;
-                    let height = layout.inline_text(
+                    let height = layout.inline_image_text(
                         text,
                         &inline_runs,
+                        &meta.inline_images,
+                        &image_sources,
                         x,
                         y,
                         width,
@@ -294,9 +301,11 @@ impl ResumableFlowDisplay {
                 | DisplayBlock::ListItem { text, .. }
                 | DisplayBlock::Quote { text } => {
                     layout.marker(meta, x, y, gutters.width(meta))?;
-                    let height = layout.inline_text(
+                    let height = layout.inline_image_text(
                         text,
                         &inline_runs,
+                        &meta.inline_images,
+                        &image_sources,
                         x,
                         y,
                         width,
@@ -394,6 +403,7 @@ impl ResumableFlowDisplay {
                         });
                         let rows = emitted
                             .chain(waiting)
+                            .filter(|(_, row_meta)| !row_meta.publication_only)
                             .enumerate()
                             .take_while(|(offset, (row, row_meta))| {
                                 *offset == 0
@@ -404,7 +414,7 @@ impl ResumableFlowDisplay {
                             })
                             .map(|(_, row)| row);
                         (table_edges, table_decimals) =
-                            layout.table_columns(rows, width, styled)?;
+                            layout.table_columns(rows, width, styled, &image_sources)?;
                     }
                     let mut height = options.line_height;
                     let mut children = Vec::new();
@@ -417,6 +427,11 @@ impl ResumableFlowDisplay {
                             styled,
                             text.chars().any(discretionary::is_hint),
                         );
+                        let images = meta
+                            .cell_images
+                            .get(column)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
                         layout.alignment = meta
                             .table_alignments
                             .get(column)
@@ -426,6 +441,7 @@ impl ResumableFlowDisplay {
                         let mut text_x = cx + 4.0;
                         let mut text_width = available;
                         if !header
+                            && images.is_empty()
                             && let Some(anchor) =
                                 meta.table_decimal_anchors.get(column).copied().flatten()
                             && let Some(shared) = table_decimals.get(column)
@@ -447,9 +463,11 @@ impl ResumableFlowDisplay {
                             text_x += offset;
                             layout.alignment = Align::Left;
                         }
-                        let used = layout.inline_text(
+                        let used = layout.inline_image_text(
                             text,
                             &runs,
+                            images,
+                            &image_sources,
                             text_x,
                             y + 4.0,
                             text_width,
@@ -700,6 +718,7 @@ where
         rows: I,
         width: f32,
         styled: bool,
+        image_sources: &inline_images::Sources<'_>,
     ) -> Result<(Vec<f32>, Vec<financial::DecimalMeasure>), FlowLayoutError>
     where
         I: Iterator<Item = (&'b DisplayBlock, &'b BlockMeta)>,
@@ -729,7 +748,14 @@ where
                     styled,
                     text.chars().any(discretionary::is_hint),
                 );
-                let (min, ideal) = if runs.iter().any(|run| run.math.is_some()) {
+                let images = meta
+                    .cell_images
+                    .get(column)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let (min, ideal) = if !images.is_empty() {
+                    self.inline_image_measures(text, &runs, images, image_sources, role, width)?
+                } else if runs.iter().any(|run| run.math.is_some()) {
                     self.inline_math_measures(text, &runs, role, width)?
                 } else if text
                     .split_terminator('\n')
@@ -742,6 +768,7 @@ where
                 minimum[column] = minimum[column].max(min);
                 preferred[column] = preferred[column].max(ideal);
                 if meta.table_source_row != Some(0)
+                    && images.is_empty()
                     && let Some(anchor) = meta.table_decimal_anchors.get(column).copied().flatten()
                     && let Some(measured) = self.decimal_measure(text, &runs, role, anchor)?
                 {

@@ -89,7 +89,7 @@ fn discovers_images_in_all_rendered_ast_contexts() {
 }
 
 #[test]
-fn heading_and_table_preview_remain_truthful_alt_text_without_phantom_images() {
+fn heading_and_table_reading_text_and_grants_keep_original_image_occurrences() {
     let source = "# Logo ![brand](same.png)\n\n| Diagram |\n| --- |\n| [![plot](same.png)](https://example.com) |";
     let engine = complete(source, 1);
     assert!(matches!(
@@ -262,7 +262,7 @@ fn hidden_occurrence_count_and_string_budgets_reject_the_whole_projection() {
 }
 
 #[test]
-fn inventory_pages_include_unpainted_occurrences_and_fence_source_and_layout() {
+fn inventory_pages_include_inline_occurrences_and_fence_source_and_layout() {
     let source =
         "# ![one](one.png)\n\n# ![two](two.png)\n\n# ![three](three.png)\n\n# ![four](four.png)";
     let mut browser =
@@ -282,11 +282,13 @@ fn inventory_pages_include_unpainted_occurrences_and_fence_source_and_layout() {
     assert!(second.contains(r#""requestId":"4","destination":"four.png","isResolved":false"#));
     assert_eq!(first.matches(r#""kind":"image""#).count(), 2);
     assert_eq!(second.matches(r#""kind":"image""#).count(), 2);
-    assert!(
-        !browser
+    assert_eq!(
+        browser
             .snapshot_json(revision, layout, 0, 2048, false)
             .unwrap()
-            .contains(r#""kind":"image""#)
+            .matches(r#""kind":"image""#)
+            .count(),
+        4,
     );
     assert!(
         browser
@@ -384,7 +386,7 @@ fn inventory_pages_include_unpainted_occurrences_and_fence_source_and_layout() {
 }
 
 #[test]
-fn raw_images_attach_once_when_paragraphs_begin_with_painted_images() {
+fn raw_images_become_painted_occurrences_without_duplicate_grants() {
     let source = "![first](first.png) <img src='raw-one.png'> ![second](second.png) <img src='raw-two.png'> ![third](third.png)";
     let engine = complete(source, 1);
     assert_eq!(engine.asset_occurrences().count(), 5);
@@ -395,7 +397,7 @@ fn raw_images_attach_once_when_paragraphs_begin_with_painted_images() {
             .iter()
             .filter(|block| matches!(block, DisplayBlock::UnresolvedAsset(_)))
             .count(),
-        3,
+        5,
     );
     let destinations: BTreeSet<_> = engine
         .asset_occurrences()

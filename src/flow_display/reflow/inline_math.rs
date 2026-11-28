@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::breaks::cjk_boundary;
 use super::discretionary;
+use super::inline_images::ImageBox;
 use super::math::{COMMAND_BYTES, Formula, InlineMetrics, MathFailure};
 use super::styled::validate_ranges;
 use super::{Align, FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow};
@@ -26,7 +27,7 @@ struct Atom {
     run_index: usize,
     advance: f32,
     word_break: bool,
-    math: bool,
+    object: bool,
     continuation: Option<usize>,
 }
 
@@ -35,7 +36,18 @@ enum Prepared {
         formula: Arc<Formula>,
         metrics: InlineMetrics,
     },
+    Image(Arc<ImageBox>),
     Fallback(String),
+}
+
+impl Prepared {
+    fn advance(&self) -> Option<f32> {
+        match self {
+            Self::Formula { metrics, .. } => Some(metrics.advance),
+            Self::Image(image) => Some(image.image.bounds.width),
+            Self::Fallback(_) => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -46,6 +58,16 @@ struct Inventory {
 }
 
 impl Inventory {
+    fn from_images(images: HashMap<usize, Arc<ImageBox>>) -> Self {
+        Self {
+            entries: images
+                .into_iter()
+                .map(|(index, image)| (index, Prepared::Image(image)))
+                .collect(),
+            pending_commands: 0,
+        }
+    }
+
     fn retire_before(&mut self, runs: &[FlowInlineRun], frontier: usize) {
         self.entries.retain(|index, entry| {
             if runs[*index].range.end > frontier {
@@ -86,6 +108,12 @@ enum Fragment {
         metrics: InlineMetrics,
         run_index: usize,
     },
+    Image {
+        image: Arc<ImageBox>,
+        width: f32,
+        height: f32,
+        run_index: usize,
+    },
 }
 
 impl Fragment {
@@ -93,8 +121,59 @@ impl Fragment {
         match self {
             Self::Text { run, .. } => run.total_advance,
             Self::Math { metrics, .. } => metrics.advance,
+            Self::Image { width, .. } => *width,
         }
     }
+}
+
+// A protected punctuation group cannot use an earlier line break. Fit its
+// image boxes to the space left by real text/formula advances, just as table
+// measurement promises. Four arithmetic passes bound any f32 rounding repair;
+// they never call the shaper or relax the final strict line-width check.
+fn fit_protected_images(fragments: &mut [Fragment], width: f32) -> Option<f32> {
+    const MAX_FIT_PASSES: usize = 4;
+    let mut fixed = 0.0_f64;
+    let mut image_width = 0.0_f64;
+    for fragment in fragments.iter() {
+        match fragment {
+            Fragment::Image { width, .. } => image_width += f64::from(*width),
+            _ => fixed += f64::from(fragment.advance()),
+        }
+    }
+    let available = f64::from(width) - fixed;
+    if available <= 0.0 || image_width <= 0.0 {
+        return None;
+    }
+    let mut factor = (available / image_width).min(1.0);
+    for _ in 0..MAX_FIT_PASSES {
+        image_width = 0.0;
+        for fragment in fragments.iter_mut() {
+            if let Fragment::Image { width, height, .. } = fragment {
+                let fitted = (f64::from(*width) * factor) as f32;
+                let fitted_height =
+                    (f64::from(*height) * f64::from(fitted) / f64::from(*width)) as f32;
+                if !fitted.is_finite()
+                    || !fitted_height.is_finite()
+                    || fitted <= 0.0
+                    || fitted_height <= 0.0
+                {
+                    return None;
+                }
+                *width = fitted;
+                *height = fitted_height;
+                image_width += f64::from(fitted);
+            }
+        }
+        let final_width: f32 = fragments.iter().map(Fragment::advance).sum();
+        if final_width.is_finite() && final_width <= width {
+            return Some(final_width);
+        }
+        // Pay the observed excess and one relative f32 rounding unit. If the
+        // remaining box is smaller, halve it instead of making it disappear.
+        let excess = f64::from(final_width - width) + f64::from(width) * f64::from(f32::EPSILON);
+        factor = (1.0 - excess / image_width).clamp(0.5, 1.0);
+    }
+    None
 }
 
 impl<F: ?Sized> Reflow<'_, F>
@@ -115,8 +194,38 @@ where
         color: &str,
         span: SourceSpan,
     ) -> Result<f32, FlowLayoutError> {
+        self.inline_atomic_text(
+            text,
+            runs,
+            HashMap::new(),
+            x,
+            y,
+            width,
+            size,
+            leading,
+            role,
+            color,
+            span,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn inline_atomic_text(
+        &mut self,
+        text: &str,
+        runs: &[FlowInlineRun],
+        images: HashMap<usize, Arc<ImageBox>>,
+        x: f32,
+        y: f32,
+        width: f32,
+        size: f32,
+        leading: f32,
+        role: FlowTextRole,
+        color: &str,
+        span: SourceSpan,
+    ) -> Result<f32, FlowLayoutError> {
         validate_ranges(text, runs)?;
-        let mut inventory = Inventory::default();
+        let mut inventory = Inventory::from_images(images);
         let mut start = 0usize;
         let mut height = 0.0f32;
         while start < text.len() {
@@ -218,7 +327,7 @@ where
                 }
                 let mut emergency = (preferred && emergency_end > end).then_some(emergency_end);
                 let (fragments, final_width) = loop {
-                    let fragments = self.math_fragments(
+                    let mut fragments = self.math_fragments(
                         text,
                         runs,
                         &atoms[first..end],
@@ -240,6 +349,9 @@ where
                         &mut emergency,
                         |candidate| atoms[candidate - 1].word_break,
                     ) else {
+                        if let Some(fitted_width) = fit_protected_images(&mut fragments, width) {
+                            break (fragments, fitted_width);
+                        }
                         return Err(FlowLayoutError::ClusterTooWide {
                             advance: final_width,
                             available: width,
@@ -269,7 +381,7 @@ where
                             Some(run.context.direction)
                         }
                         Fragment::Text { .. } => None,
-                        Fragment::Math { .. } => None,
+                        Fragment::Math { .. } | Fragment::Image { .. } => None,
                     })
                     .unwrap_or(Direction::LeftToRight);
                 if fragments.iter().any(|part| matches!(part, Fragment::Text { run, .. } if !run.glyphs.is_empty() && run.context.direction != direction))
@@ -284,7 +396,7 @@ where
                     Fragment::Text { run, .. } => {
                         run.glyphs.is_empty() || run.vertical_metrics.is_some()
                     }
-                    Fragment::Math { .. } => true,
+                    Fragment::Math { .. } | Fragment::Image { .. } => true,
                 });
                 if has_math && !measured {
                     // Rebuild this unpublished line with literal source atoms.
@@ -315,15 +427,23 @@ where
                                 (metrics.ascent, metrics.descent)
                             }
                             Fragment::Math { metrics, .. } => (metrics.ascent, metrics.descent),
+                            Fragment::Image { height, .. } => (*height, 0.0),
                         };
                         ascent = ascent.max(above);
                         descent = descent.max(below);
                     }
                 }
+                let image_height = fragments
+                    .iter()
+                    .filter_map(|part| match part {
+                        Fragment::Image { height, .. } => Some(*height),
+                        _ => None,
+                    })
+                    .fold(0.0_f32, f32::max);
                 let line_y = y + height;
                 let placement = self.begin_line(
                     line_y,
-                    leading,
+                    leading.max(image_height),
                     measured.then_some(TextRunMetrics { ascent, descent }),
                 )?;
                 let line_height = placement.height;
@@ -399,6 +519,22 @@ where
                             }
                             (run_index, placed.bounds)
                         }
+                        Fragment::Image {
+                            image,
+                            width,
+                            height,
+                            run_index,
+                        } => {
+                            let mut placed = image.image.clone();
+                            placed.bounds.width = width;
+                            placed.bounds.height = height;
+                            placed.bounds.x = cursor;
+                            placed.bounds.y =
+                                baseline.unwrap_or(line_y + line_height) - placed.bounds.height;
+                            let bounds = placed.bounds;
+                            self.item(DisplayItem::Image(placed))?;
+                            (run_index, bounds)
+                        }
                     };
                     let spec = &runs[index];
                     if spec.style.strikethrough && advance > 0.0 {
@@ -465,12 +601,23 @@ where
         role: FlowTextRole,
         available_width: f32,
     ) -> Result<(f64, f64), FlowLayoutError> {
+        self.inline_atomic_measures(text, runs, HashMap::new(), role, available_width)
+    }
+
+    pub(super) fn inline_atomic_measures(
+        &mut self,
+        text: &str,
+        runs: &[FlowInlineRun],
+        images: HashMap<usize, Arc<ImageBox>>,
+        role: FlowTextRole,
+        available_width: f32,
+    ) -> Result<(f64, f64), FlowLayoutError> {
         validate_ranges(text, runs)?;
         let mut intrinsic = text
             .chars()
             .any(discretionary::is_hint)
             .then(|| discretionary::Intrinsic::new(self.options.max_shape_bytes));
-        let mut inventory = Inventory::default();
+        let mut inventory = Inventory::from_images(images);
         let mut start = 0usize;
         let mut minimum = 1.0f64;
         let mut preferred = 1.0f64;
@@ -510,7 +657,7 @@ where
                         .iter()
                         .enumerate()
                         .rposition(|(index, atom)| {
-                            atom.math
+                            atom.object
                                 || text[atom.bytes.clone()]
                                     .chars()
                                     .all(|ch| ch == ' ' || ch == '\t')
@@ -537,13 +684,14 @@ where
                         group_advance = 0.0;
                         group_start = atom.bytes.start;
                     }
-                    if atom.math {
-                        let Some(Prepared::Formula { formula, .. }) =
-                            inventory.entries.get(&atom.run_index)
-                        else {
-                            return Err(FlowLayoutError::InvalidShapedRun);
+                    if atom.object {
+                        physical_advance += match inventory.entries.get(&atom.run_index) {
+                            Some(Prepared::Formula { formula, .. }) => {
+                                formula.natural_advance(self.options.body_size)
+                            }
+                            Some(Prepared::Image(image)) => image.preferred_width,
+                            _ => return Err(FlowLayoutError::InvalidShapedRun),
                         };
-                        physical_advance += formula.natural_advance(self.options.body_size);
                         // Formula minimums retain uniform fitting; adjoining
                         // punctuation still consumes real text advance.
                         group_advance += 1.0;
@@ -561,7 +709,7 @@ where
                             role,
                         )?;
                         intrinsic.push(
-                            if atom.math {
+                            if atom.object {
                                 1.0
                             } else {
                                 f64::from(atom.advance)
@@ -686,10 +834,12 @@ where
         for (index, spec) in runs.iter().enumerate().skip(first) {
             let position = start.max(spec.range.start);
             self.prepare_inline_math(text, spec, index, size, width, inventory)?;
-            if matches!(
-                inventory.entries.get(&index),
-                Some(Prepared::Formula { .. })
-            ) {
+            if inventory
+                .entries
+                .get(&index)
+                .and_then(Prepared::advance)
+                .is_some()
+            {
                 if position != spec.range.start {
                     return Err(FlowLayoutError::InvalidShapedRun);
                 }
@@ -765,16 +915,17 @@ where
             }
             let start = spec.range.start.max(window.start);
             let end = spec.range.end.min(window.end);
-            if let Some(Prepared::Formula { metrics, .. }) = inventory.entries.get(&index) {
+            if let Some(advance) = inventory.entries.get(&index).and_then(Prepared::advance) {
                 if start != spec.range.start || end != spec.range.end {
                     return Err(FlowLayoutError::InvalidShapedRun);
                 }
                 atoms.push(Atom {
                     bytes: start..end,
                     run_index: index,
-                    advance: metrics.advance,
-                    word_break: cjk_boundary(text, end),
-                    math: true,
+                    advance,
+                    word_break: matches!(inventory.entries.get(&index), Some(Prepared::Image(_)))
+                        || cjk_boundary(text, end),
+                    object: true,
                     continuation: None,
                 });
                 continue;
@@ -803,7 +954,7 @@ where
                     run_index: index,
                     advance: cluster.advance,
                     word_break,
-                    math: false,
+                    object: false,
                     continuation: cluster.continuation,
                 });
             }
@@ -829,23 +980,31 @@ where
         while cursor < atoms.len() {
             let atom = &atoms[cursor];
             let index = atom.run_index;
-            if atom.math {
-                let Some(Prepared::Formula { formula, metrics }) = inventory.entries.get(&index)
-                else {
-                    return Err(FlowLayoutError::InvalidShapedRun);
-                };
-                fragments.push(Fragment::Math {
-                    formula: Arc::clone(formula),
-                    metrics: *metrics,
-                    run_index: index,
-                });
+            if atom.object {
+                match inventory.entries.get(&index) {
+                    Some(Prepared::Formula { formula, metrics }) => {
+                        fragments.push(Fragment::Math {
+                            formula: Arc::clone(formula),
+                            metrics: *metrics,
+                            run_index: index,
+                        });
+                    }
+                    Some(Prepared::Image(image)) => fragments.push(Fragment::Image {
+                        image: Arc::clone(image),
+                        width: image.image.bounds.width,
+                        height: image.image.bounds.height,
+                        run_index: index,
+                    }),
+                    _ => return Err(FlowLayoutError::InvalidShapedRun),
+                }
                 cursor += 1;
                 continue;
             }
             let start = atom.bytes.start;
             let mut end = atom.bytes.end;
             cursor += 1;
-            while cursor < atoms.len() && !atoms[cursor].math && atoms[cursor].run_index == index {
+            while cursor < atoms.len() && !atoms[cursor].object && atoms[cursor].run_index == index
+            {
                 end = atoms[cursor].bytes.end;
                 cursor += 1;
             }

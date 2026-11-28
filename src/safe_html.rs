@@ -58,7 +58,7 @@ pub fn lower(doc: &Document) -> Cow<'_, Document> {
         return Cow::Borrowed(doc);
     }
     Cow::Owned(Document {
-        blocks: lower_blocks(&doc.blocks, &mut None),
+        blocks: lower_blocks(&doc.blocks, &mut None, &mut None),
     })
 }
 
@@ -104,9 +104,63 @@ pub(crate) fn lower_with_heading_origins(
     }
     let mut origins = Some(HeadingOrigins::default());
     let lowered = Document {
-        blocks: lower_blocks(&doc.blocks, &mut origins),
+        blocks: lower_blocks(&doc.blocks, &mut origins, &mut None),
     };
     (Cow::Owned(lowered), origins.map(|origins| origins.lowered))
+}
+
+/// A host-owned cumulative limit on synthesized empty HTML table cells.
+/// Ordinary export keeps the existing per-table ceiling. Flow additionally
+/// caps all grids in one preparation before any dense padding allocation.
+pub(crate) struct LoweringBudget {
+    remaining: usize,
+    exhausted: bool,
+}
+
+impl LoweringBudget {
+    pub(crate) const fn new(max_table_padding_cells: usize) -> Self {
+        Self {
+            remaining: max_table_padding_cells,
+            exhausted: false,
+        }
+    }
+}
+
+type LoweredBlockGroup<'a> = (Cow<'a, [Block]>, Option<Vec<Option<usize>>>);
+
+/// Lower one admitted source block group without losing its native heading
+/// origins. The caller keeps its original enclosing span and audits the result.
+/// A strict host budget refuses the whole preparation; it never silently
+/// substitutes a different table solely to fit the host's resource limits.
+pub(crate) fn lower_blocks_bounded<'a>(
+    blocks: &'a [Block],
+    budget: &mut LoweringBudget,
+) -> Result<LoweredBlockGroup<'a>, ()> {
+    if !blocks_have_html(blocks) {
+        return Ok((Cow::Borrowed(blocks), None));
+    }
+    let mut origins = Some(HeadingOrigins::default());
+    let lowered = lower_blocks(blocks, &mut origins, &mut Some(&mut *budget));
+    if budget.exhausted {
+        Err(())
+    } else {
+        Ok((Cow::Owned(lowered), origins.map(|origins| origins.lowered)))
+    }
+}
+
+fn claim_table_padding(budget: Option<&mut LoweringBudget>, cells: usize) -> bool {
+    let Some(budget) = budget else {
+        return true;
+    };
+    if !budget.exhausted
+        && let Some(remaining) = budget.remaining.checked_sub(cells)
+    {
+        budget.remaining = remaining;
+        true
+    } else {
+        budget.exhausted = true;
+        false
+    }
 }
 
 #[derive(Default)]
@@ -170,12 +224,16 @@ fn inlines_have_html(inlines: &[Inline]) -> bool {
     })
 }
 
-fn lower_blocks(blocks: &[Block], origins: &mut Option<HeadingOrigins>) -> Vec<Block> {
+fn lower_blocks(
+    blocks: &[Block],
+    origins: &mut Option<HeadingOrigins>,
+    budget: &mut Option<&mut LoweringBudget>,
+) -> Vec<Block> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         match block {
             Block::HtmlBlock(html) => {
-                let lowered = lower_html_block(html);
+                let lowered = lower_html_block_with_budget(html, budget.as_deref_mut());
                 if let Some(origins) = origins {
                     origins.inserted(&lowered);
                 }
@@ -197,10 +255,12 @@ fn lower_blocks(blocks: &[Block], origins: &mut Option<HeadingOrigins>) -> Vec<B
                     inlines: trim_inlines(lower_inlines(inlines)),
                 });
             }
-            Block::BlockQuote(inner) => out.push(Block::BlockQuote(lower_blocks(inner, origins))),
+            Block::BlockQuote(inner) => {
+                out.push(Block::BlockQuote(lower_blocks(inner, origins, budget)))
+            }
             Block::FootnoteDefinition { id, blocks } => out.push(Block::FootnoteDefinition {
                 id: id.clone(),
-                blocks: lower_blocks(blocks, origins),
+                blocks: lower_blocks(blocks, origins, budget),
             }),
             Block::List(list) => out.push(Block::List(List {
                 ordered: list.ordered,
@@ -211,7 +271,7 @@ fn lower_blocks(blocks: &[Block], origins: &mut Option<HeadingOrigins>) -> Vec<B
                     .iter()
                     .map(|item| ListItem {
                         task: item.task,
-                        blocks: lower_blocks(&item.blocks, origins),
+                        blocks: lower_blocks(&item.blocks, origins, budget),
                     })
                     .collect(),
             })),
@@ -234,6 +294,9 @@ fn lower_blocks(blocks: &[Block], origins: &mut Option<HeadingOrigins>) -> Vec<B
                     .collect(),
             )),
             other => out.push(other.clone()),
+        }
+        if budget.as_ref().is_some_and(|budget| budget.exhausted) {
+            break;
         }
     }
     out
@@ -1217,8 +1280,9 @@ impl Container {
     }
 }
 
-struct BlockBuilder {
+struct BlockBuilder<'a> {
     stack: Vec<Container>,
+    padding_budget: Option<&'a mut LoweringBudget>,
     /// Raw inline nodes of the paragraph being collected.
     para: Vec<Inline>,
     heading: Option<u8>,
@@ -1226,10 +1290,11 @@ struct BlockBuilder {
     pre: Option<String>,
 }
 
-impl BlockBuilder {
-    fn new() -> Self {
+impl<'a> BlockBuilder<'a> {
+    fn new(padding_budget: Option<&'a mut LoweringBudget>) -> Self {
         Self {
             stack: vec![Container::Root(Vec::new())],
+            padding_budget,
             para: Vec::new(),
             heading: None,
             summary: false,
@@ -1530,7 +1595,9 @@ impl BlockBuilder {
                 if let Some(row) = row {
                     rows.push(row);
                 }
-                for block in table_blocks_from_spanned_rows(rows) {
+                for block in
+                    table_blocks_from_spanned_rows(rows, self.padding_budget.as_deref_mut())
+                {
                     self.push_block(block);
                 }
             }
@@ -1565,12 +1632,32 @@ fn merge_texts(inlines: Vec<Inline>) -> Vec<Inline> {
     out
 }
 
-fn table_blocks_from_spanned_rows(rows: Vec<table_spans::Row>) -> Vec<Block> {
+fn table_blocks_from_spanned_rows(
+    rows: Vec<table_spans::Row>,
+    budget: Option<&mut LoweringBudget>,
+) -> Vec<Block> {
     if !table_spans::has_spans(&rows) {
-        return table_blocks_from_rows(table_spans::source_rows(rows));
+        return table_blocks_from_rows(table_spans::source_rows(rows), budget);
     }
     match table_spans::plan(&rows, MAX_TABLE_PADDING_CELLS) {
-        Some(plan) if plan.columns > 0 => table_blocks_from_rows(plan.into_grid(rows)),
+        Some(plan) if plan.columns > 0 => {
+            // Planning has already checked both sums, but retain checked
+            // arithmetic at this allocation boundary for native and wasm32.
+            let padding = rows
+                .iter()
+                .try_fold(0usize, |count, row| count.checked_add(row.cells.len()))
+                .and_then(|source_cells| {
+                    plan.columns
+                        .checked_mul(rows.len())?
+                        .checked_sub(source_cells)
+                });
+            if padding.is_some_and(|padding| claim_table_padding(budget, padding)) {
+                // The grid is already rectangular; do not charge it twice.
+                table_blocks_from_rows(plan.into_grid(rows), None)
+            } else {
+                table_rows_as_paragraphs(table_spans::source_rows(rows))
+            }
+        }
         _ => table_rows_as_paragraphs(table_spans::source_rows(rows)),
     }
 }
@@ -1591,7 +1678,10 @@ fn table_rows_as_paragraphs(rows: Vec<Vec<Vec<Inline>>>) -> Vec<Block> {
         .collect()
 }
 
-fn table_blocks_from_rows(mut rows: Vec<Vec<Vec<Inline>>>) -> Vec<Block> {
+fn table_blocks_from_rows(
+    mut rows: Vec<Vec<Vec<Inline>>>,
+    budget: Option<&mut LoweringBudget>,
+) -> Vec<Block> {
     let Some(columns) = rows
         .iter()
         .map(Vec::len)
@@ -1604,13 +1694,15 @@ fn table_blocks_from_rows(mut rows: Vec<Vec<Vec<Inline>>>) -> Vec<Block> {
     // a late wide row must not retroactively expand every preceding row.
     // Subtracting from the fixed budget also avoids an overflowing sum on
     // both native and wasm32 hosts.
-    let admitted = rows
+    let remaining = rows
         .iter()
         .try_fold(MAX_TABLE_PADDING_CELLS, |remaining, row| {
             remaining.checked_sub(columns - row.len())
-        })
-        .is_some();
-    if !admitted {
+        });
+    let Some(remaining) = remaining else {
+        return table_rows_as_paragraphs(rows);
+    };
+    if !claim_table_padding(budget, MAX_TABLE_PADDING_CELLS - remaining) {
         return table_rows_as_paragraphs(rows);
     }
     for row in &mut rows {
@@ -1724,12 +1816,23 @@ fn cell_break(out: &mut Vec<Inline>) {
 }
 
 fn lower_html_block(html: &str) -> Vec<Block> {
-    let mut builder = BlockBuilder::new();
+    lower_html_block_with_budget(html, None)
+}
+
+fn lower_html_block_with_budget(html: &str, budget: Option<&mut LoweringBudget>) -> Vec<Block> {
+    let mut builder = BlockBuilder::new(budget);
     for piece in pieces(html) {
         match piece {
             Piece::Ignorable => {}
             Piece::Text(text) => builder.text(text),
             Piece::Tag(tag, source) => builder.tag(&tag, source),
+        }
+        if builder
+            .padding_budget
+            .as_ref()
+            .is_some_and(|budget| budget.exhausted)
+        {
+            return Vec::new();
         }
     }
     builder.finish()

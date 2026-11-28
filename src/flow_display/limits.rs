@@ -176,15 +176,30 @@ pub(super) fn audit_document(
     source: &str,
     limits: &FlowDisplayLimits,
 ) -> Result<(), FlowDisplayError> {
-    let mut count = 0;
-    let mut stack = Vec::new();
-    // Charge nodes before pushing them, so the audit's own worklist is bounded.
-    for block in document.blocks().iter().rev() {
+    for block in document.blocks() {
         if block.span.slice(source).is_none() {
             return Err(FlowDisplayError::InvalidSourceSpan(block.span));
         }
-        charge(&mut count, 1, limits.max_ast_nodes, "AST nodes")?;
-        stack.push(Node::Block(&block.node, 0));
+    }
+    audit_blocks(
+        document.blocks().iter().map(|block| &block.node),
+        limits,
+        &mut 0,
+    )
+}
+
+/// Admit each normalized group cumulatively without manufacturing a new
+/// spanned parser document with overlapping sibling spans.
+pub(super) fn audit_blocks<'a>(
+    blocks: impl DoubleEndedIterator<Item = &'a Block>,
+    limits: &FlowDisplayLimits,
+    count: &mut usize,
+) -> Result<(), FlowDisplayError> {
+    let mut stack = Vec::new();
+    // Charge nodes before pushing them, so the audit's own worklist is bounded.
+    for block in blocks.rev() {
+        charge(count, 1, limits.max_ast_nodes, "AST nodes")?;
+        stack.push(Node::Block(block, 0));
     }
     while let Some(node) = stack.pop() {
         let depth = match &node {
@@ -201,32 +216,32 @@ pub(super) fn audit_document(
         match node {
             Node::Block(block, _) => match block {
                 Block::Paragraph(inlines) | Block::Heading { inlines, .. } => {
-                    push_inlines(inlines, child_depth, &mut stack, &mut count, limits)?;
+                    push_inlines(inlines, child_depth, &mut stack, count, limits)?;
                 }
                 Block::BlockQuote(blocks) | Block::FootnoteDefinition { blocks, .. } => {
-                    push_blocks(blocks, child_depth, &mut stack, &mut count, limits)?;
+                    push_blocks(blocks, child_depth, &mut stack, count, limits)?;
                 }
                 Block::List(list) => {
                     for item in list.items.iter().rev() {
-                        charge(&mut count, 1, limits.max_ast_nodes, "AST nodes")?;
-                        push_blocks(&item.blocks, child_depth, &mut stack, &mut count, limits)?;
+                        charge(count, 1, limits.max_ast_nodes, "AST nodes")?;
+                        push_blocks(&item.blocks, child_depth, &mut stack, count, limits)?;
                     }
                 }
                 Block::Table(table) => {
                     for row in std::iter::once(&table.head).chain(table.rows.iter()) {
-                        charge(&mut count, 1, limits.max_ast_nodes, "AST nodes")?;
+                        charge(count, 1, limits.max_ast_nodes, "AST nodes")?;
                         for cell in row {
-                            charge(&mut count, 1, limits.max_ast_nodes, "AST nodes")?;
-                            push_inlines(cell, child_depth, &mut stack, &mut count, limits)?;
+                            charge(count, 1, limits.max_ast_nodes, "AST nodes")?;
+                            push_inlines(cell, child_depth, &mut stack, count, limits)?;
                         }
                     }
                 }
                 Block::DefinitionList(items) => {
                     for item in items {
-                        charge(&mut count, 1, limits.max_ast_nodes, "AST nodes")?;
+                        charge(count, 1, limits.max_ast_nodes, "AST nodes")?;
                         for inlines in item.terms.iter().chain(item.definitions.iter()) {
-                            charge(&mut count, 1, limits.max_ast_nodes, "AST nodes")?;
-                            push_inlines(inlines, child_depth, &mut stack, &mut count, limits)?;
+                            charge(count, 1, limits.max_ast_nodes, "AST nodes")?;
+                            push_inlines(inlines, child_depth, &mut stack, count, limits)?;
                         }
                     }
                 }
@@ -243,7 +258,7 @@ pub(super) fn audit_document(
                 | Inline::Link {
                     content: children, ..
                 } => {
-                    push_inlines(children, child_depth, &mut stack, &mut count, limits)?;
+                    push_inlines(children, child_depth, &mut stack, count, limits)?;
                 }
                 Inline::Text(_)
                 | Inline::Code(_)
@@ -396,6 +411,14 @@ impl<'a> Projection<'a> {
             .chain(item.meta.cell_runs.iter().flatten())
         {
             add(run.link.as_ref().map_or(0, |link| link.len()))?;
+        }
+        for image in item
+            .meta
+            .inline_images
+            .iter()
+            .chain(item.meta.cell_images.iter().flatten())
+        {
+            add(image.link.as_ref().map_or(0, |link| link.len()))?;
         }
         add(item.meta.image_link.as_ref().map_or(0, |link| link.len()))?;
         self.bytes = bytes;

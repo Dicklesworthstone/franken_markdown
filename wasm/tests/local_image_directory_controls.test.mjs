@@ -5,7 +5,11 @@ import test from "node:test";
 import { File } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { createDirectoryImageControls, createLocalImageSources } from "../demo/local_image_sources.mjs";
+import { createDirectoryImageControls, createLocalImageSources, createDirectoryImageSources } from "../demo/local_image_sources.mjs";
+import { getFlowImageState } from "../demo/flow_image_state.mjs";
+import { getRenderSettingsBinding, pdfLayoutVerificationOptions } from "../demo/flow_render_settings.mjs";
+import { loadEmbeddedFlowImage } from "../flow_raster.mjs";
+import { flowPortableProjectDownload, readPortableFlowProjectFile, consumePortableFlowProject } from "../demo/flow_portable_project.mjs";
 
 class Element extends EventTarget {
   #value = "";
@@ -67,7 +71,7 @@ function dom(folders = true) {
     },
   };
   for (const id of ["source", "viewport", "preview", "extent", "status", "reading", "hit", "restart",
-    "images", "image-controls", "image-status", "insert-images", "clear-images", "export-html", "export-pdf",
+    "images", "image-controls", "image-status", "embedded-images", "insert-images", "clear-images", "export-html", "export-pdf",
     "export-download", "export-status", "verify-pdf", "verify-cancel", "verify-download",
     "verify-status", "verify-findings", "reader-panel", "find-text", "find-insensitive", "find-whole-word",
     "find-previous", "find-next", "outline", "reading-source", "reading-status"]) {
@@ -86,6 +90,10 @@ function file(path, bytes = [7]) {
 const controls = () => ({ signal: new AbortController().signal, maxBytes: 8 * 1024 * 1024 });
 function fixture({ folders = true } = {}) {
   const document = dom(folders), window = new Element(document, "window");
+  // These cases exercise the selected-file grant. Embedded-image opt-in has its
+  // own entrypoint suite; choose the disabled policy explicitly for this owner.
+  const imageState = getFlowImageState(document.querySelector("#source"));
+  imageState.replace(imageState.current.sources, { embedded: false });
   const events = [], previews = [], exports = [], assets = [], painters = [], frames = new Map();
   let frameId = 0;
   const noop = () => {};
@@ -111,6 +119,7 @@ function fixture({ folders = true } = {}) {
   const bindings = {
     document, window, Event, console, Math,
     createLocalImageSources, createDirectoryImageControls, createExportControls, createPreviewController,
+    getFlowImageState, getRenderSettingsBinding, pdfLayoutVerificationOptions, loadEmbeddedFlowImage,
     createPdfVerificationControls: (options) => {
       for (const [key, id] of Object.entries({ verify: "verify-pdf", cancel: "verify-cancel",
         download: "verify-download", status: "verify-status", findings: "verify-findings" }))
@@ -316,5 +325,45 @@ test("a throwing host activation never fabricates rollback of its side effects",
   assert.match(status.textContent, /revoke image access before retrying/);
   assert.doesNotMatch(status.textContent, /previous grant is unchanged/);
   ui.dispose();
+  ui.dispose();
+});
+
+test("restored portable folders keep an editable logical base without folder-picker support", async () => {
+  const sources = createDirectoryImageSources([
+    file("picked/chapters/one.png", [1]), file("picked/assets/two.png", [2, 3]),
+  ], { documentPath: "chapters/guide.md" });
+  const output = await flowPortableProjectDownload(
+    { filename: "guide.md", source: "![x](../assets/two.png)" }, {}, { sources, embedded: false });
+  const review = await readPortableFlowProjectFile(new File([output.blob], output.filename));
+  const restored = consumePortableFlowProject(review, { authorizeImages: true });
+  const document = dom(false), status = document.querySelector("#image-status"), changes = [];
+  const ui = createDirectoryImageControls({
+    container: document.querySelector("#image-controls"), status, onChange: next => changes.push(next),
+  });
+  const get = id => document.querySelector("#" + id);
+  ui.restore(restored.sources);
+  assert.equal(get("image-folder").disabled, true);
+  assert.equal(get("image-folder").files.length, 0);
+  assert.equal(get("image-document-path").value, "chapters/guide.md");
+  assert.equal(get("image-document-path").disabled, false);
+  assert.equal(get("apply-image-folder").disabled, false);
+  assert.equal(changes.length, 0);
+  get("image-document-path").value = "later.md";
+  get("apply-image-folder").emit("click");
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].documentPath, "later.md");
+  assert.deepEqual(await changes[0].load({ url: "assets/two.png" }, controls()), Uint8Array.of(2, 3));
+  assert.deepEqual(await restored.sources.load({ url: "../assets/two.png" }, controls()), Uint8Array.of(2, 3));
+  const accepted = changes[0];
+  get("image-document-path").value = "../outside.md";
+  get("apply-image-folder").emit("click");
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0], accepted);
+  assert.match(status.textContent, /previous grant is unchanged/);
+  ui.suspend(); ui.resume();
+  assert.equal(get("image-document-path").value, "");
+  assert.equal(get("apply-image-folder").disabled, true);
+  get("apply-image-folder").emit("click");
+  assert.equal(changes.length, 1);
   ui.dispose();
 });

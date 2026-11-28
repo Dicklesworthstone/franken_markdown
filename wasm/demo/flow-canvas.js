@@ -9,6 +9,7 @@ import { createPreviewController } from "./flow_preview_controller.mjs";
 import { createReadingControls } from "./flow_reading_controls.mjs";
 import { getRenderSettingsBinding, pdfLayoutVerificationOptions } from "./flow_render_settings.mjs";
 import { createDirectoryImageControls, createLocalImageSources } from "./local_image_sources.mjs";
+import { getFlowImageState } from "./flow_image_state.mjs";
 
 const source = document.querySelector("#source"),
   viewport = document.querySelector("#viewport");
@@ -23,10 +24,12 @@ const files = document.querySelector("#images"),
 const embeddedImages = document.querySelector("#embedded-images");
 const insertImages = document.querySelector("#insert-images"),
   clearImages = document.querySelector("#clear-images");
+const imageState = getFlowImageState(source);
+embeddedImages.checked = imageState.current.embedded;
 let controller = null,
   painter = null,
   scheduled = 0,
-  localSources = createLocalImageSources([]),
+  localSources = imageState.current.sources,
   readingControls = null,
   exportControls = null,
   verificationControls = null;
@@ -102,7 +105,7 @@ function start() {
     createAssets: (session) => {
       // Capture both authorizations for this manager generation. An old async
       // request must never borrow a later picker or embedded-image grant.
-      const selected = localSources, embedded = embeddedImages.checked;
+      const { sources: selected, embedded } = imageState.current;
       return selected.count || embedded ? new FlowImageAssets(session, {
         load: (request, context) => embedded && request.url.slice(0, 5).toLowerCase() === "data:"
           ? loadEmbeddedFlowImage(request, context) : selected.load(request, context),
@@ -179,11 +182,16 @@ const folderImages = createDirectoryImageControls({
   },
 });
 function changeImages(next) {
+  imageState.replace(next, { embedded: embeddedImages.checked });
+}
+function applyImageState({ sources: next, embedded }) {
   // Change the grant only after admission succeeds. Restart clears published
   // pixels before disposing bitmaps, and invalidates old worker generations.
   exportControls?.invalidate();
   verificationControls?.invalidate();
   localSources = next;
+  folderImages.restore?.(next);
+  embeddedImages.checked = embedded;
   insertImages.disabled = next.count === 0;
   clearImages.disabled = next.count === 0 && !embeddedImages.checked;
   const localStatus = next.count
@@ -192,9 +200,9 @@ function changeImages(next) {
       : `${next.count} local image files authorized. Insert references or use their exact filenames. Nothing is uploaded.`
     : "No local images authorized.";
   imageStatus.textContent = `${localStatus} Embedded images are ${embeddedImages.checked ? "enabled" : "disabled"}. Network image loading is disabled.`;
-  if (suspended) return;
+  if (suspended || !controller) return;
   try {
-    if (!controller || controller.disposed) start();
+    if (controller.disposed) start();
     else controller.restart();
     update();
   } catch (error) {
@@ -205,6 +213,7 @@ function changeImages(next) {
     status.textContent = `Preview restart failed after image access changed: ${error.message}. Source remains available; restart the preview explicitly.`;
   }
 }
+const unsubscribeImages = imageState.subscribe(applyImageState);
 files.addEventListener("change", () => {
   if (suspended) { files.value = ""; return; }
   try {
@@ -219,7 +228,7 @@ clearImages.addEventListener("click", () => {
   files.value = "";
   embeddedImages.checked = false;
   folderImages.clear();
-  changeImages(createLocalImageSources([]));
+  imageState.revoke();
 });
 embeddedImages.addEventListener("change", () => {
   if (suspended) { embeddedImages.checked = false; return; }
@@ -237,15 +246,20 @@ insertImages.addEventListener("click", () => {
   source.dispatchEvent(new Event("input", { bubbles: true }));
   source.focus();
 });
-source.addEventListener("fmd-document-replaced", () => {
+source.addEventListener("fmd-document-replaced", (event) => {
   // A new file or recovered draft does not inherit the previous document's
   // image authorization or retained native payloads, even for matching names.
   files.value = "";
-  folderImages.clear();
   exportControls?.invalidate();
   verificationControls?.invalidate();
   try {
-    changeImages(createLocalImageSources([]));
+    const before = imageState.current;
+    // The independent source owner may have installed portable resources
+    // already. A foreign replacement event still revokes the old selection.
+    if (event.imageOwnership !== before) imageState.clearSelected();
+    if (before === imageState.current && !event.imageOwnershipChanged)
+      applyImageState(imageState.current);
+    folderImages.restore?.(imageState.current.sources);
   } catch (error) {
     controller?.dispose();
     status.textContent = `Preview restart failed after source replacement: ${error.message}. Original Markdown remains available in the source controls.`;
@@ -268,14 +282,14 @@ window.addEventListener("pagehide", (event) => {
   readingControls?.dispose();
   exportControls?.dispose();
   verificationControls?.dispose();
-  localSources = createLocalImageSources([]);
+  imageState.revoke();
   embeddedImages.checked = false;
   embeddedImages.disabled = true;
   files.value = "";
   folderImages.suspend();
   insertImages.disabled = clearImages.disabled = true;
   imageStatus.textContent = "Image access revoked while the page is suspended. Select files or enable embedded images again after returning.";
-  if (!event.persisted) { folderImages.dispose(); canvasNavigation.dispose(); unsubscribeSettings(); }
+  if (!event.persisted) { folderImages.dispose(); canvasNavigation.dispose(); unsubscribeSettings(); unsubscribeImages(); }
   if (scheduled) cancelAnimationFrame(scheduled);
   scheduled = 0;
   observer.disconnect();
@@ -290,4 +304,5 @@ window.addEventListener("pageshow", (event) => {
     start();
   }
 });
+applyImageState(imageState.current);
 start();

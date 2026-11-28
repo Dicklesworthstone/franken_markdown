@@ -162,6 +162,21 @@ produce `missing_glyphs` diagnostics in PDF/SVG. See the [font source and exact
 repertoire](fmd-font/fonts/noto-sans-cjk/README.md) for the pinned license,
 reproduction command, and independent geometry check.
 
+### Portable Flow projects
+
+The browser workspace can save an editable `.fmdflow.bundle.json` project with
+the exact Markdown, publishing settings, selected image bytes and embedded-image
+choice. Reopening restores the existing logical image paths, including a folder
+selection's Markdown base path, so the project can move between machines without
+the original folder. The existing source-only `.fmdflow.json` format remains
+available.
+
+Portable projects include all selected images, including unused selections,
+within the existing 128-image, 8 MiB-per-image and 32 MiB-total limits. Saving
+and opening work even when the preview has not started. Resource replacement uses
+the editor's existing review; cancellation, edits and revocation invalidate stale
+work. See [portable Flow projects](wasm/demo/FLOW_PORTABLE_PROJECT.md).
+
 ### Authored breaks in browser Flow
 
 Flow honors soft hyphens and zero-width spaces in prose, styled links and

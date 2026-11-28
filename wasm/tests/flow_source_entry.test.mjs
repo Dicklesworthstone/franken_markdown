@@ -7,6 +7,10 @@ import { File } from "node:buffer";
 import test from "node:test";
 import { serializeFlowProject, parseFlowProject } from "../demo/flow_project.mjs";
 import { getRenderSettingsBinding } from "../demo/flow_render_settings.mjs";
+import { getFlowImageState } from "../demo/flow_image_state.mjs";
+import { createLocalImageSources, createDirectoryImageSources } from "../demo/local_image_sources.mjs";
+import { flowPortableProjectDownload, readPortableFlowProjectFile,
+  consumePortableFlowProject, discardPortableFlowProject } from "../demo/flow_portable_project.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 let sequence = 0;
@@ -99,6 +103,13 @@ async function setup(t) {
     "cancel-flow-project",
     "flow-project-download",
     "flow-project-status",
+    "open-flow-portable",
+    "prepare-flow-portable",
+    "embedded-images",
+    "clear-images",
+    "insert-images",
+    "image-status",
+    "images",
   ];
   const nodes = Object.fromEntries(names.map((name) => [name, new Element()]));
   nodes.source.value = "# Existing source";
@@ -512,4 +523,200 @@ test("project metadata and running text stay exact through DOM normalization, un
   assert.equal(saved.settings.headerLeft, "Edited\nheader");
   assert.equal(saved.settings.footerCenter, templates.footerCenter);
   assert.equal(binding.exportOptions("pdf").running.footer.center, templates.footerCenter);
+});
+
+async function waitFor(predicate, message) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.fail(message);
+}
+async function portableFile(text = "# Portable", { embedded = false, images, settings = {} } = {}) {
+  const sources = images ?? createLocalImageSources([new File([Uint8Array.of(1, 2, 3)], "kept.png")]);
+  const output = await flowPortableProjectDownload({ filename: "portable.md", source: text }, settings, { sources, embedded });
+  return new File([output.blob], output.filename);
+}
+async function openPortable(nodes, file) {
+  nodes["open-flow-portable"].files = [file];
+  nodes["open-flow-portable"].dispatchEvent(new Event("change"));
+  await waitFor(() => !nodes["open-flow-portable"].disabled,
+    "Portable open did not finish: " + nodes["flow-project-status"].textContent);
+}
+async function preparePortable(nodes) {
+  nodes["prepare-flow-portable"].click();
+  await waitFor(() => !nodes["prepare-flow-portable"].disabled,
+    "Portable save did not finish: " + nodes["flow-project-status"].textContent);
+  assert.equal(nodes["flow-project-download"].hidden, false, nodes["flow-project-status"].textContent);
+  return new File([await (await fetch(nodes["flow-project-download"].href)).arrayBuffer()], "saved.fmdflow.bundle.json");
+}
+
+test("portable projects restore and resave exact selected bytes with one review and no WASM", async t => {
+  const { nodes, host } = await setup(t), state = getFlowImageState(nodes.source);
+  const original = "\ufeff# Portable\r\n![diagram](kept.png)\r";
+  const imported = await portableFile(original, { settings: { title: "Stored title", pdfPolicy: "2b" } });
+  state.replace(createLocalImageSources([new File([Uint8Array.of(9)], "old.png")]));
+  let asks = 0, message;
+  host.confirm = value => { asks++; message = value; return true; };
+  const installed = [];
+  nodes.source.addEventListener("fmd-document-replaced", () => {
+    installed.push({ count: state.current.sources.count, embedded: state.current.embedded });
+  });
+  await openPortable(nodes, imported);
+  assert.equal(asks, 1);
+  assert.match(message, /1 included images \(3 bytes\)/);
+  assert.match(message, /unused selections/);
+  assert.deepEqual(installed, [{ count: 1, embedded: false }]);
+  assert.equal(nodes["embedded-images"].checked, false);
+  assert.equal(nodes["insert-images"].disabled, false);
+  assert.equal(nodes["clear-images"].disabled, false);
+  assert.equal(await state.current.sources.load({ url: "old.png" },
+    { signal: new AbortController().signal, maxBytes: 8 }), null);
+  const saved = await preparePortable(nodes);
+  const review = await readPortableFlowProjectFile(saved);
+  assert.equal(review.document.source, original);
+  assert.equal(review.settings.title, "Stored title");
+  assert.equal(review.settings.pdfPolicy, "2b");
+  const restored = consumePortableFlowProject(review, { authorizeImages: true });
+  assert.deepEqual(await restored.sources.load({ url: "kept.png" },
+    { signal: new AbortController().signal, maxBytes: 8 }), Uint8Array.of(1, 2, 3));
+  assert.match(nodes["draft-status"].textContent, /STORAGE_UNAVAILABLE/);
+});
+
+test("declining or corrupting a portable project retains the entire previous source/settings/image owner", async t => {
+  const { nodes, host, doc } = await setup(t), state = getFlowImageState(nodes.source);
+  applySettings(doc, { title: "Current" });
+  state.replace(createLocalImageSources([new File(["old"], "old.svg")]), { embedded: true });
+  const before = state.current;
+  let asks = 0;
+  host.confirm = () => { asks++; return false; };
+  const incoming = await portableFile();
+  await openPortable(nodes, incoming);
+  assert.equal(asks, 1);
+  assert.equal(state.current, before);
+  assert.equal(nodes.source.value, "# Existing source");
+  assert.equal(doc.querySelector("#render-title").value, "Current");
+  const bad = JSON.parse(await incoming.text());
+  bad.images.files[0].data = "bad!";
+  await openPortable(nodes, new File([JSON.stringify(bad)], "bad.json"));
+  assert.equal(asks, 1);
+  assert.equal(state.current, before);
+  assert.equal(nodes.source.value, "# Existing source");
+});
+
+test("changing image authorization during the existing replacement confirmation fences the whole import", async t => {
+  const { nodes, host } = await setup(t), state = getFlowImageState(nodes.source);
+  let approve, asked;
+  const shown = new Promise(resolve => { asked = resolve; });
+  host.confirm = () => { asked(); return new Promise(resolve => { approve = resolve; }); };
+  nodes["open-flow-portable"].files = [await portableFile("# Must stay out", { embedded: true })];
+  nodes["open-flow-portable"].dispatchEvent(new Event("change"));
+  await shown;
+  nodes["clear-images"].click();
+  approve(true);
+  await waitFor(() => !nodes["open-flow-portable"].disabled, "Import did not settle");
+  assert.equal(nodes.source.value, "# Existing source");
+  assert.equal(state.current.sources.count, 0);
+  assert.equal(state.current.embedded, false);
+  assert.equal(nodes["embedded-images"].checked, false);
+});
+
+test("cancelling portable image reads retains the physical I/O slot and never reinstalls revoked resources", async t => {
+  const { nodes } = await setup(t), state = getFlowImageState(nodes.source);
+  const selected = new File([Uint8Array.of(1)], "slow.png");
+  let release, reads = 0;
+  selected.arrayBuffer = async () => {
+    reads++;
+    await new Promise(resolve => { release = resolve; });
+    return Uint8Array.of(1).buffer;
+  };
+  state.replace(createLocalImageSources([selected]));
+  nodes["prepare-flow-portable"].click();
+  assert.equal(reads, 1);
+  nodes["clear-images"].click();
+  nodes["prepare-flow-portable"].click();
+  assert.equal(reads, 1);
+  await tick();
+  assert.match(nodes["flow-project-status"].textContent, /DOCUMENT_BUSY/);
+  release();
+  await waitFor(() => !nodes["prepare-flow-portable"].disabled, "Cancelled read did not physically settle");
+  assert.equal(nodes["flow-project-download"].hidden, true);
+  const review = await readPortableFlowProjectFile(await preparePortable(nodes));
+  assert.equal(review.resources.imageCount, 0);
+  assert.equal(review.resources.embeddedImages, false);
+  discardPortableFlowProject(review);
+});
+
+test("silent source edits during selected-file copying discard the snapshot and stale downloads", async t => {
+  const { nodes } = await setup(t), state = getFlowImageState(nodes.source);
+  const selected = new File([Uint8Array.of(1)], "slow.png");
+  let release;
+  selected.arrayBuffer = async () => {
+    await new Promise(resolve => { release = resolve; });
+    return Uint8Array.of(1).buffer;
+  };
+  state.replace(createLocalImageSources([selected]));
+  nodes["prepare-flow-portable"].click();
+  nodes.source.value = "# Silent edit";
+  release();
+  await waitFor(() => !nodes["prepare-flow-portable"].disabled, "Stale read did not settle");
+  assert.equal(nodes["flow-project-download"].hidden, true);
+  assert.match(nodes["flow-project-status"].textContent, /discarded/);
+  assert.equal(nodes.source.value, "# Silent edit");
+});
+
+test("prepared portable downloads are revoked when image ownership changes, including embedded policy", async t => {
+  const { nodes } = await setup(t);
+  await openPortable(nodes, await portableFile());
+  await preparePortable(nodes);
+  const url = nodes["flow-project-download"].href;
+  nodes["embedded-images"].checked = true;
+  nodes["embedded-images"].dispatchEvent(new Event("change"));
+  assert.equal(nodes["flow-project-download"].hidden, true);
+  await assert.rejects(fetch(url));
+  const review = await readPortableFlowProjectFile(await preparePortable(nodes));
+  assert.equal(review.resources.embeddedImages, true);
+  discardPortableFlowProject(review);
+});
+
+test("ordinary source replacement and page suspension revoke portable resources without a renderer", async t => {
+  const { nodes, host } = await setup(t), state = getFlowImageState(nodes.source);
+  await openPortable(nodes, await portableFile("# Portable", { embedded: false }));
+  await openProject(nodes, projectFile("# Plain project"));
+  assert.equal(state.current.sources.count, 0);
+  assert.equal(state.current.embedded, false);
+  await openPortable(nodes, await portableFile("# Portable again", { embedded: true }));
+  await preparePortable(nodes);
+  const old = nodes["flow-project-download"].href;
+  host.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+  assert.equal(state.current.sources.count, 0);
+  assert.equal(state.current.embedded, false);
+  assert.equal(nodes["embedded-images"].disabled, true);
+  await assert.rejects(fetch(old));
+  host.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  await tick();
+  assert.equal(nodes["embedded-images"].checked, false);
+  assert.equal(nodes["embedded-images"].disabled, false);
+  const review = await readPortableFlowProjectFile(await preparePortable(nodes));
+  assert.equal(review.document.source, "# Portable again");
+  assert.equal(review.resources.imageCount, 0);
+  assert.equal(review.resources.embeddedImages, false);
+  discardPortableFlowProject(review);
+});
+
+test("portable directory resources retain their Markdown base through source-only recovery", async t => {
+  const { nodes } = await setup(t), state = getFlowImageState(nodes.source);
+  const image = new File([Uint8Array.of(7, 8)], "nested.png");
+  Object.defineProperty(image, "webkitRelativePath", { value: "picked/assets/nested.png" });
+  const images = createDirectoryImageSources([image], { documentPath: "chapters/one.md" });
+  await openPortable(nodes, await portableFile("![x](../assets/nested.png)", { images }));
+  assert.match(nodes["image-status"].textContent, /chapters\/one.md/);
+  assert.equal(state.current.sources.documentPath, "chapters/one.md");
+  assert.deepEqual(await state.current.sources.load({ url: "../assets/nested.png" },
+    { signal: new AbortController().signal, maxBytes: 8 }), Uint8Array.of(7, 8));
+  const review = await readPortableFlowProjectFile(await preparePortable(nodes));
+  assert.equal(review.resources.rootName, "picked");
+  assert.equal(review.resources.documentPath, "chapters/one.md");
+  assert.deepEqual(review.resources.paths, ["assets/nested.png"]);
+  discardPortableFlowProject(review);
 });

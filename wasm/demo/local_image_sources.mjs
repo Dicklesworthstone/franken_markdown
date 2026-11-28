@@ -99,6 +99,14 @@ export function createDirectoryImageSources(files, { documentPath = "" } = {}) {
   return directoryImageSources(files, documentPath);
 }
 
+/** Rebase an existing directory grant using its captured File/Blob objects.
+ * This neither reopens a picker nor reads an ambient path. */
+export function rebaseDirectoryImageSources(sources, documentPath) {
+  const inventory = inventories.get(sources);
+  if (!inventory || !Object.hasOwn(sources, "rootName")) fail("Rebase an existing directory image grant");
+  return directoryImageSources(inventory.entries.map(entry => entry.file), documentPath);
+}
+
 function directoryImageSources(files, documentPath) {
   let base = [];
   if (documentPath !== "") {
@@ -288,19 +296,30 @@ export function createDirectoryImageControls({ container, status, onChange }) {
   help.id = "image-folder-help";
   help.textContent = supported
     ? "Choose a small document folder, not your home directory. Only its PNG/JPEG/GIF/SVG files are read, on demand; other file contents are ignored. At most 4096 entries and 128 images. The path is relative to the selected folder, without its name. Apply replaces image access, clears old pixels and prepared exports, and restarts preview; it does not open or edit Markdown. Nothing is uploaded."
-    : "Folder selection is unavailable in this browser. The individual-image picker above remains available.";
+    : "Folder selection is unavailable in this browser. Use the individual-image picker, or reopen a portable project to restore its images and adjust their Markdown path.";
   folder.setAttribute("aria-describedby", `${help.id} image-status`);
   path.setAttribute("aria-describedby", `${help.id} image-status`);
   panel.append(summary, folderLabel, folder, pathLabel, path, help, apply);
   container.append(panel);
-  let disposed = false, suspended = false;
+  let disposed = false, suspended = false, retained = null;
   const enabled = () => {
-    folder.disabled = path.disabled = disposed || suspended || !supported;
-    apply.disabled = folder.disabled || !folder.files?.length;
+    folder.disabled = disposed || suspended || !supported;
+    path.disabled = disposed || suspended || (!supported && !retained);
+    apply.disabled = path.disabled || (!folder.files?.length && !retained);
   };
   const clear = () => {
+    retained = null;
     folder.value = "";
     path.value = "";
+    enabled();
+  };
+  const restore = sources => {
+    if (!inventories.has(sources)) fail("Restore an existing local image grant");
+    clear();
+    if (sources.count && Object.hasOwn(sources, "rootName")) {
+      retained = sources;
+      path.value = sources.documentPath;
+    }
     enabled();
   };
   const selected = () => {
@@ -313,10 +332,12 @@ export function createDirectoryImageControls({ container, status, onChange }) {
       status.textContent = "Folder selection is pending. Set the Markdown path, then use this image folder to replace the current image grant.";
   };
   const activate = () => {
-    if (disposed || suspended || !supported || !folder.files?.length) return;
+    if (disposed || suspended || (!folder.files?.length && !retained)) return;
     let next;
     try {
-      next = createDirectoryImageSources(folder.files, { documentPath: path.value });
+      next = supported && folder.files?.length
+        ? createDirectoryImageSources(folder.files, { documentPath: path.value })
+        : rebaseDirectoryImageSources(retained, path.value);
     } catch (error) {
       status.textContent = `${error.code ?? "IMAGE_ERROR"}: ${error.message}. The previous grant is unchanged.`;
       return;
@@ -333,7 +354,7 @@ export function createDirectoryImageControls({ container, status, onChange }) {
   apply.addEventListener("click", activate);
   enabled();
   return Object.freeze({
-    clear,
+    clear, restore,
     suspend() { suspended = true; clear(); },
     resume() { if (!disposed) { suspended = false; clear(); } },
     dispose() {
@@ -345,4 +366,115 @@ export function createDirectoryImageControls({ container, status, onChange }) {
       panel.remove();
     },
   });
+}
+
+/** Snapshot only an existing explicit grant. File handles and picker objects
+ * remain private; one exact owned payload is read at a time by its index. */
+export function snapshotLocalImageSources(sources) {
+  const inventory = inventories.get(sources);
+  if (!inventory) fail("Capture an existing local image grant");
+  const kind = sources.count && Object.hasOwn(sources, "rootName") ? "directory" : "files";
+  const files = inventory.entries.map(entry => ({
+    path: kind === "directory" ? entry.path.join("/") : entry.name, size: entry.file.size,
+  }));
+  const metadata = validateStoredImageMetadata({
+    kind, rootName: kind === "directory" ? sources.rootName : "",
+    documentPath: kind === "directory" ? sources.documentPath : "", files,
+  });
+  return Object.freeze({
+    ...metadata,
+    async read(index, signal = new AbortController().signal) {
+      if (!Number.isSafeInteger(index) || index < 0 || index >= files.length)
+        fail("Unknown captured image");
+      signal.throwIfAborted();
+      const buffer = await inventory.entries[index].file.arrayBuffer();
+      signal.throwIfAborted();
+      if (Object.prototype.toString.call(buffer) !== "[object ArrayBuffer]"
+          || buffer.byteLength !== files[index].size)
+        fail("Selected image changed while reading");
+      return new Uint8Array(new Uint8Array(buffer));
+    },
+  });
+}
+
+function storedRecord(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+      || ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
+    fail("Invalid stored image metadata");
+  for (const key of Reflect.ownKeys(value)) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (typeof key !== "string" || !keys.includes(key) || !field || !Object.hasOwn(field, "value"))
+      fail("Stored image metadata cannot contain unknown fields or accessors");
+  }
+  return value;
+}
+
+/** Admit all logical paths, collisions and sizes BEFORE decoding stored bytes.
+ * This is the same flat/directory grant policy, never a filesystem operation. */
+export function validateStoredImageMetadata(value) {
+  storedRecord(value, ["kind", "rootName", "documentPath", "files"]);
+  const { kind, rootName, documentPath, files } = value;
+  if (!["files", "directory"].includes(kind) || !Array.isArray(files) || files.length > MAX_FILES)
+    fail("Stored images require at most 128 files in one flat or directory grant");
+  if (kind === "files" ? rootName !== "" || documentPath !== "" : !validName(rootName))
+    fail("Invalid stored image root");
+  if (kind === "directory" && documentPath !== ""
+      && (!pathParts(documentPath) || !/\.(md|markdown|txt)$/i.test(documentPath)))
+    fail("Invalid stored Markdown path");
+  const seen = new Set(), owned = [];
+  let totalBytes = 0, pathUnits = 0;
+  for (let index = 0; index < files.length; index++) {
+    const field = Object.getOwnPropertyDescriptor(files, String(index));
+    if (!field || !Object.hasOwn(field, "value")) fail("Stored images require plain entries");
+    const entry = storedRecord(field.value, ["path", "size"]);
+    const parts = pathParts(entry.path);
+    if (!parts || (kind === "files" && parts.length !== 1)
+        || (kind === "directory" && (parts.length >= 64
+          || !/\.(png|jpe?g|gif|svg)$/i.test(parts.at(-1))
+          || (rootName.length + entry.path.length + 1) > MAX_PATH_UNITS)))
+      fail("Stored images require contained logical paths");
+    if (!Number.isSafeInteger(entry.size) || entry.size < 1 || entry.size > MAX_FILE_BYTES
+        || (totalBytes += entry.size) > MAX_TOTAL_BYTES)
+      fail("Stored images exceed the 8 MiB per-file or 32 MiB total limit");
+    pathUnits += entry.path.length + (kind === "directory" ? rootName.length + 1 : 0);
+    if (pathUnits > MAX_DIRECTORY_PATH_UNITS) fail("Stored image paths exceed the metadata limit");
+    const aliases = kind === "files" ? new Set([entry.path, encodedName(entry.path)]) : [entry.path];
+    for (const alias of aliases) {
+      if (seen.has(alias)) fail("Duplicate or ambiguous stored image paths");
+      seen.add(alias);
+    }
+    owned.push(Object.freeze({ path: entry.path, size: entry.size }));
+  }
+  return Object.freeze({ kind, rootName, documentPath, files: Object.freeze(owned), totalBytes });
+}
+
+/** Build a fresh grant from admitted owned bytes. Reconstruct ordinary immutable
+ * Blobs; no original handle, ambient path, URL resolver or permission is restored. */
+export function createStoredImageSources(metadata, payloads) {
+  const value = validateStoredImageMetadata({
+    kind: metadata.kind, rootName: metadata.rootName, documentPath: metadata.documentPath,
+    files: metadata.files,
+  });
+  if (!Array.isArray(payloads) || payloads.length !== value.files.length)
+    fail("Stored image payloads do not match their metadata");
+  const views = value.files.map((entry, index) => {
+    const field = Object.getOwnPropertyDescriptor(payloads, String(index));
+    const bytes = field?.value;
+    if (!field || !Object.hasOwn(field, "value") || !ArrayBuffer.isView(bytes)
+        || Object.prototype.toString.call(bytes) !== "[object Uint8Array]"
+        || Object.prototype.toString.call(bytes.buffer) !== "[object ArrayBuffer]"
+        || bytes.byteLength !== entry.size)
+      fail("Stored image payloads need exact non-shared byte views");
+    try { return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength); }
+    catch { fail("Stored image payload is detached"); }
+  });
+  const files = value.files.map((entry, index) => {
+    const file = new Blob([views[index]]);
+    Object.defineProperty(file, "name", { value: entry.path.split("/").at(-1) });
+    if (value.kind === "directory")
+      Object.defineProperty(file, "webkitRelativePath", { value: value.rootName + "/" + entry.path });
+    return file;
+  });
+  return value.kind === "directory"
+    ? createDirectoryImageSources(files, { documentPath: value.documentPath }) : createLocalImageSources(files);
 }

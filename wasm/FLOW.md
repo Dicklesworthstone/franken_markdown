@@ -148,6 +148,28 @@ checked; `null` means a known dimension-only result. Bytes returned to JS are
 owned copies. Stop presenting old snapshots immediately when authorization is
 revoked, including when a refresh transaction fails.
 
+## Portable projects in the demo
+
+The Canvas workspace provides a separate `.fmdflow.bundle.json` download that
+contains the exact source, applied publishing settings, all explicitly selected
+images and the embedded-image enable/disable choice. The original source-only
+`.fmdflow.json` format and its version-one schema remain unchanged.
+
+Selected images retain their original bytes and logical names. Directory
+selections also retain the Markdown file's path within the selected root; a
+restored selection can be rebased without reopening the original folder.
+Portable projects include unused selected images, and the existing replacement
+review shows the total image count and byte size before the document is replaced.
+No network access or filesystem handles are restored.
+
+Project save/open is owned by the source editor and works without WASM, Canvas
+or a worker. Import validates all metadata, path rules, sizes and canonical
+base64 before decoding image buffers. Pending operations are fenced against
+source, settings and image-grant changes; cancellation and page suspension
+invalidate prepared work. The limits remain 128 images, 8 MiB per image and
+32 MiB combined, with a 64 MiB limit on the JSON envelope. See
+[the portable project format and lifecycle](demo/FLOW_PORTABLE_PROJECT.md).
+
 ## Native Mermaid diagrams
 
 Every `wasm-flow` build renders supported flowcharts, state diagrams, sequence diagrams and pie

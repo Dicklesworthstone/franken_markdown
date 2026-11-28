@@ -6,11 +6,17 @@ import { createFileControls } from "./flow_file_controls.mjs";
 import { createSourceFormattingControls } from "./source_formatting.mjs";
 import { createRenderSettingsControls, getRenderSettingsBinding } from "./flow_render_settings.mjs";
 import { createFlowProjectControls } from "./flow_project_controls.mjs";
+import { getFlowImageState } from "./flow_image_state.mjs";
 
 const source = document.querySelector("#source"),
   filename = document.querySelector("#source-filename");
 const status = document.querySelector("#source-status");
 const renderSettings = getRenderSettingsBinding(source);
+const imageState = getFlowImageState(source),
+  embeddedImages = document.querySelector("#embedded-images"),
+  clearImages = document.querySelector("#clear-images"),
+  selectedImages = document.querySelector("#images");
+let suspended = false;
 let controls = null,
   drafts = null,
   editing = null,
@@ -20,7 +26,27 @@ let controls = null,
   settings = null,
   releaseSettings = null,
   replacingSettings = null,
+  replacingImages = null,
   retained = null;
+function showImageState({ sources, embedded }) {
+  if (embeddedImages) { embeddedImages.checked = embedded; embeddedImages.disabled = suspended; }
+  if (clearImages) clearImages.disabled = suspended || (!sources.count && !embedded);
+  const insert = document.querySelector("#insert-images"), status = document.querySelector("#image-status");
+  if (insert) insert.disabled = suspended || sources.count === 0;
+  if (status) status.textContent = suspended
+    ? "Image access revoked while the page is suspended. Select files or enable embedded images again after returning."
+    : `${sources.count} selected images authorized${sources.rootName ? ` from ${sources.rootName}; Markdown path: ${sources.documentPath || "folder root"}` : ""}. Embedded images are ${embedded ? "enabled" : "disabled"}. Network image loading is disabled.`;
+}
+const releaseImages = imageState.subscribe(showImageState);
+embeddedImages?.addEventListener("change", () => {
+  if (suspended) { embeddedImages.checked = false; return; }
+  imageState.replace(imageState.current.sources, { embedded: embeddedImages.checked });
+});
+clearImages?.addEventListener("click", () => {
+  if (selectedImages) selectedImages.value = "";
+  imageState.revoke();
+});
+showImageState(imageState.current);
 function start() {
   projects?.dispose();
   projects = null;
@@ -60,22 +86,37 @@ function start() {
       window.confirm(
         `Replace the current editor with ${next.filename}? Download the current Markdown first to keep a separate copy.`,
       ),
-    // The preview revokes its old document's image grant synchronously on this
-    // event, BEFORE source controls emit the ordinary input notification.
+    // Source/settings/image ownership changes synchronously, even without WASM.
+    // Ordinary imports clear selected files; portable replacement installs only
+    // its already-admitted resource review before any input notification.
     onReplace() {
       settings.restore(replacingSettings ?? { ...settings.settings.preview, profile: null });
-      source.dispatchEvent(new Event("fmd-document-replaced"));
+      const previous = imageState.current;
+      if (replacingImages)
+        imageState.replace(replacingImages.sources, { embedded: replacingImages.embedded });
+      else imageState.clearSelected();
+      if (selectedImages) selectedImages.value = "";
+      const event = new Event("fmd-document-replaced");
+      Object.defineProperties(event, {
+        imageOwnership: { value: imageState.current },
+        imageOwnershipChanged: { value: previous !== imageState.current },
+      });
+      source.dispatchEvent(event);
     },
   });
   projects = createFlowProjectControls({
-    root: document, sourceControls: controls, settingsControls: settings, renderSettings,
-    replaceProject(project) {
+    root: document, sourceControls: controls, settingsControls: settings, renderSettings, imageState,
+    replaceProject(project, images) {
       replacingSettings = project.settings;
+      replacingImages = images ?? null;
       try { controls.replace(project.document); }
-      finally { replacingSettings = null; }
+      finally { replacingSettings = null; replacingImages = null; }
     },
     confirmReplace: project => window.confirm(
-      `Replace the current editor and publishing settings with ${project.document.filename}? Download a project first to keep the current work. Current image access will be revoked.`,
+      `Replace the current editor and publishing settings with ${project.document.filename}? Download a project first to keep the current work. `
+      + (project.resources
+        ? `Restore ${project.resources.imageCount} included images (${project.resources.imageBytes} bytes), including unused selections. Embedded images will be ${project.resources.embeddedImages ? "enabled" : "disabled"}. Current image access will be replaced.`
+        : "Current image access will be revoked."),
     ),
   });
   editing = createSourceEditingControls({
@@ -129,6 +170,11 @@ function start() {
   });
 }
 window.addEventListener("pagehide", (event) => {
+  suspended = true;
+  imageState.revoke();
+  showImageState(imageState.current);
+  if (selectedImages) selectedImages.value = "";
+  if (!event.persisted) releaseImages();
   // Preserve only the in-memory source for bfcache, never handles/image grants.
   // Do not claim an asynchronous unload save completed. Only a prior IndexedDB
   // transaction acknowledgment is durable enough to report as saved.
@@ -157,6 +203,10 @@ window.addEventListener("pagehide", (event) => {
   formatting = null;
 });
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted) start();
+  if (event.persisted) {
+    suspended = false;
+    showImageState(imageState.current);
+    start();
+  }
 });
 start();

@@ -8,6 +8,8 @@ import { runInNewContext } from "node:vm";
 import { FlowImageAssets, loadEmbeddedFlowImage } from "./flow-assets.js";
 import { createPreviewController } from "./demo/flow_preview_controller.mjs";
 import { createLocalImageSources } from "./demo/local_image_sources.mjs";
+import { getFlowImageState } from "./demo/flow_image_state.mjs";
+import { flowPortableProjectDownload, readPortableFlowProjectFile, consumePortableFlowProject } from "./demo/flow_portable_project.mjs";
 import { image, Session, tick } from "./tests/flow_image_fixtures.mjs";
 
 const encoded = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=";
@@ -23,7 +25,7 @@ class Element extends EventTarget {
     this.dispatchEvent(event);
   }
 }
-function fixture() {
+function fixture(requestUrl = destination) {
   const markup = readFileSync(new URL("./demo/flow-canvas.html", import.meta.url), "utf8");
   const elements = new Map([...markup.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, id]) => {
     const element = new Element(); element.checked = /\bchecked\b/.test(tag);
@@ -31,12 +33,12 @@ function fixture() {
     return [id, element];
   }));
   const get = id => elements.get(id), document = { querySelector: selector => get(selector.slice(1)) };
-  get("source").value = `# Document\n\n![embedded](<${destination}>)`;
+  get("source").value = `# Document\n\n![embedded](<${requestUrl}>)`;
   const window = new Element(), sessions = [], owners = [], bitmaps = [], controllers = [];
   const events = [], frames = new Map(); let nextFrame = 0;
   const controls = () => ({ update: noop, invalidate() { events.push("invalidate"); }, dispose: noop });
   const bindings = {
-    document, window, Event, Math, createLocalImageSources, loadEmbeddedFlowImage,
+    document, window, Event, Math, createLocalImageSources, loadEmbeddedFlowImage, getFlowImageState,
     getRenderSettingsBinding: () => ({ settings: { preview: {} }, exportOptions: () => ({}), subscribe: () => noop }),
     pdfLayoutVerificationOptions: options => options,
     createCanvasNavigationControls: () => ({ update: noop, suspend: noop, resume: noop, dispose: noop }),
@@ -45,10 +47,10 @@ function fixture() {
     readFlowDocument: null,
     async createWorkerFlowSession(source, layout) {
       const session = new Session(); session.source = source; session.layoutOptions = layout;
-      session.requests[0].url = destination;
+      session.requests[0].url = requestUrl;
       session.dispose = () => { session.disposed = true; };
       session.replaceSource = async text => {
-        session.source = text; session.edit(); session.requests[0].url = destination;
+        session.source = text; session.edit(); session.requests[0].url = requestUrl;
       };
       const reflow = session.reflow.bind(session);
       session.reflow = options => { session.layoutOptions = { ...session.layoutOptions, ...options }; reflow(); };
@@ -91,6 +93,7 @@ function fixture() {
     assert.fail("demo did not settle");
   }
   return { get, window, sessions, owners, bitmaps, events, controllers, settle,
+    imageState: getFlowImageState(get("source")),
     dispose: () => controllers.forEach(controller => controller.dispose()) };
 }
 
@@ -147,4 +150,29 @@ test("persisted page suspension revokes embedded authorization until the user op
   assert.equal(f.sessions.at(-1).writes.length, 0);
   f.get("embedded-images").checked = true; f.get("embedded-images").emit("change"); await f.settle();
   assert.deepEqual(f.sessions.at(-1).writes[0].bytes, bytes);
+});
+
+test("a portable source replacement activates exact stored images and ordinary replacement revokes them", async t => {
+  const output = await flowPortableProjectDownload(
+    { filename: "saved.md", source: "![saved](kept.png)" }, {},
+    { sources: createLocalImageSources([new File([bytes], "kept.png")]), embedded: false });
+  const review = await readPortableFlowProjectFile(new File([output.blob], output.filename));
+  const restored = consumePortableFlowProject(review, { authorizeImages: true });
+  const f = fixture("kept.png"); t.after(f.dispose); await f.settle();
+  assert.equal(f.sessions.at(-1).writes.length, 0);
+  f.get("source").value = review.document.source;
+  f.imageState.replace(restored.sources, { embedded: restored.embedded });
+  f.get("source").emit("fmd-document-replaced", {
+    imageOwnership: f.imageState.current, imageOwnershipChanged: true,
+  });
+  f.get("source").emit("input");
+  await f.settle();
+  assert.deepEqual(f.sessions.at(-1).writes[0].bytes, bytes);
+  assert.equal(f.get("embedded-images").checked, false);
+  const manager = f.owners.at(-1).manager;
+  assert.equal(f.owners.at(-1).options.retainSourceBytes, true);
+  f.get("source").emit("fmd-document-replaced"); await f.settle();
+  assert.equal(f.imageState.current.sources.count, 0);
+  assert.equal(f.sessions.at(-1).writes.length, 0);
+  assert(manager.disposed);
 });

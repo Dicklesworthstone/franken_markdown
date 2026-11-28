@@ -11,6 +11,8 @@ const demo = [
   "flow_document.mjs",
   "flow_project.mjs",
   "flow_project_controls.mjs",
+  "flow_portable_project.mjs",
+  "flow_image_state.mjs",
   "flow_render_settings.mjs",
   "flow_draft_store.mjs",
   "flow_draft_session.mjs",
@@ -54,7 +56,7 @@ test("source controls have a separate script and their import graph never reache
     visited.add(path);
     assert(!/pkg|worker|canvas|franken_markdown\.js/.test(path), path);
     const code = await read(path);
-    for (const match of code.matchAll(/^import .*? from "([^"]+)";/gm)) {
+    for (const match of code.matchAll(/^import[\s\S]*? from "([^"]+)";/gm)) {
       assert(match[1].startsWith("."));
       const next = new URL(match[1], new URL(path, root));
       assert(next.href.startsWith(root.href));
@@ -67,10 +69,11 @@ test("source controls have a separate script and their import graph never reache
     "wasm/demo/flow-source.js", "wasm/demo/flow_document.mjs",
     "wasm/demo/flow_draft_controls.mjs", "wasm/demo/flow_draft_session.mjs",
     "wasm/demo/flow_draft_store.mjs", "wasm/demo/flow_file_controls.mjs",
-    "wasm/demo/flow_file_session.mjs", "wasm/demo/flow_project.mjs",
+    "wasm/demo/flow_file_session.mjs", "wasm/demo/flow_image_state.mjs",
+    "wasm/demo/flow_portable_project.mjs", "wasm/demo/flow_project.mjs",
     "wasm/demo/flow_project_controls.mjs", "wasm/demo/flow_render_settings.mjs",
-    "wasm/demo/source_commands.mjs",
-    "wasm/demo/source_formatting.mjs", "wasm/flow_export.mjs", "wasm/flow_session.mjs",
+    "wasm/demo/local_image_sources.mjs", "wasm/demo/source_commands.mjs",
+    "wasm/demo/source_formatting.mjs", "wasm/flow_export.mjs", "wasm/flow_raster.mjs", "wasm/flow_session.mjs", "wasm/flow_svg.mjs",
     "wasm/pdf_page.mjs", "wasm/pdf_running.mjs",
     "wasm/render_typography.mjs",
   ]);
@@ -83,6 +86,7 @@ test("source replacement revokes native image ownership and image insertion noti
   );
   assert(handler.includes('files.value = ""'));
   assert(handler.includes("exportControls?.invalidate()"));
-  assert(handler.includes("changeImages(createLocalImageSources([]))"));
+  assert(handler.includes("imageState.clearSelected()"));
+  assert(handler.includes("event.imageOwnership !== before"));
   assert(code.includes('source.dispatchEvent(new Event("input", { bubbles: true }))'));
 });

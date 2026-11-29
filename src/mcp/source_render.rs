@@ -11,7 +11,7 @@ pub(super) fn render_svg(args: &JsonValue, limit: u64) -> Result<JsonValue, Tool
     let profile = authoring_profile(args)?;
     let options = file_options::svg_options(args)?;
     let assets = resources::parse(args)?;
-    let document = crate::parse_markdown_with_profile(source, profile);
+    let (document, diagnostics) = super::parse_render_source(source, profile);
     let document = crate::apply_profile(&document, profile);
     let (bytes, _, warnings) =
         crate::svg::render_svg_with_resources(&document, &options, &assets.fonts, &assets.images)
@@ -23,9 +23,10 @@ pub(super) fn render_svg(args: &JsonValue, limit: u64) -> Result<JsonValue, Tool
             "render_failed",
         )
     })?;
-    Ok(resources::with_svg_warnings(
-        wrap_text_content(svg),
-        warnings,
+    Ok(resources::with_parser_warnings(
+        resources::with_svg_warnings(wrap_text_content(svg), warnings),
+        &diagnostics,
+        false,
     ))
 }
 
@@ -35,8 +36,12 @@ pub(super) fn render_epub(args: &JsonValue, limit: u64) -> Result<JsonValue, Too
     let assets = resources::parse(args)?;
     options.font_assets = assets.fonts;
     options.image_assets = assets.images;
-    let document = crate::parse_markdown_with_profile(source, options.profile);
+    let (document, diagnostics) = super::parse_render_source(source, options.profile);
     let bytes = crate::render_epub(&document, &options)
         .map_err(|error| engine_failure(error, "Render failed", "render_failed"))?;
-    Ok(wrap_text_content(&base64_encode(&bytes)))
+    Ok(resources::with_parser_warnings(
+        wrap_text_content(&base64_encode(&bytes)),
+        &diagnostics,
+        false,
+    ))
 }

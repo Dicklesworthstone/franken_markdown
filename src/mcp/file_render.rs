@@ -259,7 +259,8 @@ pub(super) fn render_file(args: &JsonValue, limit: u64) -> Result<JsonValue, Too
         pdf_options.image_assets = assets.images;
     }
     // Parse once, including for paired HTML/PDF output.
-    let document = crate::parse_markdown_with_profile(&markdown, prepared.profile);
+    let (document, diagnostics) = super::tools::parse_render_source(&markdown, prepared.profile);
+    let expanded = matches!(&markdown, Cow::Owned(_));
     let render_error =
         |error: crate::RenderError| engine_failure(error, "Render failed", "render_failed");
     let mut artifacts = Vec::new();
@@ -350,15 +351,23 @@ pub(super) fn render_file(args: &JsonValue, limit: u64) -> Result<JsonValue, Too
                 )
             })
             .collect();
-        return Ok(resources::with_pdf_warnings(
-            with_svg_warnings(wrap_text_content(&written.join("\n")), svg_warnings),
-            &pdf_warnings,
+        return Ok(resources::with_parser_warnings(
+            resources::with_pdf_warnings(
+                with_svg_warnings(wrap_text_content(&written.join("\n")), svg_warnings),
+                &pdf_warnings,
+            ),
+            &diagnostics,
+            expanded,
         ));
     }
     if let [artifact] = artifacts.as_slice() {
-        return Ok(resources::with_pdf_warnings(
-            with_svg_warnings(wrap_text_content(&artifact.text()?), svg_warnings),
-            &pdf_warnings,
+        return Ok(resources::with_parser_warnings(
+            resources::with_pdf_warnings(
+                with_svg_warnings(wrap_text_content(&artifact.text()?), svg_warnings),
+                &pdf_warnings,
+            ),
+            &diagnostics,
+            expanded,
         ));
     }
     // Existing single-format responses stay unchanged. The new paired response
@@ -383,15 +392,19 @@ pub(super) fn render_file(args: &JsonValue, limit: u64) -> Result<JsonValue, Too
             ])))
         })
         .collect::<Result<Vec<_>, ToolError>>()?;
-    Ok(resources::with_pdf_warnings(
-        wrap_text_content(
-            &JsonValue::Object(BTreeMap::from([(
-                "outputs".to_string(),
-                JsonValue::Array(outputs),
-            )]))
-            .to_json_string(),
+    Ok(resources::with_parser_warnings(
+        resources::with_pdf_warnings(
+            wrap_text_content(
+                &JsonValue::Object(BTreeMap::from([(
+                    "outputs".to_string(),
+                    JsonValue::Array(outputs),
+                )]))
+                .to_json_string(),
+            ),
+            &pdf_warnings,
         ),
-        &pdf_warnings,
+        &diagnostics,
+        expanded,
     ))
 }
 

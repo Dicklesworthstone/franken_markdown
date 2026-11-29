@@ -388,6 +388,31 @@ pub(crate) fn with_pdf_warnings(
     )
 }
 
+/// Keep source degradation alongside the artifact produced from that parse.
+/// Expanded file inputs name their coordinate space explicitly; these ranges
+/// must never be mistaken for offsets into the original root Markdown file.
+pub(crate) fn with_parser_warnings(
+    response: JsonValue,
+    diagnostics: &[crate::ParseDiagnostic],
+    expanded: bool,
+) -> JsonValue {
+    with_warnings(
+        response,
+        diagnostics.iter().map(|diagnostic| {
+            (
+                diagnostic.code,
+                format!(
+                    "{} ({}source bytes {}..{})",
+                    diagnostic.message,
+                    if expanded { "expanded " } else { "" },
+                    diagnostic.span.start,
+                    diagnostic.span.end,
+                ),
+            )
+        }),
+    )
+}
+
 fn with_warnings(
     mut response: JsonValue,
     warnings: impl IntoIterator<Item = (&'static str, String)>,
@@ -404,7 +429,11 @@ fn with_warnings(
     if !warnings.is_empty()
         && let JsonValue::Object(result) = &mut response
     {
-        result.insert("warnings".to_owned(), JsonValue::Array(warnings));
+        if let Some(JsonValue::Array(existing)) = result.get_mut("warnings") {
+            existing.extend(warnings);
+        } else {
+            result.insert("warnings".to_owned(), JsonValue::Array(warnings));
+        }
     }
     response
 }

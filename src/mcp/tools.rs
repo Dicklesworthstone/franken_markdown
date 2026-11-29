@@ -318,25 +318,25 @@ const TOOLS: &[ToolSpec] = &[
     ),
     (
         "fmd.render_html",
-        "Render Markdown to self-contained HTML with inlined fonts and styles.",
+        "Render Markdown to self-contained HTML with inlined fonts and styles. Recoverable parser diagnostics accompany the HTML in warnings with source byte ranges.",
         HTML_FIELDS,
         &["markdown"],
     ),
     (
         "fmd.render_pdf",
-        "Render Markdown to deterministic PDF with embedded subsets, returned as base64. Recoverable fidelity and pagination diagnostics accompany the PDF in warnings.",
+        "Render Markdown to deterministic PDF with embedded subsets, returned as base64. Recoverable parser, fidelity and pagination diagnostics accompany the PDF in warnings.",
         PDF_FIELDS,
         &["markdown"],
     ),
     (
         "fmd.render_svg",
-        "Render caller-supplied Markdown to a standalone SVG poster. Explicit image/font bytes are optional; recoverable rendering diagnostics accompany the SVG text in warnings. No file or network access.",
+        "Render caller-supplied Markdown to a standalone SVG poster. Explicit image/font bytes are optional; recoverable parser and rendering diagnostics accompany the SVG text in warnings. No file or network access.",
         &[],
         &["markdown"],
     ),
     (
         "fmd.render_epub",
-        "Render caller-supplied Markdown to a deterministic EPUB, returned as base64. Optional images/fonts are supplied as explicit bytes; no file or network access.",
+        "Render caller-supplied Markdown to a deterministic EPUB, returned as base64. Recoverable parser diagnostics accompany the archive in warnings. Optional images/fonts are supplied as explicit bytes; no file or network access.",
         &[],
         &["markdown"],
     ),
@@ -354,7 +354,7 @@ const TOOLS: &[ToolSpec] = &[
     ),
     (
         "fmd.render_file",
-        "Render a local Markdown file, optionally expanding local includes with expandIncludes. HTML/SVG return text; PDF/EPUB return base64. Without out, both returns a JSON outputs array with format, mimeType, encoding and data. With out, all artifacts are rendered and staged before replacement; the source and all included files are protected.",
+        "Render a local Markdown file, optionally expanding local includes with expandIncludes. HTML/SVG return text; PDF/EPUB return base64. Without out, both returns a JSON outputs array with format, mimeType, encoding and data. With out, all artifacts are rendered and staged before replacement; the source and all included files are protected. Parser diagnostics accompany successful output in warnings; expanded inputs explicitly label their expanded-source byte ranges.",
         FILE_FIELDS,
         &["path"],
     ),
@@ -973,6 +973,16 @@ pub fn handle_tool_call(
     result
 }
 
+/// Parse once for publication while retaining the source-owned diagnostics.
+pub(super) fn parse_render_source(
+    source: &str,
+    profile: Option<Profile>,
+) -> (crate::ast::Document, Vec<crate::ParseDiagnostic>) {
+    let mut parsed = crate::parse_markdown_spanned_with_profile(source, profile);
+    let diagnostics = std::mem::take(&mut parsed.diagnostics);
+    (parsed.into_document(), diagnostics)
+}
+
 fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolError> {
     let render_error =
         |error: crate::RenderError| engine_failure(error, "Render failed", "render_failed");
@@ -985,14 +995,18 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
             let assets = resources::parse(args)?;
             options.font_assets = assets.fonts;
             options.image_assets = assets.images;
-            let doc = crate::parse_markdown_with_profile(source, options.profile);
+            let (doc, diagnostics) = parse_render_source(source, options.profile);
             let html = if boolean(args, "interactiveHtml") {
                 crate::interactive::render_interactive_html_checked(&doc, source, &options)
                     .map_err(render_error)?
             } else {
                 crate::render_html_document(&doc, &options).map_err(render_error)?
             };
-            Ok(wrap_text_content(&html))
+            Ok(resources::with_parser_warnings(
+                wrap_text_content(&html),
+                &diagnostics,
+                false,
+            ))
         }
         "fmd.render_pdf" => {
             let source = markdown(args, limit)?;
@@ -1000,7 +1014,7 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
             let assets = resources::parse(args)?;
             options.font_assets = assets.fonts;
             options.image_assets = assets.images;
-            let doc = crate::parse_markdown_with_profile(source, options.profile);
+            let (doc, diagnostics) = parse_render_source(source, options.profile);
             let rendered = crate::render_pdf_document_with_diagnostics(
                 &doc,
                 &options,
@@ -1008,9 +1022,13 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
                 crate::PdfEmitOptions::default(),
             )
             .map_err(render_error)?;
-            Ok(resources::with_pdf_warnings(
-                wrap_text_content(&base64_encode(&rendered.bytes)),
-                &rendered.warnings,
+            Ok(resources::with_parser_warnings(
+                resources::with_pdf_warnings(
+                    wrap_text_content(&base64_encode(&rendered.bytes)),
+                    &rendered.warnings,
+                ),
+                &diagnostics,
+                false,
             ))
         }
         "fmd.verify" => {

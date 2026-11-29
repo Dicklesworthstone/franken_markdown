@@ -109,10 +109,20 @@ fn parse_math_context<'s>(
         ..Stops::default()
     })?;
     match reason {
-        Reason::EndOfInput => Ok(crate::DisplayFormula {
-            body: Node::new(NodeKind::List(items), Span::new(0, source.len())),
-            tag: parser.display_tag,
-        }),
+        Reason::EndOfInput => {
+            if let Some(span) = parser.display_multline
+                && !matches!(items.as_slice(), [Node { kind: NodeKind::Environment { name, .. }, .. }] if name == "multline*")
+            {
+                return Err(MathError::Malformed {
+                    what: "multline* must be the complete body of a standalone display".to_owned(),
+                    at: span.start,
+                });
+            }
+            Ok(crate::DisplayFormula {
+                body: Node::new(NodeKind::List(items), Span::new(0, source.len())),
+                tag: parser.display_tag,
+            })
+        }
         Reason::EndGroup(span) => Err(MathError::Malformed {
             what: "unmatched '}'".to_owned(),
             at: span.start,
@@ -250,6 +260,9 @@ struct Parser<'s> {
     /// Only the standalone display entry point admits one top-level label.
     display_tags: bool,
     display_tag: Option<Node>,
+    /// A width-dependent multline must remain the complete display body,
+    /// including after scripts or infix fractions have wrapped their bases.
+    display_multline: Option<Span>,
     /// Boxed text (`\text`, `\underline`, cancel) refuses display
     /// environments. `$$` still opens a display island, which is how
     /// canonical math inside `\text` selects display style.
@@ -282,6 +295,7 @@ impl<'s> Parser<'s> {
             physics: false,
             display_tags: false,
             display_tag: None,
+            display_multline: None,
             restricted_text: false,
             argument_closes: Vec::new(),
             unclosed_arguments,
@@ -2121,7 +2135,13 @@ impl<'s> Parser<'s> {
             }
             return self.line_align_environment(&name, align, begin_span, name_span);
         }
-        let Some(def) = commands::lookup_env(&name) else {
+        let def = if name == "multline*" && self.display_tags && !text_mode && self.depth == 0 {
+            self.display_multline = Some(begin_span);
+            Some(commands::EnvDef { has_spec: false })
+        } else {
+            commands::lookup_env(&name)
+        };
+        let Some(def) = def else {
             return Err(MathError::UnsupportedCommand {
                 name: format!("env:{name}"),
                 span: begin_span.union(name_span),
@@ -2147,6 +2167,13 @@ impl<'s> Parser<'s> {
             row.push(Node::new(NodeKind::List(cell_items), cell_span));
             match reason {
                 Reason::CellTab(tab) => {
+                    if name == "multline*" {
+                        return Err(MathError::Malformed {
+                            what: "'&' in multline* (each row is one complete equation line)"
+                                .to_owned(),
+                            at: tab.start,
+                        });
+                    }
                     if name == "substack" {
                         return Err(MathError::Malformed {
                             what: "'&' in the substack environment (it stacks a single \

@@ -140,6 +140,10 @@ pub fn parse(source: &str) -> Result<Node, MathError> {
 /// the display's top level. Tags inside groups, aligned rows, scripts or text
 /// islands are refused, as are automatic-numbering environments. An aligned
 /// formula may have a single tag after its complete `aligned` environment.
+/// A standalone `multline*` body preserves authored row breaks: its first
+/// and last rows use the containing column's left and right edges, with
+/// intermediate rows (or a single row) centered. It cannot be nested or
+/// combined with other top-level mathematics, and it never supplies numbers.
 ///
 /// Ordinary [`parse`] deliberately continues to refuse labels: an inline or
 /// intrinsic formula has no containing width at which to place one. Use
@@ -147,7 +151,8 @@ pub fn parse(source: &str) -> Result<Node, MathError> {
 /// returned body and label trees separately for a browser.
 ///
 /// # Errors
-/// As [`parse`], with malformed errors for duplicate, nested or unbraced tags.
+/// As [`parse`], with malformed errors for duplicate, nested or unbraced tags
+/// and for `multline*` that is not the complete standalone display body.
 pub fn parse_display(source: &str) -> Result<DisplayFormula, MathError> {
     parse::parse_display_with(source, Budgets::DEFAULT.max_input_bytes)
 }

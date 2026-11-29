@@ -40,6 +40,8 @@ pub fn tier2_tracking(construct: &str) -> &'static str {
 /// their equation numbers and `multline`'s flush lines sit against
 /// `\linewidth`, which a formula's own box does not have. Numbered `align`
 /// is refused with them rather than set without its numbers.
+/// The standalone `parse_display` / `typeset_display` surface separately
+/// admits unnumbered `multline*`, whose host supplies that containing width.
 #[inline(always)]
 pub(crate) fn env_is_t2(name: &str) -> bool {
     matches!(

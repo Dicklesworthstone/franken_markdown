@@ -52,6 +52,34 @@ source span for the complete display. Tagged HTML retains the original formula
 in the wrapper's escaped `data-tex` attribute; labels and embedded math are
 serialized as MathML rather than inserted as raw HTML.
 
+## Authored multiline displays
+
+A standalone `multline*` environment places the first row one em from the left
+edge, the last row one em from the right edge, and intermediate rows in the
+center. A single row is centered. Write each row break explicitly:
+
+```markdown
+$$
+\begin{multline*}
+(a+b+c+d)^2 = a^2+b^2+c^2+d^2 \\
++ 2ab+2ac+2ad \\
++ 2bc+2bd+2cd
+\end{multline*}
+$$
+```
+
+PDF, SVG and Flow use the actual containing width, including nested columns.
+Tall fractions, radicals and intentional spacing participate in row separation
+and fitting. HTML and EPUB retain each row in a full-width semantic MathML
+table. PDF and Flow keep the complete original TeX as the display's accessible
+source.
+
+This is an unnumbered, standalone display environment. It must occupy the
+complete formula body; inline and nested uses, alignment tabs (`&`), and
+`\shoveleft`/`\shoveright` remain unsupported. A single optional outer `\tag`
+labels the complete display using the whole-display placement above. It does
+not attach a number to the final row. Rows do not wrap automatically.
+
 ## Deliberate limits
 
 This feature supplies explicit labels. It does not infer equation numbers or
@@ -89,8 +117,9 @@ let layout = engine.typeset_display(source, 40.0)?;
 The width is in em units at the host's intended formula size. It must be finite,
 positive and at most 1,000,000 em. For a tagged formula, `Layout.width` is at
 least the requested width and may grow to the pair's minimum fitting width;
-the host must then fit or scroll the complete layout. Untagged displays retain
-their existing intrinsic layout, independent of the supplied column width.
+the host must then fit or scroll the complete layout. Untagged `multline*`
+also occupies at least the supplied width; other untagged displays retain their
+existing intrinsic layout, independent of that width.
 Glyphs, rules and constructed paths retain their exact source spans and paint
 order. Label parentheses refer to the original `\tag` command span.
 
@@ -99,6 +128,13 @@ the same text serializer, preserving nested styling and mathematical islands.
 Plain text-only formulas retain their compact single-`mtext` spelling.
 
 ## Focused validation
+
+`cargo test -p fmd-math --test multline_display` exercises row alignment at
+multiple host widths, tall and overhanging ink, original spans, whole-display
+labels, combined budgets and strict context refusal. `cargo test --test
+display_multline` covers HTML, PDF, SVG and Flow integration and fallback;
+`cargo test --test epub_test standalone_multline_rows` covers single and book
+EPUB MathML.
 
 `cargo test -p fmd-math --test display_tags` exercises strict tag parsing,
 macro expansion and original spans, upright text, nested MathML text islands,

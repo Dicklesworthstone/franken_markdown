@@ -30,6 +30,13 @@ label sits at the current column's right edge. A narrow column fits the complete
 pair without overlap; both the label and original TeX remain in the formula's
 accessible source. This does not enable automatic equation numbering.
 
+A standalone `multline*` environment uses authored `\\` breaks, placing its
+first row at the column's left inset, its last row at the right inset, and
+intermediate rows in the center. One row is centered. Tall constructions grow
+the row spacing; narrow columns fit the complete display. See the
+[multiline syntax and limits](DISPLAY_EQUATION_LABELS.md#authored-multiline-displays).
+The numbered `multline` environment remains unsupported.
+
 Explicit `\color` and `\textcolor` declarations override that inherited ink
 within their TeX scope, for glyphs, fraction rules and constructed paths alike.
 The shared engine supports xcolor's base names, mixes such as `red!30!blue`,

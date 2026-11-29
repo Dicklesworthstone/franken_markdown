@@ -1004,6 +1004,10 @@ fn emit_environment(
     rows: &[Vec<Node>],
     style: Style,
 ) {
+    if name == "multline*" {
+        emit_multline(w, rows, style);
+        return;
+    }
     let fences = env_fences(name);
     let columnalign = env_columnalign(name, spec, column_count(rows));
     if let Some((left, right)) = fences {
@@ -1019,6 +1023,43 @@ fn emit_environment(
     } else {
         emit_table(w, rows, columnalign.as_deref(), style);
     }
+}
+
+fn emit_multline(w: &mut Writer, rows: &[Vec<Node>], style: Style) {
+    w.open(
+        "mtable",
+        &[
+            ("width", "100%"),
+            ("columnspacing", "0em"),
+            ("rowspacing", "0.3em"),
+            ("displaystyle", "true"),
+            // MathML Core uses CSS tables rather than the legacy width and
+            // alignment attributes; keep both spellings for EPUB readers.
+            ("style", "width:100%;border-spacing:0"),
+        ],
+    );
+    for (i, row) in rows.iter().enumerate() {
+        let align = if rows.len() == 1 || (i > 0 && i + 1 < rows.len()) {
+            "center"
+        } else if i == 0 {
+            "left"
+        } else {
+            "right"
+        };
+        w.open("mtr", &[]);
+        let cell_style = format!("text-align:{align};padding:0.15em 0");
+        w.open("mtd", &[("columnalign", align), ("style", &cell_style)]);
+        w.open("mspace", &[("width", "1em")]);
+        w.close("mspace");
+        for cell in row {
+            emit_node(w, cell, style);
+        }
+        w.open("mspace", &[("width", "1em")]);
+        w.close("mspace");
+        w.close("mtd");
+        w.close("mtr");
+    }
+    w.close("mtable");
 }
 
 #[inline(always)]

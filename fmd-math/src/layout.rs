@@ -152,8 +152,9 @@ impl Engine {
     /// at the right edge, separated by at least one em of actual ink clearance.
     /// If the pair cannot fit, the returned width grows to its minimum safe
     /// measure; the host can then fit or scroll the complete formula. Neither
-    /// the formula nor its label is dropped. Untagged formulas retain exactly
-    /// the same layout as [`Self::typeset`] in [`Style::Display`].
+    /// the formula nor its label is dropped. A standalone `multline*` uses
+    /// the column for its authored left/center/right rows; other untagged
+    /// formulas retain exactly the layout of [`Self::typeset`] in [`Style::Display`].
     ///
     /// # Errors
     /// As [`Self::typeset`], plus invalid containing widths and the standalone
@@ -162,6 +163,9 @@ impl Engine {
     pub fn typeset_display(&self, source: &str, width_em: f64) -> Result<Layout, MathError> {
         crate::display::validate_width(width_em)?;
         let display = crate::parse::parse_display_with(source, self.budgets.max_input_bytes)?;
+        if let Some(rows) = display.multline_rows() {
+            return self.typeset_multline(rows, display.tag(), width_em);
+        }
         let body = self.finish(
             &display.body,
             StyleCtx::new(Style::Display),
@@ -174,6 +178,40 @@ impl Engine {
         };
         let tag = self.finish(&tag, StyleCtx::new(Style::Text), false, None, true)?;
         let layout = crate::display::compose(self, body, tag, width_em)?;
+        self.check_output_budgets(&layout)?;
+        Ok(layout)
+    }
+
+    fn typeset_multline(
+        &self,
+        rows: &[Vec<Node>],
+        tag: Option<&Node>,
+        width: f64,
+    ) -> Result<Layout, MathError> {
+        let tag = tag
+            .map(|tag| self.finish(tag, StyleCtx::new(Style::Text), false, None, true))
+            .transpose()?;
+        let body_width = match &tag {
+            Some(tag) => crate::display::multline_body_width(self, tag, width)?,
+            None => width,
+        };
+        let mut layouts = Vec::with_capacity(rows.len());
+        let mut usage = (0, 0);
+        for row in rows {
+            // The display parser rejects alignment tabs, so each row has
+            // exactly one cell with its original source span.
+            let Some(cell) = row.first() else {
+                continue;
+            };
+            let layout = self.finish(cell, StyleCtx::new(Style::Display), true, None, true)?;
+            usage = self.check_output_budget_usage(&layout, usage)?;
+            layouts.push(layout);
+        }
+        let body = crate::display::multline(self, layouts, body_width)?;
+        let layout = match tag {
+            Some(tag) => crate::display::compose(self, body, tag, width)?,
+            None => body,
+        };
         self.check_output_budgets(&layout)?;
         Ok(layout)
     }
@@ -292,19 +330,29 @@ impl Engine {
     /// segments than this engine allows is refused, pointing at the source of
     /// the first primitive past the limit.
     fn check_output_budgets(&self, layout: &Layout) -> Result<(), MathError> {
+        self.check_output_budget_usage(layout, (0, 0)).map(|_| ())
+    }
+
+    /// Count each row once while building a composite display. Checking only
+    /// individual rows would let a many-row formula bypass the output limits;
+    /// repeatedly rescanning the accumulated display would be quadratic.
+    fn check_output_budget_usage(
+        &self,
+        layout: &Layout,
+        (glyphs, mut segments): (usize, usize),
+    ) -> Result<(usize, usize), MathError> {
         let Budgets {
             max_glyphs,
             max_path_segments,
             ..
         } = self.budgets;
-        if let Some(glyph) = layout.glyphs.get(max_glyphs) {
+        if let Some(glyph) = layout.glyphs.get(max_glyphs.saturating_sub(glyphs)) {
             return Err(MathError::Budget {
                 kind: BudgetKind::Glyphs,
                 limit: max_glyphs,
                 at: glyph.span.start,
             });
         }
-        let mut segments = 0_usize;
         for path in &layout.paths {
             segments = segments.saturating_add(
                 path.contours
@@ -320,7 +368,7 @@ impl Engine {
                 });
             }
         }
-        Ok(())
+        Ok((glyphs.saturating_add(layout.glyphs.len()), segments))
     }
 }
 

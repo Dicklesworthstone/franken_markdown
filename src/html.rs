@@ -727,7 +727,20 @@ impl<'a> RenderState<'a> {
             };
             let body = fmd_math::to_mathml_with_capacity(formula.body(), true, trimmed.len());
             match formula.tag_mathml() {
-                Some(tag) => tagged_equation_html(tex, &body, &tag),
+                Some(tag) => {
+                    let multline = matches!(
+                        &formula.body().kind,
+                        fmd_math::NodeKind::List(items)
+                            if matches!(
+                                items.as_slice(),
+                                [fmd_math::Node {
+                                    kind: fmd_math::NodeKind::Environment { name, .. },
+                                    ..
+                                }] if name == "multline*"
+                            )
+                    );
+                    tagged_equation_html(tex, &body, &tag, multline)
+                }
                 None => body,
             }
         } else {
@@ -1052,11 +1065,20 @@ fn render_block<'a, 'b>(
 /// pair scrolls as a complete unit instead of clipping or overlapping its tag.
 /// Layout styles belong only to this new wrapper, preserving ordinary output
 /// bytes and keeping labels usable with a caller-supplied replacement sheet.
-fn tagged_equation_html(source: &str, body: &str, tag: &str) -> String {
+fn tagged_equation_html(source: &str, body: &str, tag: &str, multline: bool) -> String {
     let mut out = String::new();
     out.push_str("<div class=\"fmd-tagged-equation\" style=\"overflow-x:auto\" data-tex=\"");
     push_escaped_attr(source, &mut out);
-    out.push_str("\"><div class=\"fmd-equation-row\" style=\"display:grid;grid-template-columns:1fr max-content 1fr;column-gap:1em;align-items:center;min-width:max-content\"><div class=\"fmd-equation-body\" style=\"grid-column:2\">");
+    if multline {
+        // A multline uses all space between equal label gutters. The hidden
+        // mirror measures arbitrary styled MathML without script or fixed
+        // guesses, and is excluded from both painting and accessibility.
+        out.push_str("\"><div class=\"fmd-equation-row\" style=\"display:grid;grid-template-columns:max-content minmax(max-content,1fr) max-content;column-gap:1em;align-items:center;min-width:max-content\"><div class=\"fmd-equation-gutter\" aria-hidden=\"true\" style=\"grid-column:1;visibility:hidden\">");
+        out.push_str(tag);
+        out.push_str("</div><div class=\"fmd-equation-body\" style=\"grid-column:2\">");
+    } else {
+        out.push_str("\"><div class=\"fmd-equation-row\" style=\"display:grid;grid-template-columns:1fr max-content 1fr;column-gap:1em;align-items:center;min-width:max-content\"><div class=\"fmd-equation-body\" style=\"grid-column:2\">");
+    }
     out.push_str(body);
     out.push_str("</div><div class=\"fmd-equation-tag\" style=\"grid-column:3;justify-self:end\">");
     out.push_str(tag);

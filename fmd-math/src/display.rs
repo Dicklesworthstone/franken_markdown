@@ -1,11 +1,11 @@
-//! Explicit labels on standalone display formulas.
+//! Width-dependent rows and explicit labels on standalone display formulas.
 //!
 //! The ordinary math tree and intrinsic layout API keep their existing shape.
 //! A display owns one optional text-mode label, and its host supplies the width
 //! of the containing column when placing that label. No document counter or
 //! automatic equation numbering is inferred here.
 
-use crate::{Engine, Layout, MathError, Node, PathSeg, Placed};
+use crate::{Engine, Layout, MathError, Node, NodeKind, PathSeg, Placed};
 
 /// A standalone formula and its optional explicit `\tag` / `\tag*` label.
 ///
@@ -38,6 +38,21 @@ impl DisplayFormula {
     pub fn tag_mathml(&self) -> Option<String> {
         self.tag.as_ref().map(crate::mathml::to_label_mathml)
     }
+
+    pub(crate) fn multline_rows(&self) -> Option<&[Vec<Node>]> {
+        let NodeKind::List(items) = &self.body.kind else {
+            return None;
+        };
+        match items.as_slice() {
+            [
+                Node {
+                    kind: NodeKind::Environment { name, rows, .. },
+                    ..
+                },
+            ] if name == "multline*" => Some(rows),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn validate_width(width: f64) -> Result<(), MathError> {
@@ -57,6 +72,81 @@ fn invalid(what: &str) -> MathError {
     }
 }
 
+const LABEL_GAP_EM: f64 = 1.0;
+
+/// Reserve the same symmetric label gutter that `compose` uses. A multline
+/// consumes its supplied measure; laying it across the full column first
+/// would make every tagged display unnecessarily wider than that column.
+pub(crate) fn multline_body_width(
+    engine: &Engine,
+    tag: &Layout,
+    width: f64,
+) -> Result<f64, MathError> {
+    let label = Bounds::of(engine, tag)?;
+    Ok((width - 2.0 * (label.width() + LABEL_GAP_EM)).max(0.01))
+}
+
+/// Authored multline rows use the real host column: first left, last right,
+/// interior rows centered. A lone row is centered. Bounds include intentional
+/// space and actual ink, so negative kerns and tall constructions cannot
+/// overlap an adjacent row or escape the measure returned for host fitting.
+pub(crate) fn multline(
+    engine: &Engine,
+    rows: Vec<Layout>,
+    width: f64,
+) -> Result<Layout, MathError> {
+    const EDGE_GAP_EM: f64 = 1.0;
+    let bounds = rows
+        .iter()
+        .map(|row| Bounds::of(engine, row))
+        .collect::<Result<Vec<_>, _>>()?;
+    let width = bounds
+        .iter()
+        .map(|row| row.width() + 2.0 * EDGE_GAP_EM)
+        .fold(width, f64::max);
+    validate_width(width)?;
+    let mut layout = Layout {
+        width,
+        ..Layout::default()
+    };
+    let Some(first) = bounds.first() else {
+        return Ok(layout);
+    };
+    let c = engine.constants();
+    let mut baselines = vec![0.0; rows.len()];
+    for i in 1..rows.len() {
+        let pitch = (c.baseline_skip + c.jot)
+            .max(-bounds[i - 1].bottom + bounds[i].top + c.line_skip + c.jot);
+        baselines[i] = baselines[i - 1] - pitch;
+    }
+    let top = first.top;
+    let bottom = bounds
+        .last()
+        .zip(baselines.last())
+        .map_or(0.0, |(row, baseline)| row.bottom + baseline);
+    let shift = c.axis_height - (top + bottom) * 0.5;
+    let mut extent = Bounds::default();
+    extent.add(0.0, top + shift)?;
+    extent.add(width, bottom + shift)?;
+    layout.height = extent.top;
+    layout.depth = -extent.bottom;
+    let count = rows.len();
+    for (i, ((mut row, bounds), baseline)) in
+        rows.into_iter().zip(bounds).zip(baselines).enumerate()
+    {
+        let x = if count == 1 || (i > 0 && i + 1 < count) {
+            (width - bounds.width()) * 0.5 - bounds.left
+        } else if i == 0 {
+            EDGE_GAP_EM - bounds.left
+        } else {
+            width - EDGE_GAP_EM - bounds.right
+        };
+        translate(&mut row, x, baseline + shift);
+        append(&mut layout, row);
+    }
+    Ok(layout)
+}
+
 /// Keep the equation centered in the complete column and its tag at the right
 /// edge. A symmetric tag gutter makes these two requirements compatible. If
 /// the column is narrower than the pair's minimum size, return that minimum
@@ -70,7 +160,6 @@ pub(crate) fn compose(
 ) -> Result<Layout, MathError> {
     let equation = Bounds::of(engine, &body)?;
     let label = Bounds::of(engine, &tag)?;
-    const LABEL_GAP_EM: f64 = 1.0;
     let width = width.max(equation.width() + 2.0 * (label.width() + LABEL_GAP_EM));
     validate_width(width)?;
     let body_x = (width - equation.width()) * 0.5 - equation.left;
@@ -79,22 +168,27 @@ pub(crate) fn compose(
     translate(&mut body, body_x, 0.0);
     translate(&mut tag, tag_x, tag_y);
 
-    let glyph_offset = body.glyphs.len();
-    let rule_offset = body.rules.len();
-    let path_offset = body.paths.len();
-    body.order
-        .extend(tag.order.into_iter().map(|placed| match placed {
-            Placed::Glyph(index) => Placed::Glyph(glyph_offset + index),
-            Placed::Rule(index) => Placed::Rule(rule_offset + index),
-            Placed::Path(index) => Placed::Path(path_offset + index),
-        }));
-    body.glyphs.append(&mut tag.glyphs);
-    body.rules.append(&mut tag.rules);
-    body.paths.append(&mut tag.paths);
+    append(&mut body, tag);
     body.width = width;
     body.height = equation.top.max(label.top + tag_y);
     body.depth = -equation.bottom.min(label.bottom + tag_y);
     Ok(body)
+}
+
+fn append(target: &mut Layout, mut source: Layout) {
+    let glyph_offset = target.glyphs.len();
+    let rule_offset = target.rules.len();
+    let path_offset = target.paths.len();
+    target
+        .order
+        .extend(source.order.into_iter().map(|placed| match placed {
+            Placed::Glyph(index) => Placed::Glyph(glyph_offset + index),
+            Placed::Rule(index) => Placed::Rule(rule_offset + index),
+            Placed::Path(index) => Placed::Path(path_offset + index),
+        }));
+    target.glyphs.append(&mut source.glyphs);
+    target.rules.append(&mut source.rules);
+    target.paths.append(&mut source.paths);
 }
 
 fn translate(layout: &mut Layout, x: f64, y: f64) {

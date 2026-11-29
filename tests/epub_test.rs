@@ -1635,3 +1635,53 @@ fn github_cross_chapter_aliases_bind_in_epub_and_site_publication() {
     assert!(site_chapter.contains("href=\"guide.html?view=print#a-b-2\">second</a>"));
     assert!(entry_text(&site_bytes, "guide.html").contains("id=\"a-b-2\""));
 }
+
+#[test]
+fn standalone_multline_rows_survive_single_and_book_epub_mathml() {
+    for source in [
+        "# Equations\n\n$$\n\\begin{multline*}a+b\\\\c+d\\\\e+f\\end{multline*}\n$$\n",
+        "# Equations\n\n$$\n\\begin{multline*}a+b\\\\c+d\\\\e+f\\end{multline*}\\tag*{Energy}\n$$\n",
+    ] {
+        let tagged = source.contains("\\tag");
+        let document = parse_markdown(source);
+        let book = franken_markdown::build_book(&[franken_markdown::BookInput {
+            path: "equations.md".into(),
+            source: source.into(),
+        }])
+        .unwrap();
+        for options in [
+            HtmlOptions::default(),
+            HtmlOptions {
+                custom_css: Some(".fmd { color: navy; }".into()),
+                ..HtmlOptions::default()
+            },
+        ] {
+            for archive in [
+                epub::render_epub(&document, &options).unwrap(),
+                epub::render_book_epub(&book, &options).unwrap(),
+            ] {
+                let chapter = entry_text(&archive, "OEBPS/chapter-1.xhtml");
+                assert_eq!(chapter.matches("<mtable width=\"100%\"").count(), 1);
+                assert!(chapter.contains("style=\"width:100%;border-spacing:0\""));
+                assert_eq!(chapter.matches("<mtr>").count(), 3);
+                for alignment in ["left", "center", "right"] {
+                    assert!(chapter.contains(&format!("columnalign=\"{alignment}\"")));
+                    assert!(chapter.contains(&format!(
+                        "style=\"text-align:{alignment};padding:0.15em 0\""
+                    )));
+                }
+                assert_eq!(
+                    chapter.matches("class=\"fmd-equation-tag\"").count(),
+                    usize::from(tagged)
+                );
+                if tagged {
+                    assert!(chapter.contains("class=\"fmd-equation-gutter\" aria-hidden=\"true\""));
+                    assert!(chapter.contains("visibility:hidden"));
+                }
+                assert_well_formed_xml(&chapter);
+                let opf = entry_text(&archive, "OEBPS/content.opf");
+                assert!(opf.contains("properties=\"mathml\""));
+            }
+        }
+    }
+}

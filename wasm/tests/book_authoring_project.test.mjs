@@ -57,7 +57,7 @@ for (const profile of ["commonmark-gfm", "gfm-plus"]) {
 
 test("only explicit dialects require schema 7; removing one restores the minimal schema", t => {
   const book = createBookCollection(); t.after(() => book.dispose());
-  assert.equal(BOOK_SOURCE_PROJECT_VERSION, 7);
+  assert.equal(BOOK_SOURCE_PROJECT_VERSION, 8);
   for (const options of [{}, { profile: undefined }]) {
     book.setPublication(options, book.revision);
     assert.equal(book.revision, 0); assert.equal(book.project().schemaVersion, 1);
@@ -109,7 +109,7 @@ test("older schemas cannot hide a dialect and unsupported versions remain reject
   }
   const project = normalizeBookProject({ schemaVersion: 7, files: [], options: { profile: "gfm-plus" } });
   assert.equal(project.options.profile, "gfm-plus");
-  for (const schemaVersion of [0, 8, 999, 6.5, "7", null])
+  for (const schemaVersion of [0, 9, 999, 6.5, "7", null])
     assert.throws(() => normalizeBookProject({ ...project, schemaVersion }), { code: "INVALID_PROJECT" });
 });
 

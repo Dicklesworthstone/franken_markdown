@@ -13,7 +13,9 @@ Choose **Prepare portable backup (includes images and fonts)** in the publisher'
 Preparation alone does not save a file. The bundle captures current editor text,
 source paths and roles, order, presentation settings, image destinations and exact
 bytes, and all supplied font slots, filenames and optional weight pins. Untouched
-source retains its BOM and original LF, CRLF or CR line endings.
+source retains its BOM and original LF, CRLF or CR line endings. An applied
+**Publication appearance** preset is saved with the publishing profile and
+restored for previews and exports. Unapplied palette drafts are not saved.
 
 To reopen it, choose the file in **Reopen a portable book and review resource
 authorization**. The workbench validates the entire file, shows its source and
@@ -40,8 +42,10 @@ restore still revokes the current resources. The portable file is a distinct,
 explicit choice, not an automatic change to autosave policy.
 
 The portable envelope identifies itself as `franken-markdown-portable-book`,
-version 1, and contains an unchanged version-1 or version-2 source project plus
-`images` and `fontAssets` arrays. Resources use canonical padded base64. Source-only
+version 1, and contains a source project using the lowest schema required by its
+applied settings, plus `images` and `fontAssets` arrays. The current reader supports
+source-project versions 1 through 8; an explicit appearance preset requires
+version 8. Palette settings are data and grant no additional resource access. Resources use canonical padded base64. Source-only
 readers reject this envelope instead of silently dropping its resources.
 
 ## Trust and resource limits

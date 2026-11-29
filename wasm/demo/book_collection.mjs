@@ -15,7 +15,7 @@ export const BOOK_WORKBENCH_LIMITS = Object.freeze({
   projectBytes: 64 * MIB,
 });
 const L = BOOK_WORKBENCH_LIMITS;
-export const BOOK_SOURCE_PROJECT_VERSION = 7;
+export const BOOK_SOURCE_PROJECT_VERSION = 8;
 const newlineView = (source) => source.replace(/\r\n?/g, "\n");
 export function bookPath(value) {
   if (
@@ -116,7 +116,7 @@ function sourceTree(value) {
 // Canonical, data-only fields already supported by the native book facade.
 // Deliberately excludes assets, include policy, CSS and metadata/page controls.
 export const BOOK_PUBLICATION_FIELDS = Object.freeze([
-  "profile",
+  "profile", "appearance",
   "typography", "baseFontSize", "headingScale", "tableFontSize", "tocDepth",
   "fitToPages", "baselineGridPt", "codeLineNumbers", "metadataEpochSeconds", "running", "htmlFontFormat", "fontEmbedding",
   "pdfA", "pdfAStrict",
@@ -202,6 +202,11 @@ export function normalizeBookProject(project) {
   ) {
     throw bookError("INVALID_PROJECT", "Source roles require project schema version 2.");
   }
+  // The palette is publication intent, including an explicit automatic choice.
+  // Older workbenches must not reopen it as their implicit native default.
+  if (project.schemaVersion < 8 && project.options &&
+      Object.hasOwn(project.options, "appearance"))
+    throw bookError("INVALID_PROJECT", "Appearance presets require source-project schema version 8.");
   // A dialect changes source interpretation across every output. Older
   // workbenches must reject the intent instead of reopening it as GFM+.
   if (project.schemaVersion < 7 && project.options &&
@@ -391,7 +396,8 @@ export function createBookCollection() {
       ...(role === "include" ? { role } : {}),
     }));
   const project = () => ({
-    schemaVersion: options.profile !== undefined ? BOOK_SOURCE_PROJECT_VERSION
+    schemaVersion: options.appearance !== undefined ? BOOK_SOURCE_PROJECT_VERSION
+      : options.profile !== undefined ? 7
       : options.baselineGridPt !== undefined ? 6 : options.pdfA === "2b" ? 5
       : BOOK_PUBLICATION_FIELDS.some(key => options[key] !== undefined) ? 4
       : options.page !== undefined ? 3 : files.some((file) => file.role === "include") ? 2 : 1,

@@ -69,6 +69,37 @@ of discarding its interpretation. Clearing the selection restores the lowest
 schema required by the remaining settings. Changing the applied dialect retires
 prepared downloads and cached previews; source edits retain the selected dialect.
 
+## Publication appearance
+
+Choose **Publication appearance** under **Typography and publishing profile**,
+then **Apply publishing profile**. The six presets are **Automatic**, **Light**,
+**Dark**, **Charcoal**, **High contrast light**, and **High contrast dark**.
+One applied selection reaches chapter and full-book previews, offline HTML sites,
+EPUBs, PDF exports and proofs, and assembled-PDF layout verification. Changing
+a draft leaves current output usable; applying the change retires prepared
+downloads, cached previews and verification results.
+
+**Native default** leaves the explicit option absent and preserves older-package
+compatibility. **Automatic** is an explicit choice: it follows the existing
+HTML/EPUB theme setting and uses a light PDF palette. Fixed presets override the
+publication palette across formats, independently of the chosen font family.
+Selecting a preset does not restyle the workbench itself or start a render.
+
+The programmatic option is `BookOptions.appearance`, with the canonical names
+`auto`, `light`, `dark`, `charcoal`, `high-contrast-light`, and
+`high-contrast-dark`. Native sessions, workers and multi-format publications
+acknowledge an explicit selection on their outputs. Missing native support or
+a mismatched acknowledgement fails with `UNSUPPORTED_BOOK_APPEARANCE`; an older
+package cannot silently export its default palette instead.
+
+Source projects, local-library saves, connected-file saves, source ZIPs and
+portable backups preserve applied appearance settings. An explicit preset,
+including `auto`, requires source-project schema version **8**, so older
+workbenches reject a project they cannot reproduce. Reopening restores the
+selector and publication settings together. **Native default** removes only
+the explicit appearance when applied; **Use native defaults in draft** resets the
+complete publishing profile after Apply. **Discard** reloads the applied profile.
+
 ## Parser diagnostics for published chapters
 
 **Check expanded chapter parsing** in the workbench reports parser warnings for
@@ -328,8 +359,9 @@ source project as a separate backup before leaving. `book.fmdbook.json` records
 ordered source paths/text, source roles, and settings. Chapter-only projects keep
 schema version 1; include-only files require version 2, PDF paper settings
 version 3, publishing profiles version 4, PDF/A emission settings version 5,
-an enabled PDF baseline grid version 6, and an explicit Markdown authoring
-dialect version 7. The current workbench reads all seven versions and writes the lowest version that preserves the applied settings.
+an enabled PDF baseline grid version 6, an explicit Markdown authoring dialect
+version 7, and an explicit publication appearance version 8. The current workbench
+reads all eight versions and writes the lowest version that preserves the applied settings.
 It is plain unencrypted JSON. Images, fonts,
 worker state, handles, and access grants are deliberately excluded. Keep original
 image files separately. Reopening a project requires confirmation, clears all

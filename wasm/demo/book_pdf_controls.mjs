@@ -333,6 +333,13 @@ export function createBookPublicationPanel(root) {
     ["commonmark-gfm", "CommonMark + GFM"],
   ]);
   make("p", "profile-help", "GFM+ enables authoring extensions such as definition lists. CommonMark + GFM keeps their source text literal. The selected dialect applies to chapter previews and every book export.", layout);
+  const appearance = select(layout, "appearance", "Publication appearance", [
+    ["default", "Native default"], ["auto", "Automatic"], ["light", "Light"],
+    ["dark", "Dark"], ["charcoal", "Charcoal"],
+    ["high-contrast-light", "High contrast light"], ["high-contrast-dark", "High contrast dark"],
+  ]);
+  appearance.setAttribute("aria-describedby", `${publicationId("appearance-help")} ${publicationId("status")}`);
+  make("p", "appearance-help", "Apply one palette to chapter previews, HTML sites, EPUBs, PDF exports and proofs, and PDF layout verification. Native default and Automatic follow the HTML/EPUB theme setting; PDF uses a light palette. Fixed presets use the selected palette across formats. Applied choices are included in project saves and portable backups.", layout);
   const grid = make("div", null, undefined, layout); grid.className = "grid";
   for (const [id, label] of PUBLICATION_NUMBERS) {
     const cell = make("div", null, undefined, grid);
@@ -414,7 +421,7 @@ export function createBookPublicationControls({ root, controls, collection }) {
   const checkIds = ["codeLineNumbers", "skipFirstPage", ...PUBLICATION_FLAGS.map(([token]) => `type-${token}`),
     ...PUBLICATION_BANDS.map(band => `${band}-rule`)];
   const valueIds = [...PUBLICATION_NUMBERS.map(([id]) => id), ...PUBLICATION_SPACING.map(([token]) => `type-${token}`),
-    "profile", "htmlFontFormat", "fontEmbedding", "pdfPolicy",
+    "profile", "appearance", "htmlFontFormat", "fontEmbedding", "pdfPolicy",
     ...PUBLICATION_BANDS.flatMap(band => [...PUBLICATION_SLOTS, "image", "position", "height"].map(slot => `${band}-${slot}`))];
   const ids = [...checkIds, ...valueIds, "apply", "discard", "defaults", "status", "resources", "current"];
   const el = Object.fromEntries(ids.map(id => [id, root.querySelector(`#${publicationId(id)}`)]));
@@ -445,6 +452,7 @@ export function createBookPublicationControls({ root, controls, collection }) {
   function write(value) {
     for (const [id] of PUBLICATION_NUMBERS) el[id].value = value[id] === undefined ? "" : String(value[id]);
     el.profile.value = value.profile ?? "";
+    el.appearance.value = value.appearance ?? "default";
     el.codeLineNumbers.checked = value.codeLineNumbers === true;
     el.htmlFontFormat.value = value.htmlFontFormat ?? "";
     el.fontEmbedding.value = value.fontEmbedding ?? "";
@@ -535,6 +543,11 @@ export function createBookPublicationControls({ root, controls, collection }) {
   function draft() {
     const value = Object.fromEntries(PUBLICATION_NUMBERS.map(([id]) => [id, number(id)]));
     value.profile = el.profile.value || undefined;
+    const appearance = el.appearance.value;
+    // A missing/invalid selection must not silently clear a saved palette.
+    if (!["default", "auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"].includes(appearance))
+      throw publicationFailure("INVALID_OPTIONS", "Choose a supported publication appearance.");
+    value.appearance = appearance === "default" ? undefined : appearance;
     value.typography = draftTypography();
     value.codeLineNumbers = el.codeLineNumbers.checked;
     value.htmlFontFormat = el.htmlFontFormat.value || undefined;

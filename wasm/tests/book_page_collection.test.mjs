@@ -98,9 +98,9 @@ test("page-bearing projects require v3 and malformed geometry rejects before rep
   }
   // PDF/A, baseline-grid and authoring-dialect schemas all retain geometry.
   // Supported schema admission must not admit unknown future versions.
-  for (const schemaVersion of [5, 6, 7])
+  for (const schemaVersion of [5, 6, 7, 8])
     assert.deepEqual(normalizeBookProject({ schemaVersion, files: [], options: { page: page() } }).options.page, normalizePdfPage(page()));
-  assert.throws(() => normalizeBookProject({ schemaVersion: 8, files: [] }), { code: "INVALID_PROJECT" });
+  assert.throws(() => normalizeBookProject({ schemaVersion: 9, files: [] }), { code: "INVALID_PROJECT" });
 });
 
 test("schema 6 preserves combined page geometry and baseline grids through source-project recovery", async () => {
@@ -123,8 +123,9 @@ test("schema 6 preserves combined page geometry and baseline grids through sourc
   assert.equal(serializeBookProject(target.project()), serialized);
   // Admitting the supported schema cannot permit older readers to discard a
   // grid, or permit malformed geometry to overwrite the current source.
-  assert.deepEqual(normalizeBookProject({ ...project, schemaVersion: 7 }).options, project.options);
-  for (const schemaVersion of [1, 2, 3, 4, 5, 8]) {
+  for (const schemaVersion of [7, 8])
+    assert.deepEqual(normalizeBookProject({ ...project, schemaVersion }).options, project.options);
+  for (const schemaVersion of [1, 2, 3, 4, 5, 9]) {
     assert.throws(() => book.replaceProject({ ...project, schemaVersion }), { code: "INVALID_PROJECT" });
     assert.deepEqual(book.snapshot(), before);
     assert.equal(book.revision, revision);

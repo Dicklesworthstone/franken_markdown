@@ -66,8 +66,13 @@ await renderer.publish("Term\n: Definition", [
 await renderer.renderPdf("Term\n: Definition", { profile: "gfm" });
 // Matching lightweight editing bindings retain the explicitly selected dialect.
 await renderer.renderInteractiveHtml("Term\n: Definition", { profile: "gfm-plus" });
-// @ts-expect-error Lightweight workspaces have no retained palette; use ./interactive.
+// Matching lightweight editing bindings retain the palette as well as the dialect.
 await renderer.renderInteractiveHtml("# Source", { appearance: "charcoal" });
+await renderer.publish("# Source", [{format: "interactive-html", options: {
+  appearance: "high-contrast-dark", profile: "commonmark-gfm", toc: true,
+}}]);
+// @ts-expect-error Editable documents use the canonical palette names.
+await renderer.renderInteractiveHtml("# Source", { appearance: "sepia" });
 // @ts-expect-error Native PDF keeps its own font subsetting policy.
 await renderer.renderPdf("# PDF", { fontEmbedding: "full" });
 // @ts-expect-error Font policies are explicit.

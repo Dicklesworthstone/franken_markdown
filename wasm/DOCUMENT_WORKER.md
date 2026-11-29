@@ -71,14 +71,15 @@ Back/forward-cache restoration starts a fresh preview, not a stale worker result
 
 Source must be valid Unicode within 4 MiB of UTF-8. Options are plain data, not
 accessors or silently coerced values; unknown and wrong-format fields reject.
-HTML, PDF, SVG and EPUB accept supplied images (`pdfImages`) and TrueType font
+All five formats accept supplied images (`pdfImages`) and TrueType font
 slots (`fontAssets`), including variable font weight pins. Interactive HTML
-retains its narrower options and rejects those assets rather than silently
-losing them. Format-specific TypeScript declarations describe the allowlists.
+retains these resources across editing and saving; its other settings follow
+the narrower lightweight workspace contract. Format-specific TypeScript
+declarations describe the allowlists.
 Raw HTML is escaped by default; `allowRawHtml` is an explicit HTML/PDF option.
 Worker rendering is not a sandbox for subsequently displaying or opening output.
 
-HTML, PDF, SVG and EPUB accept `profile: "commonmark-gfm"` or
+All five formats accept `profile: "commonmark-gfm"` or
 `profile: "gfm-plus"`. The source, dialect and resources are captured together
 before queueing. Each successful output carries its acknowledged `profile`;
 `publish()` retains the dialect selected for each individual target. The worker
@@ -87,8 +88,16 @@ captured request. An older facade that ignores the dialect fails with
 `UNSUPPORTED_WASM_PACKAGE`; a missing or changed acknowledgment in a worker reply
 fails with `WORKER_PROTOCOL_ERROR`. Either failure closes the document worker and
 publishes no partial edition. Omission retains legacy rendering and outputs
-without a `profile` field. Lightweight interactive HTML does not support dialect
-selection.
+without a `profile` field. Interactive HTML requires the matching configured
+editing bindings to retain its grammar across edits, saving and printing.
+
+The same five formats accept `appearance: "auto" | "light" | "dark" |
+"charcoal" | "high-contrast-light" | "high-contrast-dark"`. The selected palette
+is captured with source and resources, and its `appearance` receipt is checked
+at both worker boundaries. Interactive HTML retains fixed palettes through
+editing, Save HTML, reopening and browser printing; its reader theme toggle
+continues to affect automatic documents. Explicit selection requires matching
+appearance-aware bindings. See [saved document appearance](INTERACTIVE.md#appearance-in-lightweight-saved-documents).
 
 PDF accepts `page` with `size: "letter"`, `"a4"`, `"a5"`, `"legal"`, `"tabloid"`, or explicit
 `size: { widthPt, heightPt }`, optional `orientation`, and uniform or per-side
@@ -107,9 +116,9 @@ selects glyph expansion without optical-margin protrusion; protrusion retains
 the renderer's combined conservative mode. These options use the same algorithms
 as direct PDF rendering and are independent of worker scheduling.
 
-HTML accepts `htmlFontFormat: "woff1" | "woff2" | "ttf"` for its embedded font
-subsets. Omission retains the WOFF1 default. This is an HTML-only setting; EPUB,
-PDF, SVG and interactive HTML reject it. PDF typography options are rejected by
+HTML and interactive HTML accept `htmlFontFormat: "woff1" | "woff2" | "ttf"`
+for their embedded fonts. Omission retains the WOFF1 default. EPUB,
+PDF and SVG reject it. PDF typography options are rejected by
 other formats. Both options are also available inside `publish()` targets.
 
 ```js

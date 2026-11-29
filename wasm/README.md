@@ -299,6 +299,12 @@ changes start a fresh render and fence late results from the previous choice.
 Remove `profile` to restore the renderer default; blank/unknown values and
 unsupported renderer packages emit `fmd-error`, preserving the previous view.
 
+The `appearance` attribute accepts `auto`, `light`, `dark`, `charcoal`,
+`high-contrast-light` and `high-contrast-dark`; fixed palettes override
+`dark-mode`, and removing the attribute restores the renderer default.
+The component checks the captured selection before publishing the view or its
+fonts, and includes an explicitly applied preset in `fmd-rendered` event details.
+
 Document selectors are scoped to the host, including dark and print
 styles. Each render owns its font registrations, which are released on
 replacement or disconnection. `fmd-rendered` follows font decoding and retains

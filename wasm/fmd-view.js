@@ -11,6 +11,8 @@
 //   font      - "sans" | "serif"
 //   dark-mode - "auto" | "disabled"
 //   profile   - "commonmark-gfm" | "gfm-plus" (omit for the renderer default)
+//   appearance - "auto" | "light" | "dark" | "charcoal" |
+//                "high-contrast-light" | "high-contrast-dark" (omit for default)
 //
 // The rendered document lands in a shadow root (style-isolated; the engine's
 // self-contained HTML carries its own CSS). A "fmd-rendered" CustomEvent with
@@ -165,7 +167,7 @@ function sharedRenderer(wasmInput) {
 
 class FmdView extends HTMLElement {
   static get observedAttributes() {
-    return ["src", "font", "dark-mode", "profile"];
+    return ["src", "font", "dark-mode", "profile", "appearance"];
   }
 
   #root = null;
@@ -286,6 +288,7 @@ class FmdView extends HTMLElement {
     if (!this.isConnected) return;
     const src = this.getAttribute("src");
     const profile = this.getAttribute("profile");
+    const appearance = this.getAttribute("appearance");
     const markdown = src ? null : this.#inlineSource();
     this.#lastInline = markdown;
     const request = {
@@ -295,6 +298,7 @@ class FmdView extends HTMLElement {
         font: this.getAttribute("font") === "serif" ? "serif" : "sans",
         darkMode: this.getAttribute("dark-mode") === "disabled" ? "disabled" : "auto",
         ...(profile === null ? {} : { profile }),
+        ...(appearance === null ? {} : { appearance }),
       },
       controller: new AbortController(),
     };
@@ -321,11 +325,14 @@ class FmdView extends HTMLElement {
       if (!this.#current(request)) return;
       const out = await renderer.renderHtml(markdown, request.options);
       if (!this.#current(request)) return;
+      if (out.appearance !== request.options.appearance)
+        throw new Error("fmd-view: renderer did not acknowledge the selected appearance; rebuild matching packages");
       const html = out.text();
       const detail = {
         bytes: out.bytes.byteLength,
         sourceLength: out.sourceLength,
         diagnostics: out.diagnostics,
+        ...(request.options.appearance === undefined ? {} : { appearance: request.options.appearance }),
       };
       if (!this.#current(request)) return;
       const prepared = await shadowDocument(html, this.ownerDocument, sourceUrl);

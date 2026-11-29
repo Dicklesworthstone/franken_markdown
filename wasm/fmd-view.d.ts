@@ -1,10 +1,13 @@
 /**
  * `<fmd-view>` web component type surface (bead uito).
  */
+import type { FmdAppearance } from "./franken_markdown.js";
 
 export interface FmdRenderedDetail {
   bytes: number;
   sourceLength: number;
+  /** Explicit palette acknowledged by the renderer; absent for the default. */
+  appearance?: FmdAppearance;
   diagnostics: Array<{
     severity: "warning" | "error";
     start: number;
@@ -23,7 +26,7 @@ export interface FmdViewEventMap {
 /**
  * Reactive source: a nonempty `src` attribute, otherwise the first
  * `script[type="text/markdown"]` child descendant or exact inline text.
- * Inline mutations and `src`/`font`/`dark-mode`/`profile` changes render the latest
+ * Inline mutations and `src`/`font`/`dark-mode`/`profile`/`appearance` changes render the latest
  * snapshot. Superseded fetches and disconnection cancel publication; reconnect
  * renders current content. Failed engine initialization can be retried by a
  * subsequent source/options change or reconnect.
@@ -34,6 +37,11 @@ export interface FmdViewEventMap {
  * both fetched and inline Markdown. Removing it restores the renderer default;
  * invalid/blank values or unsupported native bindings emit `fmd-error` without
  * falling back to a different dialect. Each render captures its own choice.
+ * The optional `appearance` attribute selects `auto`, `light`, `dark`,
+ * `charcoal`, `high-contrast-light` or `high-contrast-dark`. Fixed palettes take
+ * precedence over `dark-mode`; omission restores the renderer default. Invalid
+ * or unacknowledged selections emit `fmd-error` and retain the previous view.
+ * A palette change retires pending fetch/render/font work before publication.
  *
  * Relative link/image URLs in fetched HTTP(S) Markdown resolve against the
  * final response URL, including redirects. Inline Markdown and opaque data/blob

@@ -7,9 +7,16 @@ import type { WorkerFlowSession } from "./flow-worker.js";
 import { createBook } from "./book.js";
 import type { FmdOfflineWorkspaceOptions } from "./interactive.js";
 import type { FmdNativeWorkspaceOptions } from "./native_workspace.js";
+import type { FmdView, FmdRenderedDetail } from "./fmd-view.js";
 
 declare const flow: FlowSession;
 declare const workerFlow: WorkerFlowSession;
+declare const component: FmdView;
+component.addEventListener("fmd-rendered", event => {
+  const detail: FmdRenderedDetail = event.detail;
+  const palette: FmdAppearance | undefined = detail.appearance;
+  void palette;
+});
 const worker = createWorkerRenderer();
 const appearances: readonly FmdAppearance[] = ["auto", "light", "dark", "charcoal",
   "high-contrast-light", "high-contrast-dark"];

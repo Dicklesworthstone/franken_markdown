@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { readFile } from "node:fs/promises";
-import { normalizeAuthoringProfile } from "./render_typography.mjs";
+import { normalizeAppearance, normalizeAuthoringProfile } from "./render_typography.mjs";
 
 const component = await readFile(new URL("./fmd-view.js", import.meta.url), "utf8");
 const gate = () => {
@@ -64,6 +64,7 @@ async function fixture(t, { delayedInit = false, delayedFetch = false } = {}) {
     renderHtml(source, options) {
       // Use the real shared facade validator at the mocked renderer boundary.
       normalizeAuthoringProfile(options.profile);
+      normalizeAppearance(options.appearance);
       const call = { source, options, ...gate() };
       calls.push(call);
       return call.promise;
@@ -98,7 +99,8 @@ async function fixture(t, { delayedInit = false, delayedFetch = false } = {}) {
   const output = (call, label = call.source) => {
     const html = "<p>" + label + "</p>";
     return { bytes: new TextEncoder().encode(html), sourceLength: new TextEncoder().encode(call.source).length,
-      diagnostics: [], text: () => html };
+      diagnostics: [], text: () => html,
+      ...(call.options.appearance === undefined ? {} : { appearance: call.options.appearance }) };
   };
   return { element, calls, fetches, initializations, rendered, errors, output, ready: () => init.resolve(renderer) };
 }
@@ -193,4 +195,83 @@ for (const profile of ["", "gfm", " gfm-plus "]) test("invalid fmd-view profile 
   await until(() => f.errors.length === 1);
   assert.match(f.errors[0].error, /profile must be commonmark-gfm or gfm-plus/);
   assert.equal(f.calls.length, 0); assert.equal(f.rendered.length, 0);
+});
+
+for (const appearance of ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"])
+  for (const fetched of [false, true]) {
+    test("fmd-view applies " + appearance + " to " + (fetched ? "fetched" : "inline") + " source", async t => {
+      const f = await fixture(t);
+      f.element.setAttribute("appearance", appearance);
+      f.element.setAttribute("profile", "commonmark-gfm");
+      f.element.setAttribute("font", "serif");
+      f.element.setAttribute("dark-mode", "disabled");
+      if (fetched) f.element.setAttribute("src", "./guide.md");
+      f.element.connect(); await until(() => f.calls.length === 1);
+      assert.deepEqual({...f.calls[0].options}, {
+        font: "serif", darkMode: "disabled", profile: "commonmark-gfm", appearance,
+      });
+      f.calls[0].resolve(f.output(f.calls[0])); await until(() => f.rendered.length === 1);
+      assert.equal(f.rendered[0].appearance, appearance);
+      assert.deepEqual(f.errors, []);
+    });
+  }
+
+test("palette changes retire pending renders, and attribute removal restores default output", async t => {
+  const f = await fixture(t);
+  f.element.setAttribute("appearance", "charcoal"); f.element.connect();
+  await until(() => f.calls.length === 1);
+  f.element.setAttribute("appearance", "high-contrast-light");
+  await until(() => f.calls.length === 2);
+  f.calls[1].resolve(f.output(f.calls[1], "current palette"));
+  await until(() => f.rendered.length === 1);
+  f.calls[0].resolve(f.output(f.calls[0], "obsolete palette"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(f.element.shadowRoot.innerHTML, /current palette/);
+  assert.doesNotMatch(f.element.shadowRoot.innerHTML, /obsolete palette/);
+  assert.equal(f.rendered.length, 1);
+  assert.equal(f.rendered[0].appearance, "high-contrast-light");
+  f.element.removeAttribute("appearance"); await until(() => f.calls.length === 3);
+  assert.deepEqual(Object.keys(f.calls[2].options), ["font", "darkMode"]);
+  f.calls[2].resolve(f.output(f.calls[2])); await until(() => f.rendered.length === 2);
+  assert.equal(Object.hasOwn(f.rendered[1], "appearance"), false);
+});
+
+test("initialization and fetched-source work retain only the current palette owner", async t => {
+  const f = await fixture(t, { delayedInit: true, delayedFetch: true });
+  f.element.setAttribute("src", "./guide.md"); f.element.connect();
+  f.element.setAttribute("appearance", "dark");
+  assert.equal(f.fetches[0].options.signal.aborted, true);
+  f.fetches[1].resolve({ ok: true, text: async () => "dark source" });
+  await until(() => f.initializations.length === 1);
+  f.element.setAttribute("appearance", "charcoal");
+  f.fetches[2].resolve({ ok: true, text: async () => "charcoal source" });
+  f.ready(); await until(() => f.calls.length === 1);
+  assert.equal(f.calls[0].options.appearance, "charcoal");
+  assert.equal(f.calls[0].source, "charcoal source");
+  f.calls[0].resolve(f.output(f.calls[0])); await until(() => f.rendered.length === 1);
+  f.fetches[0].resolve({ ok: true, text: async () => "obsolete source" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.calls.length, 1); assert.equal(f.rendered.length, 1);
+});
+
+test("invalid and unacknowledged palettes preserve the current view without a silent retry", async t => {
+  const f = await fixture(t); f.element.connect(); await until(() => f.calls.length === 1);
+  f.calls[0].resolve(f.output(f.calls[0], "existing view")); await until(() => f.rendered.length === 1);
+  for (const appearance of ["", "Dark", " dark ", "sepia"]) {
+    const errors = f.errors.length;
+    f.element.setAttribute("appearance", appearance); await until(() => f.errors.length === errors + 1);
+    assert.match(f.errors.at(-1).error, /appearance must be/);
+    assert.equal(f.calls.length, 1); assert.match(f.element.shadowRoot.innerHTML, /existing view/);
+  }
+  for (const receipt of [undefined, "light"]) {
+    const count = f.calls.length, errors = f.errors.length;
+    f.element.setAttribute("appearance", receipt === undefined ? "dark" : "charcoal");
+    await until(() => f.calls.length === count + 1);
+    const call = f.calls.at(-1), output = f.output(call);
+    if (receipt === undefined) delete output.appearance; else output.appearance = receipt;
+    call.resolve(output); await until(() => f.errors.length === errors + 1);
+    assert.match(f.errors.at(-1).error, /did not acknowledge/);
+    assert.match(f.element.shadowRoot.innerHTML, /existing view/);
+  }
+  assert.equal(f.rendered.length, 1);
 });

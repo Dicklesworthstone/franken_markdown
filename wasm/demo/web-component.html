@@ -16,6 +16,20 @@
     <code>@franken-suite/franken-markdown/web-component</code>. Two instances
     below: one fetching a remote source, one rendering inline slot content.</p>
 
+  <p><label for="appearance">Document appearance</label>
+    <select id="appearance">
+      <option value="">Renderer default</option>
+      <option value="auto">Automatic</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+      <option value="charcoal">Charcoal</option>
+      <option value="high-contrast-light">High contrast light</option>
+      <option value="high-contrast-dark">High contrast dark</option>
+    </select>
+  </p>
+  <p class="hint">The appearance attribute applies the renderer's shared palette
+    to each document. Fixed choices retain their colors across system theme changes.</p>
+
   <fmd-view src="../demo/sample.md">
     <p>(fallback while loading…)</p>
   </fmd-view>
@@ -38,6 +52,12 @@ Slot content renders too: **bold**, *italic*, `code`.
     import "../fmd-view.js";
 
     const log = document.getElementById("events");
+    document.getElementById("appearance").addEventListener("change", event => {
+      for (const el of document.querySelectorAll("fmd-view")) {
+        if (event.target.value) el.setAttribute("appearance", event.target.value);
+        else el.removeAttribute("appearance");
+      }
+    });
     for (const el of document.querySelectorAll("fmd-view")) {
       el.addEventListener("fmd-rendered", (e) => {
         log.textContent += `rendered ${e.detail.bytes} bytes from ${e.detail.sourceLength} source bytes; `;

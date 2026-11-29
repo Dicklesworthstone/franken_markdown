@@ -177,6 +177,25 @@ export function createSourceControls({
   // convention. Returning to the exact imported view also restores its bytes.
   let originalSource = sourceEditor.value,
     originalView = sourceEditor.value;
+  // A reviewed merge is an edit, not a document replacement. Retain bounded
+  // exact-byte anchors for its before/after views so ordinary undo/redo can
+  // recover BOM and mixed line endings despite textarea normalization.
+  const appliedVersions = new Map();
+  let appliedUnits = 0;
+  function rememberSource(source) {
+    const view = source.replace(/\r\n?/g, "\n"), previous = appliedVersions.get(view);
+    if (previous !== undefined) {
+      appliedUnits -= view.length + previous.length;
+      appliedVersions.delete(view);
+    }
+    appliedVersions.set(view, source);
+    appliedUnits += view.length + source.length;
+    while (appliedUnits > 20 * 1024 * 1024 || appliedVersions.size > 128) {
+      const [oldView, oldSource] = appliedVersions.entries().next().value;
+      appliedVersions.delete(oldView);
+      appliedUnits -= oldView.length + oldSource.length;
+    }
+  }
   if (initialDocument !== undefined) {
     const initial = documentSnapshot(initialDocument);
     if (
@@ -191,7 +210,8 @@ export function createSourceControls({
   const snapshot = () =>
     documentSnapshot({
       filename: filename.value,
-      source: sourceEditor.value === originalView ? originalSource : sourceEditor.value,
+      source: appliedVersions.get(sourceEditor.value)
+        ?? (sourceEditor.value === originalView ? originalSource : sourceEditor.value),
     });
   const matches = (value) =>
     value.source === sourceEditor.value && value.filename === filename.value;
@@ -251,8 +271,38 @@ export function createSourceControls({
       originalView = previousView;
       throw error;
     }
+    appliedVersions.clear();
+    appliedUnits = 0;
     changed();
     sourceEditor.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function applySource(value, expected) {
+    editable();
+    if (busy) fail("DOCUMENT_BUSY", "Finish opening Markdown before applying a file review.");
+    const ticket = epoch, accessTicket = access.synchronize(), view = current(), previous = snapshot();
+    const next = documentSnapshot(value), before = documentSnapshot(expected ?? previous);
+    access.synchronize();
+    if (ticket !== epoch || replacementBlocked() || !matches(view)
+        || previous.filename !== before.filename || previous.source !== before.source
+        || next.filename !== before.filename)
+      fail("STALE_SOURCE", "The editor changed before the file review could be applied.");
+    const selection = [sourceEditor.selectionStart, sourceEditor.selectionEnd,
+      sourceEditor.selectionDirection];
+    rememberSource(previous.source);
+    rememberSource(next.source);
+    sourceEditor.value = next.source;
+    sourceEditor.setSelectionRange(
+      Math.min(selection[0], sourceEditor.value.length),
+      Math.min(selection[1], sourceEditor.value.length), selection[2]);
+    changed();
+    // One ordinary input is a single transaction in the existing undo history,
+    // and also invalidates previews, downloads and drafts. No replacement event
+    // is dispatched, so applied render settings and resource grants survive.
+    sourceEditor.dispatchEvent(new Event("input", { bubbles: true }));
+    const after = snapshot();
+    if (disposed || access.synchronize() !== accessTicket || replacementBlocked()
+        || epoch !== ticket + 2 || after.filename !== next.filename || after.source !== next.source)
+      fail("STALE_SOURCE", "The editor changed while applying the file review. Current source was retained.");
   }
   function message(error) {
     if (!disposed)
@@ -354,6 +404,7 @@ export function createSourceControls({
       return snapshot();
     },
     replace,
+    applySource,
     openFile,
     prepareDownload,
     dispose() {
@@ -364,6 +415,8 @@ export function createSourceControls({
       open.disabled = true;
       prepare.disabled = true;
       originalSource = originalView = "";
+      appliedVersions.clear();
+      appliedUnits = 0;
       composing.clear();
       sourceEditor.removeEventListener("input", changed);
       filename.removeEventListener("input", changed);

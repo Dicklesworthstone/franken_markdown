@@ -187,6 +187,9 @@ function setup({ supported = true, observeAccess = false } = {}) {
     get images() {
       return images;
     },
+    authorizeImages() {
+      images = true;
+    },
     get replacements() {
       return replacements;
     },
@@ -519,5 +522,207 @@ test("file-name text is inserted as text, not interpreted as HTML", async () => 
   h.pick(new MemoryFileHandle("&amp;.md", "# Good"));
   await h.files.open();
   assert.match(h.el("file-status").textContent, /&amp;\.md/);
+  h.dispose();
+});
+
+const mergeBase = "Title\n\nLocal base\n\nDisk base\n";
+const mergeLocal = "Title\n\nMy words\n\nDisk base\n";
+const mergeDisk = "Title\n\nLocal base\n\nTheir words\n";
+const mergeResult = "Title\n\nMy words\n\nTheir words\n";
+async function mergeHost(options) {
+  const h = setup(options);
+  h.pick(new MemoryFileHandle("notes.md", mergeBase));
+  await h.files.open();
+  h.authorizeImages();
+  h.edit(mergeLocal);
+  h.picked.source = mergeDisk;
+  return h;
+}
+
+test("Flow review and Apply are undoable source edits preserving image ownership until explicit Save", async () => {
+  const h = await mergeHost();
+  h.controls.prepareDownload();
+  assert.equal(h.download.hidden, false);
+  h.el("file-review").dispatchEvent(new Event("click"));
+  await settled(h);
+  assert.equal(h.el("file-merge").hidden, false);
+  assert.equal(h.el("file-merge-preview").value, mergeResult);
+  assert.equal(h.el("file-merge-preview").readOnly, true);
+  assert.equal(h.el("file-merge-apply").disabled, false);
+  assert.equal(h.source.value, mergeLocal);
+  assert.equal(h.picked.counts.permission ?? 0, 0);
+  h.el("file-merge-apply").dispatchEvent(new Event("click"));
+  await settled(h);
+  assert.equal(h.source.value, mergeResult);
+  assert.equal(h.picked.source, mergeDisk);
+  assert.equal(h.picked.counts.create ?? 0, 0);
+  assert.equal(h.images, true);
+  assert.equal(h.replacements, 1);
+  assert.equal(h.download.hidden, true);
+  assert.equal(h.files.state.dirty, true);
+  assert.equal(h.el("file-merge").hidden, true);
+  h.editing.undo();
+  assert.equal(h.source.value, mergeLocal);
+  assert.equal(h.images, true);
+  h.editing.redo();
+  assert.equal(h.source.value, mergeResult);
+  await h.files.save();
+  assert.equal(h.picked.source, mergeResult);
+  assert.equal(h.files.state.phase, "saved");
+  h.dispose();
+});
+
+test("conflict choices and custom resolutions are required individually before Apply", async () => {
+  const h = setup(), original = "first\n\none\n\nsecond\n\ntwo\n";
+  h.pick(new MemoryFileHandle("notes.md", original));
+  await h.files.open();
+  h.edit(original.replace("one", "left one").replace("two", "left two"));
+  h.picked.source = original.replace("one", "right one").replace("two", "right two");
+  await h.files.reviewChanges();
+  assert.equal(h.el("file-merge-apply").disabled, true);
+  const first = h.el("file-merge-choice-0"), second = h.el("file-merge-choice-1");
+  first.value = "disk"; first.dispatchEvent(new Event("change"));
+  assert.equal(h.el("file-merge-apply").disabled, true);
+  second.value = "edited"; second.dispatchEvent(new Event("change"));
+  const custom = h.el("file-merge-custom-1");
+  assert.equal(custom.hidden, false);
+  custom.value = "shared 😀 "; custom.dispatchEvent(new Event("input"));
+  assert.equal(h.el("file-merge-apply").disabled, false);
+  custom.dispatchEvent(new Event("compositionstart"));
+  assert.equal(h.el("file-merge-apply").disabled, true);
+  assert.throws(() => h.files.applyReviewedChanges(), { code: "FILE_BUSY" });
+  custom.dispatchEvent(new Event("compositionend"));
+  await h.files.applyReviewedChanges();
+  assert.equal(h.source.value, original.replace("one", "right one").replace("two", "shared 😀 two"));
+  assert.equal(h.picked.counts.create ?? 0, 0);
+  h.dispose();
+});
+
+test("disk-only merges preserve exact imported bytes across repeated Apply, undo and redo", async () => {
+  const h = setup(), original = "\uFEFF# 日本語\r\nA\rB\n";
+  h.pick(new MemoryFileHandle("notes.md", original));
+  await h.files.open();
+  h.picked.source = original.replace("A", "first 😀");
+  await h.files.reviewChanges(); await h.files.applyReviewedChanges();
+  const first = h.picked.source;
+  assert.equal(h.controls.snapshot().source, first);
+  assert.equal(h.files.state.dirty, false);
+  h.picked.source = first.replace("B", "second");
+  await h.files.reviewChanges(); await h.files.applyReviewedChanges();
+  const second = h.picked.source;
+  assert.equal(h.controls.snapshot().source, second);
+  h.editing.undo();
+  assert.equal(h.controls.snapshot().source, first);
+  h.editing.undo();
+  assert.equal(h.controls.snapshot().source, original);
+  h.editing.redo(); h.editing.redo();
+  assert.equal(h.controls.snapshot().source, second);
+  assert.equal(h.picked.counts.create ?? 0, 0);
+  h.dispose();
+});
+
+test("typing, renaming and explicit discard retire the displayed review without losing source", async () => {
+  const h = await mergeHost();
+  await h.files.reviewChanges();
+  h.edit("newer source");
+  assert.equal(h.el("file-merge").hidden, true);
+  await assert.rejects(h.files.applyReviewedChanges(), { code: "STALE_FILE_REVIEW" });
+  assert.equal(h.source.value, "newer source");
+  await h.files.reviewChanges();
+  h.filename.value = "other.md";
+  h.filename.dispatchEvent(new Event("input"));
+  assert.equal(h.el("file-merge").hidden, true);
+  assert.equal(h.el("file-review").disabled, true);
+  h.filename.value = "notes.md"; h.filename.dispatchEvent(new Event("input"));
+  await h.files.reviewChanges();
+  h.el("file-merge-discard").dispatchEvent(new Event("click"));
+  assert.equal(h.el("file-merge").hidden, true);
+  assert.equal(h.source.value, "newer source");
+  assert.equal(h.picked.counts.create ?? 0, 0);
+  h.dispose();
+});
+
+test("a newer disk version rejects visible review Apply without touching source or resources", async () => {
+  const h = await mergeHost();
+  await h.files.reviewChanges();
+  h.picked.source = mergeDisk.replace("Their words", "Changed again");
+  await assert.rejects(h.files.applyReviewedChanges(), { code: "FILE_CHANGED" });
+  assert.equal(h.source.value, mergeLocal);
+  assert.equal(h.images, true);
+  assert.equal(h.el("file-merge").hidden, true);
+  assert.equal(h.files.state.phase, "conflict");
+  assert.equal(h.picked.counts.create ?? 0, 0);
+  h.dispose();
+});
+
+for (const action of ["readOnly", "disabled", "detach", "replace", "suspend"])
+  test(`${action} while Apply reads the file retires the review and preserves current source`, async () => {
+    const h = await mergeHost({ observeAccess: action !== "replace" && action !== "suspend" });
+    await h.files.reviewChanges();
+    const pending = deferred(), started = deferred();
+    h.picked.hooks.read = () => { started.resolve(); return pending.promise; };
+    const applying = h.files.applyReviewedChanges();
+    await started.promise;
+    if (action === "replace") h.controls.replace(h.controls.snapshot());
+    else if (action === "suspend") h.suspend();
+    else if (action === "detach") { h.access.mount(h.source, false); h.access.mount(h.source, true); }
+    else { h.source[action] = true; h.source[action] = false; }
+    pending.resolve();
+    await assert.rejects(applying, { code: action === "suspend" ? "SESSION_DISPOSED" : "STALE_SOURCE" });
+    assert.equal(h.source.value, mergeLocal);
+    assert.equal(h.picked.counts.create ?? 0, 0);
+    assert.equal(h.el("file-merge").hidden, true);
+    h.dispose();
+  });
+
+test("a resolution changed while Apply reads cannot install the previously chosen text", async () => {
+  const h = setup();
+  h.pick(new MemoryFileHandle("notes.md", "old\n"));
+  await h.files.open(); h.edit("mine\n"); h.picked.source = "theirs\n";
+  await h.files.reviewChanges();
+  const choice = h.el("file-merge-choice-0");
+  choice.value = "local"; choice.dispatchEvent(new Event("change"));
+  const pending = deferred(), started = deferred();
+  h.picked.hooks.read = () => { started.resolve(); return pending.promise; };
+  const applying = h.files.applyReviewedChanges();
+  await started.promise;
+  assert.equal(choice.disabled, true);
+  choice.value = "disk"; choice.dispatchEvent(new Event("change"));
+  pending.resolve();
+  await assert.rejects(applying, { code: "STALE_FILE_REVIEW" });
+  assert.equal(h.source.value, "mine\n");
+  assert.equal(h.picked.counts.create ?? 0, 0);
+  h.dispose();
+});
+
+for (const action of ["edit", "same-text replacement", "lock round trip"])
+  test(`source host ${action} during Apply notification cannot retain old file authority`, async () => {
+    const h = await mergeHost({ observeAccess: action === "lock round trip" });
+    await h.files.reviewChanges();
+    const reenter = () => {
+      h.source.removeEventListener("input", reenter);
+      if (action === "edit") h.edit("newest source");
+      else if (action === "same-text replacement") h.controls.replace(h.controls.snapshot());
+      else { h.source.readOnly = true; h.source.readOnly = false; }
+    };
+    h.source.addEventListener("input", reenter);
+    await assert.rejects(h.files.applyReviewedChanges(), { code: "STALE_SOURCE" });
+    assert.equal(h.files.state.filename, null);
+    assert.equal(h.source.value, action === "edit" ? "newest source" : mergeResult);
+    assert.equal(h.picked.counts.create ?? 0, 0);
+    h.dispose();
+  });
+
+test("file reviews are cleared on suspension and cannot regain authority on resume", async () => {
+  const h = await mergeHost();
+  await h.files.reviewChanges();
+  const panel = h.el("file-merge");
+  h.suspend(); h.resume();
+  assert.equal(h.el("file-merge"), panel);
+  assert.equal(panel.hidden, true);
+  assert.equal(h.el("file-review").disabled, true);
+  assert.equal(h.el("file-merge-apply").disabled, true);
+  assert.equal(h.source.value, mergeLocal);
+  assert.equal(h.files.state.filename, null);
   h.dispose();
 });

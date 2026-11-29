@@ -36,6 +36,12 @@ The original UTF-8 BOM and line endings survive while the imported textarea view
 is unchanged. Edited source follows the existing textarea's LF convention;
 returning to the exact imported view restores the original source bytes. Writes
 use transparent Blob line endings, not operating-system newline conversion.
+In Flow, applying an external-change review also retains exact source bytes for
+the applied view. Bounded before/after byte anchors preserve those bytes through
+ordinary undo/redo while retained, including repeated reviewed text edits. A
+change only to line-ending bytes can have the same normalized textarea view;
+the reviewed bytes are kept, but there is no separate visible-text undo step
+for that byte-only change.
 
 Saving does not replace the source document, clear undo/redo, revoke image
 access, or restart the renderer. Successful Save as changes only the filename
@@ -58,7 +64,7 @@ Every pre-close asynchronous step also checks the editor revision and document
 identity. Changed source, imports, text composition, disconnection, or suspension
 abort the staged writer instead of committing an older captured revision.
 
-Only a completed close followed by matching read-back updates the saved baseline.
+Only a completed close followed by matching read-back verifies a write.
 Edits made while close is already underway remain in the editor and remain
 unsaved. A failed close or unverifiable read-back is shown as **uncertain**, not
 saved; current-file retries are paused rather than automatically repeated.
@@ -73,6 +79,45 @@ checked. **Reload file version** is an explicit discard/reopen operation, with a
 second disk comparison after confirmation so a changing file is not installed
 from an outdated read.
 
+### Review and merge external changes in Flow
+
+The Flow panel's **Review external changes** reads the connected file and compares
+three exact source versions: the last disk baseline, your current editor, and the
+current disk version. You can review before attempting Save, or use it to resolve
+a conflict found during Save. Review does not change the editor, request write
+permission, or open a writable file stream.
+
+Independent edits are combined, including separate word changes within a
+paragraph when the bounded source merger can establish their positions. The
+combined Markdown appears for review. Overlapping edits show their previous,
+editor, and disk text; choose **Keep editor text**, **Use disk text**, or **Use
+custom text** for every conflict. The same bounded merger used by book-source
+reconciliation preserves unchanged text and never inserts conflict markers into
+your Markdown. If its work, line, or conflict limits prevent a safe plan, the
+review asks for an explicit complete-source choice instead of guessing or
+silently dropping part of a document. All resulting text still has to satisfy
+the existing Unicode and 4 MiB UTF-8 source limits.
+
+**Apply review to editor** re-reads the exact disk contents and checks the source,
+filename, file association, and editor access again. If either side changed,
+review again. Applying uses the ordinary source-edit path: undo/redo, applied
+publishing settings, and image grants remain available, and the normal preview,
+draft, and download invalidation listeners receive that edit. **Discard review**
+leaves editor and disk untouched. Changing the source or filename,
+importing/restoring a document, disconnecting, or suspending the page retires the
+review. Completing a custom-text composition is required before Apply.
+
+Applying does **not** save a file. It advances the comparison baseline only to
+the disk version that was just reviewed and rechecked. Any combined editor
+changes remain unsaved; use **Save current file** to write and verify them through
+the normal save transaction. If the chosen result already equals disk, the panel
+reports that match without claiming a write. A later external change is still
+detected by Save. An **uncertain** previous write cannot be cleared by merging:
+keep a recovery copy, then explicitly reload or save to a different file.
+
+This review UI is available in the Flow demo. The ordinary HTML/PDF demo retains
+its explicit reload, save-elsewhere, and recovery-download conflict options.
+
 These checks are **not an operating-system-wide compare-and-swap**. Another
 application can write between the final comparison and close, and exclusive
 writer behavior depends on browser support. A successful read-back is evidence
@@ -85,7 +130,8 @@ write means no source bytes were committed, not that the picker created no entry
 ## Permissions and lifecycle
 
 File handles and disk baselines remain private to the current page session.
-They are never included in drafts, worker messages, source downloads, or local
+Pending review baselines and decisions are also session-only. They are never
+included in drafts, worker messages, source downloads, or local
 storage. **Disconnect file** drops the application's association; it does not
 revoke any site permission retained by the browser. Manage those permissions in
 the browser's settings.
@@ -119,6 +165,12 @@ picker invocation, temporary access changes, rendering failures, and file saving
 while an offline workspace is prepared. Package tests check the actual
 entrypoint, manifest and both assemblers; they do not substitute for a generated
 WASM package build.
+Flow merge checks exercise the real bounded merger, source controller, and undo
+history, including editor-only Apply followed by explicit Save, conflict choices,
+custom resolution and composition, repeated BOM/CRLF byte restoration, budget
+refusal, changed-disk rechecks, stale decisions and editor access, callback
+reentry, resource preservation, and suspension. These use the same explicit
+file-system/DOM doubles; they do not establish native browser file permissions.
 
 Native file-picker UX, user-visible filesystem permissions, real writable-stream
 locking, actual back/forward caching, assistive-technology behavior, and

@@ -2,6 +2,7 @@
 // source snapshots. The caller supplies pickers from a direct user gesture.
 import { FlowError } from "../flow_session.mjs";
 import { documentName, documentSnapshot, readMarkdownFile } from "./flow_document.mjs";
+import { createBookSourceMerger } from "./book_source_merge.mjs";
 
 const error = (code, message) => new FlowError(code, message);
 const same = (a, b) => a.filename === b.filename && a.source === b.source;
@@ -67,19 +68,22 @@ function publicError(cause) {
  * an OS-wide compare-and-swap: another application can write between the final
  * comparison and close. Request exclusive browser writes, verify after close,
  * and never claim stronger guarantees or automatically retry an uncertain save.
- * replaceDocument/renameDocument are synchronous host transactions.
+ * replaceDocument/renameDocument/applySource are synchronous host transactions.
+ * Optional applySource edits the current document without replacing its identity,
+ * resource grants or undo history. Reviewing and applying never open a writer.
  */
 export function createFileDocumentSession({
   readDocument,
   replaceDocument,
   renameDocument,
+  applySource,
   isBlocked = () => false,
   onState = () => {},
 }) {
   if (
     ![readDocument, replaceDocument, renameDocument, isBlocked, onState].every(
       (fn) => typeof fn === "function",
-    )
+    ) || (applySource !== undefined && typeof applySource !== "function")
   ) {
     throw error(
       "INVALID_ARGUMENT",
@@ -90,6 +94,7 @@ export function createFileDocumentSession({
     active = null,
     disposed = false,
     installing = false;
+  let review = null, reviewRevision = 0;
   let revision = 0,
     identity = 0,
     problem = null,
@@ -128,6 +133,9 @@ export function createFileDocumentSession({
       valid: current !== null,
       message,
       canSave: !disposed && !active && !!connection && !!current && !renamed && !problem && dirty,
+      canReview: !disposed && !active && !!connection && !!current && !renamed
+        && problem !== "uncertain" && typeof applySource === "function",
+      hasReview: review !== null,
     });
   }
   function announce() {
@@ -152,14 +160,16 @@ export function createFileDocumentSession({
   function changed() {
     if (disposed || installing) return;
     revision++;
+    retireReview();
     void abort(active);
-    message = "Source changed. Only a completed, verified file save updates the disk baseline.";
+    message = "Source changed. Edits are not saved to disk automatically.";
     announce();
   }
   function detach() {
-    if (disposed || installing) return;
+    if (disposed || installing === true) return;
     revision++;
     identity++;
+    retireReview();
     connection = null;
     problem = null;
     void abort(active);
@@ -168,6 +178,10 @@ export function createFileDocumentSession({
   }
   function currentJob(job) {
     return !disposed && job.identity === identity;
+  }
+  function retireReview() {
+    review = null;
+    reviewRevision++;
   }
   function unchanged(job) {
     // The host may synchronously drain pending DOM access changes here. Check
@@ -246,7 +260,10 @@ export function createFileDocumentSession({
         );
       }
       if (currentJob(job)) {
-        if (job.associated && detail.code === "FILE_CHANGED") problem = "conflict";
+        if (job.associated && detail.code === "FILE_CHANGED") {
+          problem = "conflict";
+          retireReview();
+        }
         if (job.associated && detail.code === "FILE_SAVE_UNCERTAIN") problem = "uncertain";
         message = `${detail.code}: ${detail.message}`;
       }
@@ -263,7 +280,7 @@ export function createFileDocumentSession({
     if (!same(disk, expected))
       throw error(
         "FILE_CHANGED",
-        "The file changed on disk. Reload explicitly to use that version, or save your edits to a different file.",
+        "The file changed on disk. Review external changes, reload explicitly, or save your edits to a different file.",
       );
   }
   function install(job, handle, document) {
@@ -410,14 +427,142 @@ export function createFileDocumentSession({
         : `Saved the captured revision to ${saved.filename}; newer editor changes were not saved. No newer source was replaced.`;
     return Object.freeze({ saved: true, current, filename: saved.filename });
   }
+  function requireReviewable(job) {
+    if (!connection) throw error("NO_CONNECTED_FILE", "Open an editable file first.");
+    if (typeof applySource !== "function")
+      throw error("FILE_MERGE_UNAVAILABLE", "This editor does not support applying a file review.");
+    if (problem === "uncertain")
+      throw error("FILE_SAVE_UNCERTAIN", "Keep a recovery copy, then reload or save to a different file before reviewing an uncertain save.");
+    if (job.document.filename !== connection.localName)
+      throw error("FILENAME_CHANGED", "Use Save Markdown as for a renamed document, or restore its connected filename before reviewing.");
+    job.associated = true;
+  }
+  function reviewCurrent(job, captured) {
+    fence(job);
+    if (review !== captured || captured.connection !== connection
+        || captured.revision !== revision || captured.identity !== identity
+        || !same(captured.document, job.document)) {
+      if (review === captured) retireReview();
+      throw error("STALE_FILE_REVIEW", "This file review is stale. Review the current editor and disk again.");
+    }
+  }
+  function resolveReview(captured, choices) {
+    let source;
+    try {
+      if (captured.plan.resolve) source = captured.plan.resolve(choices);
+      else if (captured.value.conflicts.length) {
+        // Work/size/ambiguity refusal has one explicit whole-document choice.
+        // Never treat a budget refusal as a partial or guessed merge.
+        const own = (value, key) => {
+          const field = value && Object.getOwnPropertyDescriptor(value, key);
+          if (!field || !Object.hasOwn(field, "value")) throw new Error();
+          return field.value;
+        };
+        if (!Array.isArray(choices) || own(choices, "length") !== 1) throw new Error();
+        const item = own(choices, "0"), choice = own(item, "choice");
+        if (own(item, "index") !== 0 || !["local", "disk", "edited"].includes(choice)) throw new Error();
+        source = choice === "local" ? captured.document.source
+          : choice === "disk" ? captured.disk.source : own(item, "source");
+      } else {
+        if (!Array.isArray(choices) || choices.length) throw new Error();
+        source = captured.plan.source;
+      }
+    } catch {
+      throw error("INVALID_FILE_RESOLUTION", "Choose editor, disk, or valid custom text for every conflict exactly once.");
+    }
+    return documentSnapshot({ filename: captured.document.filename, source });
+  }
   const api = {
     get state() {
       return state();
     },
     changed,
     detach,
+    get review() {
+      return review?.value ?? null;
+    },
+    discardReview() {
+      alive();
+      retireReview();
+      message = "File review discarded. Editor source and disk contents are unchanged.";
+      announce();
+    },
+    reviewChanges() {
+      return run("Review external changes", async (job) => {
+        requireReviewable(job);
+        retireReview();
+        const ticket = reviewRevision, owner = connection;
+        const disk = await readHandle(owner.handle);
+        fence(job);
+        if (disk.filename !== owner.diskName)
+          throw error("FILE_CHANGED", "The connected file was renamed. Open it again before reviewing.");
+        if (ticket !== reviewRevision || owner !== connection)
+          throw error("STALE_FILE_REVIEW", "The file review was cancelled. Review again when ready.");
+        const plan = createBookSourceMerger().planParagraphs(owner.source, job.document.source, disk.source);
+        // The existing merger refuses bounded work explicitly. Expose one full
+        // source conflict when it cannot safely produce individual regions.
+        const conflicts = plan.conflicts ?? (plan.action === "conflict"
+          ? Object.freeze([Object.freeze({ index: 0, startLine: 0, endLine: null,
+              base: owner.source, local: job.document.source, disk: disk.source })])
+          : Object.freeze([]));
+        if (plan.source !== null) documentSnapshot({ ...job.document, source: plan.source });
+        const value = Object.freeze({ filename: job.document.filename, action: plan.action,
+          reason: plan.reason, source: plan.source, conflicts });
+        fence(job);
+        review = { value, plan, disk, document: job.document, connection: owner,
+          revision, identity };
+        message = conflicts.length
+          ? `Review ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"} before applying. No source or disk bytes have changed.`
+          : "Review the combined source, then apply it to the editor. No disk bytes have changed.";
+        return value;
+      });
+    },
+    applyReview(value, choices = []) {
+      return run("Apply file review", async (job) => {
+        requireReviewable(job);
+        const captured = review;
+        if (!captured || value !== captured.value)
+          throw error("STALE_FILE_REVIEW", "Review external changes again before applying.");
+        reviewCurrent(job, captured);
+        const next = resolveReview(captured, choices);
+        reviewCurrent(job, captured);
+        await compareDisk(job, captured.connection.handle, captured.disk);
+        reviewCurrent(job, captured);
+        // Applying is an editor transaction, never a write. Keep the observed
+        // disk version as baseline so any merged local changes remain unsaved.
+        installing = "merge";
+        try {
+          applySource(next, job.document);
+          installing = false;
+          alive();
+          const installed = read();
+          if (!currentJob(job) || job.revision !== revision || review !== captured || isBlocked()
+              || !currentJob(job) || job.revision !== revision || review !== captured || !same(installed, next))
+            throw error("STALE_SOURCE", "The editor changed while applying the review; reopen the file to reconnect.");
+        } catch (cause) {
+          connection = null;
+          problem = null;
+          identity++;
+          revision++;
+          retireReview();
+          throw cause;
+        } finally {
+          installing = false;
+        }
+        connection = { ...connection, source: captured.disk.source };
+        problem = null;
+        revision++;
+        retireReview();
+        const dirty = next.source !== captured.disk.source;
+        message = dirty
+          ? "Review applied to the editor. Merged changes are unsaved; use Save current file to write them."
+          : "Review applied. Editor source matches the reviewed disk version; no file was written.";
+        return Object.freeze({ applied: true, dirty, filename: next.filename });
+      });
+    },
     open(pick, confirm) {
       return run("Open", async (job) => {
+        retireReview();
         if (typeof pick !== "function")
           throw error("FILE_ACCESS_UNAVAILABLE", "Use the ordinary file input in this browser.");
         const handles = await pick();
@@ -429,6 +574,7 @@ export function createFileDocumentSession({
     },
     reload(confirm) {
       return run("Reload", (job) => {
+        retireReview();
         if (!connection) throw error("NO_CONNECTED_FILE", "Open an editable file first.");
         job.associated = true;
         return load(job, connection.handle, confirm);
@@ -436,12 +582,13 @@ export function createFileDocumentSession({
     },
     save() {
       return run("Save", async (job) => {
+        retireReview();
         if (!connection)
           throw error("NO_CONNECTED_FILE", "Use Save Markdown as to choose a file first.");
         if (problem)
           throw error(
             "FILE_CHANGED",
-            "Resolve the disk conflict by reloading, or save to a different file.",
+            "Review external changes or reload to resolve the conflict, or save to a different file.",
           );
         if (job.document.filename !== connection.localName)
           throw error(
@@ -458,6 +605,7 @@ export function createFileDocumentSession({
     },
     saveAs(pick, confirmOverwrite) {
       return run("Save as", async (job) => {
+        retireReview();
         if (typeof pick !== "function")
           throw error("FILE_ACCESS_UNAVAILABLE", "Prepare a Markdown download in this browser.");
         const handle = await pick(job.document.filename);
@@ -508,6 +656,7 @@ export function createFileDocumentSession({
       identity++;
       connection = null;
       problem = null;
+      retireReview();
       message = "";
       void abort(active);
     },

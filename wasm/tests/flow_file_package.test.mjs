@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
 const manifest = JSON.parse(read("wasm/package.json"));
-const runtime = ["demo/flow_file_session.mjs", "demo/flow_file_controls.mjs", "FILES.md"];
+const runtime = ["demo/flow_file_session.mjs", "demo/flow_file_controls.mjs",
+  "demo/book_source_merge.mjs", "FILES.md"];
 
 test("file saving and guide ship exactly once without changing package exports", () => {
   for (const path of runtime) {
@@ -47,7 +48,7 @@ test("source entrypoint mounts saving before draft initialization and drops file
   assert.doesNotMatch(hide, /retained = [^\n]*(handle|files:|session:)/);
   assert.match(
     source,
-    /onReplace\(\) \{[^]*?settings\.restore\([^]*?source\.dispatchEvent\(new Event\("fmd-document-replaced"\)\)/,
+    /onReplace\(\) \{[^]*?settings\.restore\([^]*?const event = new Event\("fmd-document-replaced"\)[^]*?source\.dispatchEvent\(event\)/,
   );
 });
 
@@ -71,6 +72,7 @@ test("all source-entrypoint static dependencies are real shipped files, without 
   for (const path of [
     "flow_file_session.mjs",
     "flow_file_controls.mjs",
+    "book_source_merge.mjs",
     "flow_draft_store.mjs",
     "flow_document.mjs",
   ]) {

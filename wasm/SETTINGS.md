@@ -88,10 +88,28 @@ support for an otherwise unsupported script. Optional blank fields use the
 renderer default instead of guessing an application default.
 
 SVG has an optional poster width from 144 through 14,400 points; leaving it
-blank uses the renderer's 612-point default. EPUB retains the applied appearance
-settings. Each format uses the current session dialect, font and explicitly
+blank uses the renderer's 612-point default. Each format uses the current session dialect, font and explicitly
 authorized images. Missing native EPUB or SVG bindings produce an explicit
 refusal while other supported formats remain available.
+
+**Publication appearance (all exports)** selects Automatic, Light, Dark,
+Charcoal, High contrast light, or High contrast dark. The same built-in palette
+reaches HTML, PDF, EPUB, SVG and **Verify PDF layout**, independently of font,
+paper geometry, spacing and running content. **Renderer default** leaves the
+option unspecified, preserving existing output and compatibility with older
+packages. An explicit selection, including Automatic, requires matching
+renderer bindings; a missing or mismatched palette acknowledgment prevents
+publication. Canvas and the selectable reading surface retain their preview
+colors.
+
+For Automatic or Renderer default, **Automatic HTML and EPUB light/dark
+behavior** controls whether those readers can follow their light/dark preference.
+A fixed publication appearance takes precedence. Automatic PDF and SVG output
+uses the core's deterministic light palette rather than the browser preference.
+Changing the palette invalidates prepared exports and PDF reports. It survives
+project saves, portable image bundles and same-document remounts; opening plain
+Markdown or resetting all settings restores Renderer default. Projects without
+an explicit appearance omit the new field so older editors can still read them.
 
 PDF additionally exposes author, page numbers, code line numbers, body size
 (6–24 pt), heading scale (1.05–2), table size (5–24 pt), target page count (1–1000),

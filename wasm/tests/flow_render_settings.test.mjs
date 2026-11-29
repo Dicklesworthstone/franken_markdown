@@ -6,6 +6,7 @@ import test from "node:test";
 import {
   createRenderSettingsControls,
   normalizeRenderSettings,
+  pdfLayoutVerificationOptions,
 } from "../demo/flow_render_settings.mjs";
 import { withFlowExports } from "../flow_export.mjs";
 import { createFlowAdapter } from "../flow_session.mjs";
@@ -114,8 +115,76 @@ test("defaults preserve worker metrics and omit unspecified renderer options", (
   assert.deepEqual(s.pdf, { maxOutputBytes: 67108864, pageNumbers: true, metadataEpochSeconds: 0 });
   assert.equal(s.values.baseFontSize, null);
   assert.equal(s.values.toc, null);
+  assert.equal(s.values.appearance, null);
+  for (const format of ["html", "pdf", "epub", "svg"])
+    assert.equal(Object.hasOwn(s[format], "appearance"), false);
   for (const value of [s, s.values, s.preview, s.html, s.pdf])
     assert.equal(Object.isFrozen(value), true);
+});
+const appearances = ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"];
+test("publication palettes reach all exports and verification without changing measured geometry", () => {
+  const input = { font: "serif", bodySize: 18, lineHeight: 27, pageSize: "a5",
+    marginLeftPt: 36, pdfLineHeight: 1.4, pdfPolicy: "2b-strict", darkMode: "disabled" };
+  const baseline = normalizeRenderSettings(input);
+  for (const appearance of appearances) {
+    const settings = normalizeRenderSettings({ ...input, appearance });
+    for (const format of ["html", "pdf", "epub", "svg"]) {
+      const { appearance: selected, ...unchanged } = settings[format];
+      assert.equal(selected, appearance);
+      assert.deepEqual(unchanged, baseline[format]);
+    }
+    assert.deepEqual(settings.preview, baseline.preview);
+    const verification = pdfLayoutVerificationOptions(settings.pdf);
+    assert.equal(verification.appearance, appearance);
+    assert.deepEqual(verification.page, settings.pdf.page);
+    assert.deepEqual(verification.typography, settings.pdf.typography);
+    assert.equal(Object.hasOwn(verification, "pdfA"), false);
+    assert.equal(Object.hasOwn(verification, "pdfAStrict"), false);
+  }
+});
+test("appearance settings refuse invalid or inherited selections without invoking accessors", () => {
+  for (const appearance of ["", "Dark", " dark ", "sepia", true, 0, {}, []])
+    assert.throws(() => normalizeRenderSettings({ appearance }), { code: "INVALID_OPTIONS" });
+  let reads = 0;
+  const accessor = { get appearance() { reads++; return "dark"; } };
+  for (const input of [accessor, Object.create(accessor), Object.create({ appearance: "dark" })])
+    assert.throws(() => normalizeRenderSettings(input), { code: "INVALID_OPTIONS" });
+  assert.equal(reads, 0);
+});
+test("palette controls stage, capture and restore publication settings at document boundaries", t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  const palette = f.el("render-appearance");
+  assert.deepEqual(palette.children.map(option => option.value), ["", ...appearances]);
+  assert.equal(palette.parentNode.children[0].attributes.for, palette.id);
+  f.set("appearance", "charcoal");
+  assert.equal(f.controls.settings.values.appearance, null);
+  assert.equal(f.invalidated.length, 1);
+  assert.throws(() => f.controls.capture(), { code: "UNAPPLIED_SETTINGS" });
+  assert.throws(() => f.controls.exportOptions("pdf"), { code: "UNAPPLIED_SETTINGS" });
+  f.submit();
+  assert.equal(f.applied.at(-1).change.previewChanged, false);
+  for (const format of ["html", "pdf", "epub", "svg"])
+    assert.equal(f.controls.exportOptions(format).appearance, "charcoal");
+  f.el("render-preset-reading").click(); f.submit();
+  assert.equal(f.controls.settings.preview.font, "serif");
+  assert.equal(f.controls.capture().appearance, "charcoal");
+  const saved = JSON.parse(JSON.stringify(f.controls.capture()));
+  f.remount(saved);
+  assert.equal(f.controls.exportOptions("pdf").appearance, "charcoal");
+  f.set("appearance", "dark"); f.el("render-settings-discard").click();
+  assert.equal(f.el("render-appearance").value, "charcoal");
+  f.set("appearance", "not-a-palette"); f.submit();
+  assert.equal(f.controls.settings.values.appearance, "charcoal");
+  assert.equal(f.el("render-appearance").value, "not-a-palette");
+  f.controls.restore(saved);
+  f.sourceEditor.dispatchEvent(new Event("fmd-document-replaced"));
+  assert.equal(f.controls.settings.values.appearance, null);
+  assert.equal(f.controls.settings.preview.font, "serif");
+  assert.equal(Object.hasOwn(f.controls.exportOptions("pdf"), "appearance"), false);
+  f.controls.restore(saved); f.controls.reset();
+  assert.equal(f.el("render-appearance").value, "");
+  assert.equal(f.sourceEditor.value, "# Original Markdown");
+  assert.equal(f.inputEvents, 0);
 });
 for (const profile of ["commonmark-gfm", "gfm-plus"]) {
   test(`${profile} belongs to preview creation, with no per-export grammar override`, () => {

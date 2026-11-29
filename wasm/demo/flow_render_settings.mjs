@@ -3,9 +3,11 @@
 
 import { normalizeFlowExport } from "../flow_export.mjs";
 import { FlowError, validateCreation } from "../flow_session.mjs";
+import { normalizeAppearance } from "../render_typography.mjs";
 
 const DEFAULTS = Object.freeze({
   profile: null,
+  appearance: null,
   font: "sans",
   bodySize: 14,
   codeSize: 13,
@@ -63,7 +65,7 @@ const PRESETS = Object.freeze({
 const fail = (message) => {
   throw new FlowError("INVALID_OPTIONS", message);
 };
-const common = ["title", "lang", "toc", "tocDepth"];
+const common = ["title", "lang", "toc", "tocDepth", "appearance"];
 const pdfOnly = [
   "author",
   "pageNumbers",
@@ -100,7 +102,7 @@ const RUNNING_TEXT = Object.freeze({
   header: Object.freeze({ headerLeft: "left", headerCenter: "center", headerRight: "right" }),
   footer: Object.freeze({ footerLeft: "left", footerCenter: "center", footerRight: "right" }),
 });
-const optionalSelects = ["profile", "microtype", "pageSize", "pageOrientation"];
+const optionalSelects = ["profile", "appearance", "microtype", "pageSize", "pageOrientation"];
 const equal = (a, b) => Object.keys(DEFAULTS).every((key) => a.values[key] === b.values[key]);
 const previewEqual = (a, b) =>
   Object.keys(a.preview).length === Object.keys(b.preview).length &&
@@ -114,15 +116,21 @@ export function normalizeRenderSettings(input = {}) {
     Object.keys(input).some((key) => !Object.hasOwn(DEFAULTS, key))
   )
     fail("Unsupported rendering settings.");
-  const field = Object.getOwnPropertyDescriptor(input, "profile");
-  if ((field && !Object.hasOwn(field, "value")) || (!field && "profile" in input))
-    fail("profile must be a data-valued authoring profile.");
+  for (const key of ["profile", "appearance"]) {
+    const field = Object.getOwnPropertyDescriptor(input, key);
+    if ((field && !Object.hasOwn(field, "value")) || (!field && key in input))
+      fail(`${key} must be a data-valued setting.`);
+  }
   const values = Object.fromEntries(
     Object.entries(DEFAULTS).map(([key, value]) => [
       key,
       input[key] === undefined ? value : input[key],
     ]),
   );
+  if (values.appearance !== null) {
+    try { values.appearance = normalizeAppearance(values.appearance); }
+    catch (error) { fail(error.message); }
+  }
   const { font, layout, profile } = validateCreation("", {
     font: values.font,
     profile: values.profile === null ? undefined : values.profile,
@@ -232,7 +240,7 @@ export function normalizeRenderSettings(input = {}) {
   const [, svg] = normalizeFlowExport(
     "svg",
     {
-      ...selected(["toc", "tocDepth"]),
+      ...selected(["toc", "tocDepth", "appearance"]),
       ...(values.svgWidthPt === null ? {} : { maxWidthPt: values.svgWidthPt }),
     },
     validationToken,
@@ -273,6 +281,15 @@ const FIELDS = [
   ["bodySize", "Canvas body size", "number", 8, 48],
   ["codeSize", "Canvas code size", "number", 6, 40],
   ["lineHeight", "Canvas line height", "number", 8, 72],
+  ["appearance", "Publication appearance (all exports)", "select", [
+    ["", "Renderer default"],
+    ["auto", "Automatic"],
+    ["light", "Light"],
+    ["dark", "Dark"],
+    ["charcoal", "Charcoal"],
+    ["high-contrast-light", "High contrast light"],
+    ["high-contrast-dark", "High contrast dark"],
+  ]],
   ["title", "Export title (empty uses renderer default)", "textarea", 4096],
   ["lang", "Export language tag (for example, de-DE)", "text", 64],
   ["toc", "Export table of contents", "boolean", booleanChoices],
@@ -335,11 +352,11 @@ const FIELDS = [
   ],
   [
     "darkMode",
-    "HTML and EPUB appearance",
+    "Automatic HTML and EPUB light/dark behavior",
     "select",
     [
       ["auto", "Follow reader's light/dark preference"],
-      ["disabled", "Light only"],
+      ["disabled", "Use light in automatic mode"],
     ],
   ],
 ];
@@ -358,7 +375,7 @@ function mount(root) {
     const title = make("h2", "Typography and publishing", "render-settings-title");
     const help = make(
       "p",
-      "Apply changes to use the selected Markdown dialect and measured typography. The dialect and bundled font apply to the preview and all four exports. Canvas sizes affect only the flowing preview; PDF sizes use points and its separate page layout. Settings do not modify or save Markdown, and do not enable raw HTML or network images.",
+      "Apply changes to use the selected Markdown dialect and measured typography. The dialect and bundled font apply to the preview and all four exports. Publication appearance applies to HTML, PDF, EPUB, SVG and PDF verification; Canvas keeps its preview palette. Canvas sizes affect only the flowing preview; PDF sizes use points and its separate page layout. Settings do not modify or save Markdown, and do not enable raw HTML or network images.",
       "render-settings-help",
     );
     panel.append(title, help);
@@ -371,7 +388,7 @@ function mount(root) {
       const groupTitle =
         key === "profile"
           ? "Authoring and measured preview"
-          : key === "title"
+          : key === "appearance"
             ? "Shared export options"
             : key === "author"
               ? "PDF publishing"

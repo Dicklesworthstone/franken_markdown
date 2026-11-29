@@ -57,6 +57,48 @@ test("shows native findings as text and offers the complete report only on expli
   assert.equal(f.download.click().defaultPrevented, false);
 });
 
+test("PDF reports must acknowledge the captured palette in both envelope and native report", async t => {
+  for (const appearance of ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"]) {
+    const f = fixture(); t.after(() => f.controls.dispose());
+    f.options.appearance = appearance;
+    f.result.appearance = appearance;
+    f.result.report.appearance = appearance;
+    await f.run();
+    assert.equal(f.calls[0].options.appearance, appearance);
+    assert.equal(f.blobs.length, 1);
+    assert.equal(JSON.parse(await f.blobs[0].text()).appearance, appearance);
+    assert.equal(f.download.click().defaultPrevented, false);
+  }
+  for (const mismatch of ["envelope-missing", "envelope-wrong", "report-missing", "report-wrong"]) {
+    const f = fixture(); t.after(() => f.controls.dispose());
+    f.options.appearance = "charcoal";
+    f.result.appearance = mismatch === "envelope-wrong" ? "dark" : "charcoal";
+    f.result.report.appearance = mismatch === "report-wrong" ? "dark" : "charcoal";
+    if (mismatch === "envelope-missing") delete f.result.appearance;
+    if (mismatch === "report-missing") delete f.result.report.appearance;
+    await f.run();
+    assert.equal(f.blobs.length, 0, mismatch);
+    assert.equal(f.download.hidden, true);
+    assert.match(f.status.textContent, /UNSUPPORTED_WASM_PACKAGE/);
+  }
+});
+
+test("palette changes invalidate pending and prepared PDF reports", async t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  f.options.appearance = "charcoal";
+  f.result.appearance = "charcoal"; f.result.report.appearance = "charcoal";
+  f.held = gate(); f.verify.click();
+  f.options.appearance = "light";
+  assert.equal(f.calls[0].options.appearance, "charcoal");
+  f.held.resolve(); await turn();
+  assert.equal(f.blobs.length, 0); assert.match(f.status.textContent, /STALE_OPTIONS/);
+  f.held = null; f.options.appearance = "charcoal"; await f.run();
+  assert.equal(f.blobs.length, 1);
+  f.options.appearance = "light";
+  assert.equal(f.download.click().defaultPrevented, true);
+  assert.equal(f.download.hidden, true);
+});
+
 test("visible finding bounds do not truncate the downloaded native JSON", async t => {
   const f = fixture(); t.after(() => f.controls.dispose());
   f.result.report.findings = Array.from({ length: 120 }, (_, i) => ({ code: `finding.${i}`, detail: "x".repeat(2500) }));

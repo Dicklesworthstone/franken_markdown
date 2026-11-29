@@ -66,6 +66,22 @@ test("version-one projects without running fields retain the original PDF defaul
     { maxOutputBytes: 67108864, title: "Existing project", pageNumbers: true, metadataEpochSeconds: 0 });
 });
 
+test("projects retain every explicit palette while default projects preserve older-reader compatibility", () => {
+  for (const appearance of ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark", null]) {
+    const text = serializeFlowProject(document, { ...settings, appearance });
+    const stored = JSON.parse(text), restored = parseFlowProject(text);
+    assert.equal(stored.settings.appearance, appearance ?? undefined);
+    assert.equal(restored.settings.appearance, appearance);
+    assert.deepEqual(restored.document, document);
+    const publication = normalizeRenderSettings(restored.settings);
+    for (const format of ["html", "pdf", "epub", "svg"])
+      assert.equal(publication[format].appearance, appearance ?? undefined);
+    assert.equal(serializeFlowProject(restored.document, restored.settings), text);
+  }
+  for (const appearance of ["sepia", "", true, {}, []])
+    assert.throws(() => captureFlowProject(document, { appearance }));
+});
+
 for (const bad of [
   null, [], {}, { schema: "elsewhere", version: 1, document, settings },
   { schema: "franken-markdown-flow-project", version: 2, document, settings },

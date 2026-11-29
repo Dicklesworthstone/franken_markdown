@@ -130,6 +130,35 @@ test("prepares an owned Blob, never auto-clicks, and makes a separate download a
   });
   assert.equal(f.download.click().defaultPrevented, false);
 });
+test("all publication downloads require the captured palette receipt", async t => {
+  for (const format of ["html", "pdf", "epub", "svg"]) {
+    const f = fixture(() => ({ appearance: "high-contrast-dark" }), { allFormats: true });
+    t.after(() => f.controls.dispose());
+    f.result.appearance = "high-contrast-dark";
+    f[format].click(); await tick();
+    assert.equal(f.calls[0].options.appearance, "high-contrast-dark");
+    assert.equal(f.created.length, 1);
+    assert.equal(f.download.click().defaultPrevented, false);
+    f.result.appearance = "light";
+    f[format].click(); await tick();
+    assert.equal(f.created.length, 1, "wrong-palette output must not become a download");
+    assert.equal(f.download.hidden, true);
+    assert.match(f.status.textContent, /appearance/);
+  }
+});
+test("palette changes cannot publish late exports or reuse a prepared download", async t => {
+  const options = { appearance: "charcoal" }, f = fixture(() => options), held = gate();
+  t.after(() => f.controls.dispose()); f.result.appearance = "charcoal";
+  f.hold(held); f.pdf.click(); options.appearance = "dark";
+  assert.equal(f.calls[0].options.appearance, "charcoal");
+  held.resolve(); await tick();
+  assert.equal(f.created.length, 0); assert.match(f.status.textContent, /STALE_OPTIONS/);
+  options.appearance = "charcoal"; f.hold(null); f.pdf.click(); await tick();
+  assert.equal(f.created.length, 1);
+  options.appearance = "light";
+  assert.equal(f.download.click().defaultPrevented, true);
+  assert.equal(f.download.hidden, true);
+});
 test("unchanged nested paper, running logo and owned image settings produce a usable download", async (t) => {
   const payload = new Uint8Array([1, 2, 3]);
   const read = () => ({ page: { size: "a4", margins: { topPt: 48 } },

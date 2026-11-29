@@ -54,10 +54,10 @@ export function createPdfVerificationControls({
       const [current] = normalizeFlowPdfVerification(readOptions(), expected);
       if (!sameOptions(options, current))
         throw new FlowError("STALE_OPTIONS", "PDF settings changed during verification");
-      const wire = encodeFlowPdfVerification(result, expected, options.maxOutputBytes, result?.profile);
+      const wire = encodeFlowPdfVerification(result, expected, options.maxOutputBytes, result?.profile, options.appearance);
       if (wire.sourceLengthBytes !== new TextEncoder().encode(source).length)
         throw new FlowError("INVALID_WASM_RESPONSE", "verification source length does not match the editor");
-      const { report } = decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, result.profile);
+      const { report } = decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, result.profile, options.appearance);
       url = urls.createObjectURL(new Blob([wire.json], { type: "application/json; charset=utf-8" }));
       published = { source, token: expected, epoch: ticket, options };
       download.href = url;

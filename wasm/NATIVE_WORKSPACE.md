@@ -23,7 +23,7 @@ const exporter = await createNativeWorkspaceExporter({
   bindings: await readFile('./package/pkg/franken_markdown.js', 'utf8'),
 });
 const output = exporter.render(await readFile('./article.md', 'utf8'), {
-  font: 'serif', fontScale: 1.125, title: 'Article', lang: 'en',
+  font: 'serif', fontScale: 1.125, appearance: 'high-contrast-light', title: 'Article', lang: 'en',
   toc: true, tocDepth: 3, pageNumbers: true, metadataEpochSeconds: 0,
   page: {size: 'a4', orientation: 'landscape', margins: 36},
   running: {header: {left: '{chapter}', right: '{section}', rule: true},
@@ -141,11 +141,28 @@ explicit leading or padding; zero padding is valid. Blank numeric fields retain
 renderer defaults. These settings use the existing measured PDF engine and are
 retained by Save HTML and reopening. They do not change source Markdown or
 grant access to new resources. Incompatible settings remain an editable draft.
-Choose sans/serif, a document type scale, automatic/light document color mode,
+Choose sans/serif, a document type scale, a document appearance preset,
 title, author and language. Enable a table of contents with depth 1..6, PDF page
 numbers or PDF code line numbers. Existing embedded font assets and weight pins
 remain in use; changing settings does not replace fonts or image resources.
 The creation-time `metadataEpochSeconds`, including zero, is preserved.
+
+**Document appearance** selects `auto`, `light`, `dark`, `charcoal`,
+`high-contrast-light` or `high-contrast-dark`. The same native palette applies to
+the preview, all four publication formats and PDF layout verification. Fixed
+palettes take precedence over viewing light/dark controls; `auto` retains the
+automatic viewing policy, with deterministic light output for PDF/SVG.
+**Renderer default** removes the explicit option and preserves legacy calls.
+Changing the preset uses the cancellable preview transaction, so an unavailable
+binding or a late result cannot replace committed settings or the visible
+preview. Missing/mismatched appearance support fails with
+`UNSUPPORTED_WASM_PACKAGE`. Optional EPUB/SVG or layout-verification capabilities
+are advertised only when their bindings can honor the selected palette.
+Save HTML, source-project JSON, recovery and reopening retain the selection,
+while font choices, page geometry, running bands and resource bytes stay owned
+by their existing settings. The reusable exporter and background workers include
+`appearance` receipts after native rendering; layout JSON retains the selection
+without modifying the native digest.
 
 **Markdown dialect** selects **CommonMark + GFM** (`profile: 'commonmark-gfm'`)
 or **GFM Plus** (`profile: 'gfm-plus'`). The CommonMark/GFM grammar keeps
@@ -225,7 +242,7 @@ Lightweight workspaces do not show controls for unsupported native settings.
 
 ## Settings and limits
 
-Supported options are `profile`, `font`, `darkMode`, numeric `fontScale` (0.5..3), `title`,
+Supported options are `profile`, `appearance`, `font`, `darkMode`, numeric `fontScale` (0.5..3), `title`,
 `author`, `lang`, `metadataEpochSeconds`, `pageNumbers`, `codeLineNumbers`, `toc`,
 `tocDepth`, `pdfImages`, `fontAssets`, `page`, `running`, `typography`,
 `optimalPagination`, `strictPagination`, `footnoteBacklinks`, `splitFootnotes`,
@@ -262,6 +279,13 @@ browser verification. The DSR package gate includes the new entry, its runtime,
 declarations, documentation, unit checks and generated-package smoke test.
 These proof classes are distinct: passing adapter tests does not prove rebuilt
 Rust/WASM rendering or a browser save/reopen lifecycle.
+
+`node --test wasm/native_workspace_appearance.test.mjs` exercises all six
+palettes through saved/serialized factories, source-project round trips, every
+publication ABI and real worker transport with explicit native adapters.
+It checks cold-start selection capture, missing/short bindings, forged receipts
+and native verification digest preservation. Settings-controller and asynchronous
+preflight suites cover apply/cancel/reopen and rejected palette publication.
 
 `node --test wasm/native_workspace_page.test.mjs` covers geometry admission,
 ABI selection, exact argument order, old-package behavior and damaged saved

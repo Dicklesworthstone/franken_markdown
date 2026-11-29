@@ -414,9 +414,18 @@ Palette changes preserve selected fonts, page geometry, running bands, spacing,
 authoring dialect and archival settings. Custom CSS retains its existing role
 as a replacement stylesheet and can override the palette in HTML/EPUB.
 
-Editable standalone/native workspaces do not yet retain this option and reject
-it. For a fixed HTML publication use `renderHtml`. Legacy root `renderBookPdf`
-and `renderBookSite` also reject it; import the corresponding helper or
+Native standalone workspaces retain `appearance` through their preview,
+HTML/PDF/EPUB/SVG exports, PDF layout verification, Save HTML, source projects and
+reopening. Choose **Document appearance** in **Document settings**, or pass it
+to `createNativeWorkspaceExporter().render()` or `renderOfflineWorkspace()`.
+The reusable exporter acknowledges a rendered initial preview with
+`result.appearance`. The one-shot `renderOfflineWorkspace()` packages the
+selection and shows a pending preview until its embedded engine starts; it
+does not claim an applied palette merely from packaging. Fixed palettes take
+precedence over viewing light/dark controls. See [native workspace settings](NATIVE_WORKSPACE.md).
+
+The smaller `renderInteractiveHtml` editor still rejects appearance presets.
+Legacy root `renderBookPdf` and `renderBookSite` also reject them; import the corresponding helper or
 `createBook` from `@franken-suite/franken-markdown/book` instead. See
 [Flow export options](EXPORT.md#fidelity-and-options) and [book settings](BOOK.md).
 

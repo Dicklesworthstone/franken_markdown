@@ -41,12 +41,15 @@ worker.dispose();
 renderHtml("# Source", { appearance: "Dark" });
 // @ts-expect-error Palette selection is not a boolean dark-mode switch.
 worker.renderPdf("# Source", { appearance: true });
-// @ts-expect-error Editable HTML has no retained palette selection yet.
+// @ts-expect-error The lightweight shell API has no palette; saved native workspaces do.
 renderInteractiveHtml("# Source", { appearance: "dark" });
 // @ts-expect-error Legacy root book PDF must use the appearance-capable ./book API.
 renderLegacyBookPdf([{ path: "index.md", source: "# Source" }], { appearance: "dark" });
-// @ts-expect-error Offline workspace persistence does not yet retain appearance.
+// Saved workspaces retain the same palette as their publications.
 const offline: FmdOfflineWorkspaceOptions = { appearance: "dark" };
-// @ts-expect-error Native workspace persistence does not yet retain appearance.
 const native: FmdNativeWorkspaceOptions = { appearance: "dark" };
+// @ts-expect-error Offline workspaces accept only the six canonical palettes.
+const invalidOffline: FmdOfflineWorkspaceOptions = { appearance: "sepia" };
+// @ts-expect-error Native workspaces accept only the six canonical palettes.
+const invalidNative: FmdNativeWorkspaceOptions = { appearance: true };
 void [offline, native];

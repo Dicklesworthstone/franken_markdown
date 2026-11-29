@@ -3,11 +3,11 @@ import { bootNativeWorkspace, createNativeWorkspaceRenderer } from './interactiv
 import {createWorkspacePreviewWorker} from './interactive_preview.mjs';
 import {pdfPageGeometry} from './pdf_page.mjs';
 import {normalizePdfRunning} from './pdf_running.mjs';
-import {normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeMicrotype, normalizePdfArchival, normalizePdfTypography, validateBaselineGridFit} from './render_typography.mjs';
+import {normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeMicrotype, normalizePdfArchival, normalizePdfTypography, validateBaselineGridFit} from './render_typography.mjs';
 
 const MiB = 1024 * 1024;
 const slots = ['body-regular', 'body-bold', 'body-italic', 'body-bold-italic', 'mono-regular'];
-const fields = ['font', 'darkMode', 'title', 'lang', 'profile', 'fontScale', 'toc', 'tocDepth',
+const fields = ['font', 'darkMode', 'title', 'lang', 'profile', 'appearance', 'fontScale', 'toc', 'tocDepth',
   'author', 'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'pdfImages', 'fontAssets',
   'typography', 'optimalPagination', 'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt',
   'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'page', 'running'];
@@ -62,6 +62,11 @@ function capture(markdown, runtime, input) {
   // Admit and own the dialect once before source coercion, resource getters or
   // asynchronous initialization can change the caller's request.
   const profile = normalizeAuthoringProfile(input.profile);
+  const palette = Object.getOwnPropertyDescriptor(input, 'appearance');
+  if ((palette && !Object.hasOwn(palette, 'value')) || (!palette && 'appearance' in input)) {
+    throw Object.assign(new TypeError('appearance must be an own data property'), {code: 'INVALID_OPTIONS'});
+  }
+  const appearance = normalizeAppearance(palette?.value);
   const source = String(markdown);
   const sourceLength = textBytes(source, 32 * MiB, 'source');
   const { bindings, wasm } = runtime;
@@ -71,7 +76,7 @@ function capture(markdown, runtime, input) {
   if (wasmView.length < 8 || ![0, 97, 115, 109, 1, 0, 0, 0].every((byte, i) => wasmView[i] === byte)) {
     throw new TypeError('WASM must contain a version-1 WebAssembly module');
   }
-  const captured = Object.fromEntries(fields.map(key => [key, key === 'profile' ? profile : input[key]]));
+  const captured = Object.fromEntries(fields.map(key => [key, key === 'profile' ? profile : key === 'appearance' ? appearance : input[key]]));
   const options = {
     font: captured.font ?? 'sans', darkMode: captured.darkMode ?? 'auto',
     title: captured.title, lang: captured.lang, fontScale: captured.fontScale ?? 1,
@@ -79,6 +84,7 @@ function capture(markdown, runtime, input) {
     author: captured.author, metadataEpochSeconds: captured.metadataEpochSeconds,
     pageNumbers: captured.pageNumbers ?? false, codeLineNumbers: captured.codeLineNumbers ?? false,
     ...(profile === undefined ? {} : {profile}),
+    ...(appearance === undefined ? {} : {appearance}),
   };
   const geometry = pdfPageGeometry(captured.page);
   if (geometry.length) options.pageGeometry = Array.from(geometry);
@@ -186,7 +192,7 @@ export async function renderOfflineWorkspace(markdown, runtime, options = {}) {
     throw Object.assign(new Error('Rebuild the matching WASM package: its interactive controller lacks background preview support'),
       {code: 'UNSUPPORTED_WASM_PACKAGE'});
   }
-  if (prepared.payload.options.profile !== undefined) {
+  if (prepared.payload.options.profile !== undefined || prepared.payload.options.appearance !== undefined) {
     // This one-shot helper has not rendered the selected native dialect yet.
     // Replace only the verified shell preview, leaving exact source and controls
     // intact. A failed native startup must not leave a different grammar visible.
@@ -205,7 +211,9 @@ export async function renderOfflineWorkspace(markdown, runtime, options = {}) {
       throw Object.assign(new Error('Rebuild the matching WASM package: its interactive shell lacks a verified source preview'),
         {code: 'UNSUPPORTED_WASM_PACKAGE'});
     }
-    const notice = '<p role="status">Preview pending: the selected Markdown dialect will render when the document engine is ready.</p>';
+    const notice = prepared.payload.options.appearance === undefined
+      ? '<p role="status">Preview pending: the selected Markdown dialect will render when the document engine is ready.</p>'
+      : '<p role="status">Preview pending: the selected document appearance will render when the document engine is ready.</p>';
     html = html.slice(0, previewStart + previewOpen.length) + notice + html.slice(previewEnd);
     appStart = html.lastIndexOf('<script>\n');
   }
@@ -226,7 +234,7 @@ export async function renderOfflineWorkspace(markdown, runtime, options = {}) {
   const output = {...shell, bytes, sourceLength: prepared.sourceLength,
     // Default-dialect shell findings do not describe a profiled document. Its
     // authoritative diagnostics become available after native preview startup.
-    ...(prepared.payload.options.profile === undefined ? {} : {diagnostics: []}),
+    ...(prepared.payload.options.profile === undefined && prepared.payload.options.appearance === undefined ? {} : {diagnostics: []}),
     text() { return new TextDecoder().decode(bytes); },
     blob() { return new Blob([bytes], {type: shell.mimeType}); },
   };

@@ -30,6 +30,8 @@ export function renderHtmlConfiguredMetadata(markdown, font, darkMode, title, cu
 }
 export function renderPdfConfiguredMulti(...args) {return render(args, 'application/pdf');}
 export const renderPdfConfiguredPage = renderPdfConfiguredMulti;
+export const renderHtmlConfiguredAppearance = Object.defineProperty((...args) => render(args, 'text/html'), 'length', {value: 24});
+export const renderPdfConfiguredAppearance = Object.defineProperty((...args) => render(args, 'application/pdf'), 'length', {value: 41});
 `;
 const display = {scale: 1, theme: 'light'};
 const rejected = (promise, code) => assert.rejects(promise, error => error.code === code);
@@ -112,6 +114,31 @@ async function environment(run, {controlled = false, background = true, timeoutM
 }
 const result = (title = 'new') => ({html: '<html><head></head><body>' + title + '</body></html>', diagnostics: [{message: title}]});
 const htmlArgs = preview => JSON.parse(preview.childNodes[0].srcdoc.split('<body>')[1].split('</body>')[0]);
+
+test('workspace commits a palette only after matching worker preflight and retains it in export', async () => {
+  await environment(async ({engine, apply, data, preview, calls}) => {
+    await apply({appearance: 'charcoal'});
+    assert.equal(engine.settings.appearance, 'charcoal');
+    assert.equal(JSON.parse(data.textContent).options.appearance, 'charcoal');
+    assert.equal(htmlArgs(preview)[23], 'charcoal');
+    const output = await engine.exportDocument('pdf', 'source');
+    assert.equal(output.appearance, 'charcoal');
+    assert.equal(JSON.parse(new TextDecoder().decode(output.bytes).split('\n')[1])[40], 'charcoal');
+    assert.deepEqual(calls, []);
+  });
+});
+
+test('missing or conflicting preflight palettes cannot replace saved settings or pixels', async () => {
+  for (const appearance of [undefined, 'light']) await environment(async ({engine, apply, data, preview, originalFrame, jobs}) => {
+    const saved = data.textContent, before = engine.settings;
+    const pending = apply({appearance: 'charcoal'});
+    await tick(); jobs[0].resolve({...result(), ...(appearance === undefined ? {} : {appearance})});
+    await rejected(pending, 'UNSUPPORTED_WASM_PACKAGE');
+    assert.equal(engine.settings, before); assert.equal(data.textContent, saved);
+    assert.equal(preview.childNodes[0], originalFrame); assert.equal(jobs[0].disposed, 1);
+    assert.equal(engine.settingsPending, false);
+  }, {controlled: true});
+});
 
 test('worker preflight atomically commits exact source, settings, resources and native diagnostics without main rendering', async () => {
   await environment(async ({engine, apply, data, preview, stats, calls}) => {

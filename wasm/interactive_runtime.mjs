@@ -20,7 +20,10 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
   function publicationBinding(format) {
     const profiled = options.profile !== undefined;
     let name = publications[format], needed = 0;
-    if (format === 'svg' && (options.toc || options.tocDepth !== undefined)) {
+    if (options.appearance !== undefined) {
+      name = format === 'svg' ? 'renderSvgConfiguredAppearance' : 'renderEpubConfiguredAppearance';
+      needed = format === 'svg' ? 18 : 22;
+    } else if (format === 'svg' && (options.toc || options.tocDepth !== undefined)) {
       name = 'renderSvgConfiguredNavigation'; needed = 17;
     } else if (profiled && format === 'svg') {
       name = 'renderSvgConfiguredProfiled'; needed = 15;
@@ -31,7 +34,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     }
     const render = bindings[name];
     if (typeof render !== 'function' || render.length < needed) throw Object.assign(new Error(
-      format.toUpperCase() + ' publication requires matching resource, authoring-profile and navigation WASM bindings',
+      format.toUpperCase() + ' publication requires matching resource, appearance, authoring-profile and navigation WASM bindings',
     ), {code: 'UNSUPPORTED_WASM_PACKAGE'});
     return render;
   }
@@ -47,9 +50,16 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     let json;
     if (kind === 'layout') {
       const running = runningArguments(options.running);
+      const appearance = options.appearance;
+      const verify = appearance === undefined ? bindings.verifyPdfConfigured : bindings.verifyPdfConfiguredAppearance;
+      if (typeof verify !== 'function' || verify.length < (appearance === undefined ? 38 : 39)) {
+        throw Object.assign(new Error('PDF layout verification requires matching appearance-aware WASM bindings'),
+          {code: 'UNSUPPORTED_WASM_PACKAGE'});
+      }
       try {
-        json = bindings.verifyPdfConfigured(...pdfDocumentArgs(markdown), ...pdfPageArgs(running),
-          typographyTokens(options), options.baselineGridPt, options.profile);
+        json = verify(...pdfDocumentArgs(markdown), ...pdfPageArgs(running),
+          typographyTokens(options), options.baselineGridPt, options.profile,
+          ...(appearance === undefined ? [] : [appearance]));
       } catch (error) { throw paginationError(error); }
     } else {
       // The accessibility subset retains its established engine-default layout.
@@ -63,9 +73,20 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     }
     if (typeof json !== 'string' || !json.length) throw new TypeError('Invalid native analysis report');
     settingsText(json, 8 * 1024 * 1024, 'analysis report');
+    if (kind === 'layout' && options.appearance !== undefined) {
+      const report = JSON.parse(json);
+      if (!report || typeof report !== 'object' || Array.isArray(report)
+          || (Object.hasOwn(report, 'appearance') && report.appearance !== options.appearance)) {
+        throw new TypeError('Native verification returned a conflicting appearance');
+      }
+      // The checked appearance binding consumed the palette. Keep the native
+      // digest and additive fields while carrying this selection into JSON.
+      json = JSON.stringify({...report, appearance: options.appearance});
+      settingsText(json, 8 * 1024 * 1024, 'analysis report');
+    }
     return json;
   }
-  const settingKeys = ['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile',
+  const settingKeys = ['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance',
     'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'toc', 'tocDepth', 'pageGeometry',
     'typography', 'optimalPagination', 'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt',
     'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'running'];
@@ -143,6 +164,10 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     const value = settingData(input);
     if (value.profile !== undefined && !['commonmark-gfm', 'gfm-plus'].includes(value.profile)) {
       throw new TypeError('profile must be commonmark-gfm or gfm-plus');
+    }
+    if (value.appearance !== undefined && !['auto', 'light', 'dark', 'charcoal',
+      'high-contrast-light', 'high-contrast-dark'].includes(value.appearance)) {
+      throw new TypeError('Invalid appearance preset');
     }
     if (!['sans', 'serif'].includes(value.font)) throw new TypeError('font must be sans or serif');
     if (!['auto', 'disabled'].includes(value.darkMode)) throw new TypeError('darkMode must be auto or disabled');
@@ -249,26 +274,28 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     const grid = settings.baselineGridPt > 0;
     const archival = settings.pdfA === '2b';
     const profiled = settings.profile !== undefined;
+    const appearance = settings.appearance !== undefined;
     const running = runningArguments(settings.running), typography = typographyTokens(settings);
-    const binding = bindings[profiled ? 'renderPdfConfiguredProfiled' : archival ? 'renderPdfConfiguredArchival' : grid ? 'renderPdfConfiguredGrid'
+    const binding = bindings[appearance ? 'renderPdfConfiguredAppearance' : profiled ? 'renderPdfConfiguredProfiled' : archival ? 'renderPdfConfiguredArchival' : grid ? 'renderPdfConfiguredGrid'
       : running?.hasImages ? 'renderPdfConfiguredRunningImages' : running ? 'renderPdfConfiguredRunning'
       : settings.pageGeometry ? 'renderPdfConfiguredPage' : 'renderPdfConfiguredMulti'];
-    const needed = profiled ? 40 : archival ? grid ? 39 : 38 : grid ? 37
+    const needed = appearance ? 41 : profiled ? 40 : archival ? grid ? 39 : 38 : grid ? 37
       : running ? (running.hasImages ? 35 : 32) + (typography === undefined ? 0 : 1)
       : typography === undefined ? 0 : settings.pageGeometry ? 29 : 28;
     if (typeof binding !== 'function' || binding.length < needed) {
-      throw Object.assign(new Error('PDF authoring profiles, running headers/footers, archival, typography, pagination and baseline grids require matching WASM bindings'),
+      throw Object.assign(new Error('PDF appearance, authoring profiles, running headers/footers, archival, typography, pagination and baseline grids require matching WASM bindings'),
         {code: 'UNSUPPORTED_WASM_PACKAGE'});
     }
     return binding;
   }
   function htmlBinding(settings, metadata = false) {
     const profiled = settings.profile !== undefined;
-    const binding = bindings[metadata ? 'renderHtmlConfiguredMetadata'
+    const appearance = settings.appearance !== undefined;
+    const binding = bindings[appearance ? 'renderHtmlConfiguredAppearance' : metadata ? 'renderHtmlConfiguredMetadata'
       : profiled ? 'renderHtmlConfiguredProfiled' : 'renderHtmlConfiguredAdvanced'];
-    const needed = metadata ? 23 : profiled ? 22 : 0;
+    const needed = appearance ? 24 : metadata ? 23 : profiled ? 22 : 0;
     if (typeof binding !== 'function' || binding.length < needed) {
-      throw Object.assign(new Error('HTML author metadata and authoring profiles require matching WASM bindings'),
+      throw Object.assign(new Error('HTML appearance, author metadata and authoring profiles require matching WASM bindings'),
         {code: 'UNSUPPORTED_WASM_PACKAGE'});
     }
     return binding;
@@ -740,14 +767,15 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
       source(markdown), settings.font, mode, settings.title, undefined, false, scale,
       ...fontBytes, weights, images.destinations, images.flat, images.lengths,
       settings.lang, settings.toc, settings.tocDepth,
-      ...(metadata ? [undefined, undefined, settings.profile, settings.author]
+      ...(settings.appearance !== undefined ? [undefined, undefined, settings.profile, settings.author, settings.appearance]
+        : metadata ? [undefined, undefined, settings.profile, settings.author]
         : settings.profile === undefined ? [] : [undefined, undefined, settings.profile]),
     ), 'text/html');
     let html = decoder.decode(bytes);
     // Only generated styles are transformed; Markdown/code remains data.
     // Native HTML supports auto/light; a manual dark view forces its dark
     // media rules without changing the user's OS or leaking CSS into the UI.
-    if (display.theme === 'dark') html = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    if (display.theme === 'dark' && [undefined, 'auto'].includes(settings.appearance)) html = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
       (_, open, css, close) => open + css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, '@media all') + close);
     // The first head item governs even resources appearing early in output.
     // Documents are safe-parsed, and the preview additionally permits no
@@ -779,8 +807,17 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     get diagnostics() { return diagnostics; },
     get settings() { return options; },
     get revision() { return generation; },
-    get exportFormats() { return exportFormats; },
-    get analysisFormats() { return analysisFormats; },
+    get exportFormats() {
+      return options.appearance === undefined ? exportFormats : Object.freeze(['html', 'pdf',
+        ...['epub', 'svg'].filter(format => {
+          const binding = bindings[format === 'epub' ? 'renderEpubConfiguredAppearance' : 'renderSvgConfiguredAppearance'];
+          return typeof binding === 'function' && binding.length >= (format === 'epub' ? 22 : 18);
+        })]);
+    },
+    get analysisFormats() {
+      return options.appearance === undefined ? analysisFormats : Object.freeze(analysisFormats.filter(kind => kind !== 'layout'
+        || (typeof bindings.verifyPdfConfiguredAppearance === 'function' && bindings.verifyPdfConfiguredAppearance.length >= 39)));
+    },
     analyze,
     stageSettings,
     stageImages,
@@ -793,7 +830,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     html(markdown, display) { return renderHtml(markdown, display); },
     epub(markdown) {
       const render = publicationBinding('epub');
-      const hasMetadata = publications.epub === 'renderEpubConfiguredMetadata';
+      const hasMetadata = options.appearance !== undefined || publications.epub === 'renderEpubConfiguredMetadata';
       if (options.author !== undefined && !hasMetadata) throw Object.assign(new Error(
         'EPUB author metadata requires matching WASM bindings',
       ), {code: 'UNSUPPORTED_WASM_PACKAGE'});
@@ -801,7 +838,8 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
         source(markdown), options.font, options.darkMode, options.title, options.lang,
         options.fontScale, undefined, options.toc, options.tocDepth,
         images.destinations, images.flat, images.lengths, ...fontBytes, weights,
-        ...(hasMetadata ? [undefined, options.profile, options.author]
+        ...(options.appearance !== undefined ? [undefined, options.profile, options.author, options.appearance]
+          : hasMetadata ? [undefined, options.profile, options.author]
           : options.profile === undefined ? [] : [undefined, options.profile]),
       ), 'application/epub+zip');
     },
@@ -812,7 +850,8 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
       return take(render(
         source(markdown), options.font, options.darkMode, options.fontScale, undefined,
         images.destinations, images.flat, images.lengths, ...fontBytes, weights,
-        ...(options.toc || options.tocDepth !== undefined ? [options.profile, options.toc, options.tocDepth]
+        ...(options.appearance !== undefined ? [options.profile, options.toc, options.tocDepth, options.appearance]
+          : options.toc || options.tocDepth !== undefined ? [options.profile, options.toc, options.tocDepth]
           : options.profile === undefined ? [] : [options.profile]),
       ), 'image/svg+xml');
     },
@@ -821,10 +860,11 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
       const args = pdfDocumentArgs(markdown);
       let result;
       try {
-        if (options.profile !== undefined || options.pdfA === '2b') {
+        if (options.appearance !== undefined || options.profile !== undefined || options.pdfA === '2b') {
           result = render(...args, ...pdfPageArgs(running),
             typography, options.pdfA ?? 'off', options.pdfAStrict ?? false,
-            ...(options.profile !== undefined ? [options.baselineGridPt, options.profile]
+            ...(options.appearance !== undefined ? [options.baselineGridPt, options.profile, options.appearance]
+              : options.profile !== undefined ? [options.baselineGridPt, options.profile]
               : options.baselineGridPt > 0 ? [options.baselineGridPt] : []));
         } else if (options.baselineGridPt > 0) {
           result = render(...args, ...pdfPageArgs(running),
@@ -857,6 +897,13 @@ export function bootNativeWorkspace(factory, createPreview) {
   const background = typeof createPreview === 'function';
   let pendingExport = null, pendingSettings = null;
   const exportError = (code, message) => Object.assign(new Error(message), {code});
+  function checkAppearance(result, settings) {
+    const field = result && typeof result === 'object'
+      ? Object.getOwnPropertyDescriptor(result, 'appearance') : undefined;
+    if ((field && !Object.hasOwn(field, 'value')) || field?.value !== settings.appearance) {
+      throw exportError('UNSUPPORTED_WASM_PACKAGE', 'Workspace worker did not acknowledge the requested appearance');
+    }
+  }
   function cancelExport() {
     const operation = pendingExport;
     if (!operation) return;
@@ -971,6 +1018,7 @@ export function bootNativeWorkspace(factory, createPreview) {
     }).then(result => {
       check();
       if (result === null) return renderer.imageAssets;
+      checkAppearance(result, options);
       const next = makeFrame(result.html), previousData = data.textContent;
       const nextData = savedData({images: transaction.images});
       const previousChildren = Array.from(preview.childNodes);
@@ -1075,6 +1123,7 @@ export function bootNativeWorkspace(factory, createPreview) {
       }).then(result => {
         check();
         if (result === null) return renderer.fontSlots;
+        checkAppearance(result, options);
         const next = makeFrame(result.html), previousData = data.textContent;
         const nextData = savedData({fonts: transaction.fonts});
         const previousChildren = Array.from(preview.childNodes);
@@ -1136,6 +1185,7 @@ export function bootNativeWorkspace(factory, createPreview) {
         return operation.worker.render(markdown, view, state);
       }).then(result => {
         check();
+        checkAppearance(result, transaction.settings);
         return publishSettings(transaction, result.html, preview, result.diagnostics, check, operation);
       }, error => {
         check();
@@ -1182,6 +1232,10 @@ export function bootNativeWorkspace(factory, createPreview) {
         return operation.worker.analyzeDocument(kind, markdown, {options, images});
       }).then(result => {
         check();
+        if (kind === 'layout') {
+          checkAppearance(result, options);
+          checkAppearance(result.report, options);
+        }
         return result;
       }, error => { check(); throw error; }).finally(() => {
         operation.worker?.dispose();
@@ -1232,6 +1286,7 @@ export function bootNativeWorkspace(factory, createPreview) {
         return operation.worker.exportDocument(format, markdown, {options, images});
       }).then(result => {
         if (!current()) throw exportError('EXPORT_CANCELLED', 'Document changed during export; export the current revision again');
+        checkAppearance(result, options);
         // Export findings travel with this result, not the preview diagnostic
         // slot. A late export must not overwrite a newer preview's findings.
         return result;
@@ -1294,6 +1349,7 @@ export function bootNativeWorkspace(factory, createPreview) {
         // Check editor state again *before* DOM publication, including edits
         // made without an input event and a source replacement/undo round trip.
         if (!current()) return false;
+        checkAppearance(result, options);
         replacePreview(result.html, preview);
         previewDiagnostics = result.diagnostics;
         return true;

@@ -17,6 +17,20 @@ cannot upgrade an old binary; the exporter rejects it with
 `wasm-bindgen --target web` output from that same build. A mismatched runtime
 fails visibly rather than silently falling back.
 
+Native `renderOfflineWorkspace` options accept `appearance: 'auto' | 'light' |
+'dark' | 'charcoal' | 'high-contrast-light' | 'high-contrast-dark'`. The saved
+renderer applies the preset to its preview, native publications and PDF layout
+verification; **Document settings → Document appearance** changes it through
+the existing cancellable preflight. Save HTML and reopening retain the palette.
+Fixed palettes override viewing light/dark controls, while `auto` uses the
+existing automatic policy. The selection is captured before initialization.
+Until the embedded native engine has rendered it, the one-shot helper replaces
+the lightweight shell preview with a pending notice and returns no applied
+appearance receipt. Unsupported native bindings fail explicitly when the
+workspace starts. The [reusable exporter](NATIVE_WORKSPACE.md) renders and checks
+the initial native preview before returning its completed file.
+The lightweight `renderInteractiveHtml` API does not accept appearance presets.
+
 ## Authoring profiles in lightweight saved documents
 
 The package's `renderInteractiveHtml` API accepts the same canonical grammar

@@ -4,7 +4,7 @@ import {bootNativeWorkspace, createNativeWorkspaceRenderer} from './interactive_
 import {createWorkspacePreviewWorker} from './interactive_preview.mjs';
 import {pdfPageGeometry} from './pdf_page.mjs';
 import {normalizePdfRunning} from './pdf_running.mjs';
-import {normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeMicrotype, normalizePdfArchival, normalizePdfTypography, validateBaselineGridFit} from './render_typography.mjs';
+import {normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeMicrotype, normalizePdfArchival, normalizePdfTypography, validateBaselineGridFit} from './render_typography.mjs';
 import {createNativePdfProof} from './native_pdf_proof.mjs';
 import {registerNativePdfProof} from './native_pdf_proof_ui.mjs';
 import {installNativeSourceProjectDownload} from './native_source_project_ui.mjs';
@@ -90,11 +90,16 @@ function captureRuntime(input) {
 }
 
 function captureOptions(input) {
-  const allowed = new Set(['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile',
+  const allowed = new Set(['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance',
     'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'toc', 'tocDepth',
     'pdfImages', 'fontAssets', 'allowRawHtml', 'page', 'typography', 'optimalPagination',
     'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt', 'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'running']);
   record(input, 'workspace options');
+  const palette = Object.getOwnPropertyDescriptor(input, 'appearance');
+  if ((palette && !Object.hasOwn(palette, 'value')) || (!palette && 'appearance' in input)) {
+    throw Object.assign(new TypeError('appearance must be an own data property'), {code: 'INVALID_OPTIONS'});
+  }
+  const appearance = normalizeAppearance(palette?.value);
   for (const key of Object.keys(input)) if (!allowed.has(key)) {
     throw new TypeError(`Unsupported native workspace option: ${key}`);
   }
@@ -171,6 +176,7 @@ function captureOptions(input) {
     options: {font, darkMode, fontScale, title, author, lang, metadataEpochSeconds,
       pageNumbers, codeLineNumbers, toc, tocDepth, ...pdfSettings,
       ...(profile === undefined ? {} : {profile}),
+      ...(appearance === undefined ? {} : {appearance}),
       ...(geometry.length ? {pageGeometry: Array.from(geometry)} : {})},
     // All admission has finished. Serialize exact views now, never caller buffers
     // or remote URLs. Stable font-slot order avoids incidental input-order drift.

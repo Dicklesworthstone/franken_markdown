@@ -9,6 +9,29 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
     throw new RangeError('Preview timeout must be 1..120000 milliseconds');
   }
   const error = (code, message) => Object.assign(new Error(message), {code});
+  const optionSnapshots = new WeakMap();
+  function captureOptions(options) {
+    const field = Object.getOwnPropertyDescriptor(options, 'appearance');
+    if ((field && !Object.hasOwn(field, 'value')) || (!field && 'appearance' in options)
+        || (field?.value !== undefined && !['auto', 'light', 'dark', 'charcoal',
+          'high-contrast-light', 'high-contrast-dark'].includes(field.value))) {
+      throw error('PREVIEW_OPTIONS', 'Invalid data-valued appearance preset');
+    }
+    // Workspace commits already own frozen settings. Capture absence too: a
+    // host adding a palette during startup cannot change this request. Reuse
+    // unchanged shallow snapshots to keep the worker's resource cache intact.
+    if (Object.isFrozen(options)) return options;
+    const fields = Object.getOwnPropertyDescriptors(options), keys = Reflect.ownKeys(fields);
+    if (keys.some(key => !Object.hasOwn(fields[key], 'value'))) {
+      throw error('PREVIEW_OPTIONS', 'Background settings must contain data properties');
+    }
+    const previous = optionSnapshots.get(options);
+    if (previous && Reflect.ownKeys(previous).length === keys.length
+        && keys.every(key => Object.hasOwn(previous, key) && Object.is(previous[key], fields[key].value))) return previous;
+    const snapshot = Object.freeze(Object.fromEntries(keys.map(key => [key, fields[key].value])));
+    optionSnapshots.set(options, snapshot);
+    return snapshot;
+  }
   function paginationReason(value) {
     const reasons = {PAGINATION_INFEASIBLE: 'infeasible', PAGINATION_BUDGET_EXCEEDED: 'budget_exceeded',
       PAGINATION_INVALID_INPUT: 'invalid_input', PAGINATION_COST_OVERFLOW: 'cost_overflow', PAGINATION_INVALID_PLAN: 'invalid_plan'};
@@ -82,7 +105,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
   }
   // Serialized into the worker too. Bound bytes before decoding/JSON parsing;
   // report strings stay data, and additive native fields survive JSON download.
-  function validateReport(bytes, kind, sourceLength, profile) {
+  function validateReport(bytes, kind, sourceLength, profile, appearance) {
     const invalid = () => { throw new Error('Invalid native document analysis report'); };
     if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 8 * 1024 * 1024
         || !(bytes.buffer instanceof ArrayBuffer)) invalid();
@@ -116,6 +139,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
       if (kind === 'layout') {
         const count = value => Number.isSafeInteger(value) && value >= 0;
         if ((Object.hasOwn(report, 'profile') && report.profile !== profile)
+            || report.appearance !== appearance
             || !count(report.page_count) || !Array.isArray(report.pages) || report.pages.length !== report.page_count
             || report.verdict !== (report.findings.length ? 'findings' : 'clean')
             || typeof report.digest !== 'string' || !/^fnv1a64:[0-9a-f]{16}$/.test(report.digest)
@@ -172,6 +196,10 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
             const staged = makeRenderer(bindings, next);
             renderer = staged; data = next;
           }
+          const appearance = data.options.appearance;
+          if (renderer.settings?.appearance !== appearance) throw Object.assign(
+            new Error('Workspace renderer did not retain the requested appearance'), {code: 'UNSUPPORTED_WASM_PACKAGE'});
+          const palette = appearance === undefined ? {} : {appearance};
           if (request.type === 'analyze') {
             if (!['stats', 'accessibility', 'layout'].includes(request.kind)) throw new Error('Unsupported analysis kind');
             if (typeof renderer.analyze !== 'function') throw Object.assign(
@@ -179,9 +207,9 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
             const json = renderer.analyze(request.kind, request.markdown);
             if (typeof json !== 'string' || json.length > 8 * 1024 * 1024) throw new Error('Oversized native analysis report');
             const bytes = new TextEncoder().encode(json);
-            validateReport(bytes, request.kind, undefined, data.options.profile);
+            validateReport(bytes, request.kind, undefined, data.options.profile, appearance);
             self.postMessage({type: 'result', id, kind: request.kind, bytes,
-              ...(request.kind === 'layout' ? {profile: data.options.profile} : {}),
+              ...(request.kind === 'layout' ? {profile: data.options.profile, ...palette} : {}),
               mimeType: 'application/json'}, [bytes.buffer]);
           } else if (request.type === 'export') {
             const format = request.format;
@@ -219,6 +247,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
               throw new Error('Export diagnostics exceed their byte limit');
             }
             self.postMessage({type: 'result', id, format, bytes,
+              ...palette,
               mimeType: exportTypes[format],
               diagnostics: JSON.parse(json)}, [bytes.buffer]);
           } else {
@@ -227,7 +256,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
               throw new Error('Invalid or oversized preview HTML');
             }
             // The result owns ordinary data, not a borrowed native result handle.
-            self.postMessage({type: 'result', id, html, diagnostics: renderer.diagnostics});
+            self.postMessage({type: 'result', id, html, ...palette, diagnostics: renderer.diagnostics});
           }
         } else throw new Error('Invalid preview worker request');
       } catch (err) { report(id, err); }
@@ -305,7 +334,8 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
       started = true; clearTimeout(timer); timer = null; revoke(); dispatch(); return;
     }
     if (result?.type === 'error' && !started) {
-      stop(error('PREVIEW_START_FAILED', String(result.message).slice(0, 2048))); return;
+      stop(error(result.code === 'UNSUPPORTED_WASM_PACKAGE' ? result.code : 'PREVIEW_START_FAILED',
+        String(result.message).slice(0, 2048))); return;
     }
     if (!started || !active || result?.id !== active.id || !['result', 'error'].includes(result?.type)) {
       stop(error('PREVIEW_PROTOCOL', 'Unexpected background preview response')); return;
@@ -335,15 +365,20 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
         if (job.kind) {
           if (result.kind !== job.kind || result.mimeType !== 'application/json'
               || (job.kind === 'layout' && result.profile !== job.options.profile)
+              || (job.kind === 'layout' && result.appearance !== job.options.appearance)
               || !(result.bytes instanceof Uint8Array) || !(result.bytes.buffer instanceof ArrayBuffer)
               || result.bytes.byteOffset !== 0 || result.bytes.byteLength !== result.bytes.buffer.byteLength) {
             throw error('ANALYSIS_PROTOCOL', 'Invalid background analysis result');
           }
           let report;
-          try { report = validateReport(result.bytes, job.kind, job.sourceLength, job.options.profile); }
+          try { report = validateReport(result.bytes, job.kind, job.sourceLength, job.options.profile, job.options.appearance); }
           catch { throw error('ANALYSIS_PROTOCOL', 'Invalid background analysis report'); }
-          settle(job, {kind: job.kind, mimeType: 'application/json', bytes: result.bytes, report});
+          settle(job, {kind: job.kind, mimeType: 'application/json', bytes: result.bytes, report,
+            ...(job.kind !== 'layout' || result.appearance === undefined ? {} : {appearance: result.appearance})});
           dispatch(); return;
+        }
+        if (result.appearance !== job.options.appearance) {
+          throw error(job.format ? 'EXPORT_PROTOCOL' : 'PREVIEW_PROTOCOL', 'Background result has a different appearance preset');
         }
         if (job.format) {
           const mime = exportTypes[job.format];
@@ -369,8 +404,9 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
           length += item.message.length;
           if (length > 1024 * 1024) throw error('PREVIEW_LIMIT', 'Preview diagnostics exceed their limit');
         }
+        const palette = result.appearance === undefined ? {} : {appearance: result.appearance};
         settle(job, job.format ? {format: job.format, bytes: result.bytes, mimeType: result.mimeType,
-          diagnostics: result.diagnostics} : {html: result.html, diagnostics: result.diagnostics});
+          ...palette, diagnostics: result.diagnostics} : {html: result.html, ...palette, diagnostics: result.diagnostics});
       } catch (err) { settle(job, null, err); stop(err); return; }
     }
     dispatch();
@@ -423,8 +459,9 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
           // Admit before superseding a valid request. Resource records are private
           // committed immutable snapshots supplied by the owning workspace.
           const view = {scale: display.scale, theme: display.theme};
+          const options = captureOptions(state.options);
           settle(active, null, superseded()); settle(queued, null, superseded());
-          queued = {id: ++sequence, markdown, display: view, options: state.options, images: state.images, resolve, reject, settled: false};
+          queued = {id: ++sequence, markdown, display: view, options, images: state.images, resolve, reject, settled: false};
           start(); dispatch();
         } catch (err) { reject(err); }
       });
@@ -440,7 +477,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
           }
           text(markdown, 32 * MiB, 'Workspace source');
           if (active || queued) throw error('EXPORT_BUSY', 'A document operation is already running');
-          queued = {id: ++sequence, format, markdown, options: state.options, images: state.images,
+          queued = {id: ++sequence, format, markdown, options: captureOptions(state.options), images: state.images,
             resolve, reject, settled: false};
           start(); dispatch();
         } catch (err) { reject(exportError(err)); }
@@ -457,7 +494,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
           }
           const sourceLength = text(markdown, 32 * MiB, 'Workspace source');
           if (active || queued) throw error('ANALYSIS_BUSY', 'A document operation is already running');
-          queued = {id: ++sequence, kind, markdown, sourceLength, options: state.options, images: state.images,
+          queued = {id: ++sequence, kind, markdown, sourceLength, options: captureOptions(state.options), images: state.images,
             resolve, reject, settled: false};
           start(); dispatch();
         } catch (err) { reject(analysisError(err)); }

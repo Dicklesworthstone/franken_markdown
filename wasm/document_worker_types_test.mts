@@ -64,8 +64,10 @@ await renderer.publish("Term\n: Definition", [
 ]);
 // @ts-expect-error Authoring profiles use canonical explicit names.
 await renderer.renderPdf("Term\n: Definition", { profile: "gfm" });
-// @ts-expect-error Lightweight interactive editing does not retain dialect settings.
+// Matching lightweight editing bindings retain the explicitly selected dialect.
 await renderer.renderInteractiveHtml("Term\n: Definition", { profile: "gfm-plus" });
+// @ts-expect-error Lightweight workspaces have no retained palette; use ./interactive.
+await renderer.renderInteractiveHtml("# Source", { appearance: "charcoal" });
 // @ts-expect-error Native PDF keeps its own font subsetting policy.
 await renderer.renderPdf("# PDF", { fontEmbedding: "full" });
 // @ts-expect-error Font policies are explicit.

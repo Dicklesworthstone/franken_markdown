@@ -118,6 +118,8 @@ export function createNativeWorkspacePublisher(dependencies) {
     }
     const opts = payload.options;
     const renderer = createNativeWorkspaceRenderer(engine, payload);
+    if (renderer.settings?.appearance !== opts.appearance) throw Object.assign(
+      new Error('Native workspace renderer did not retain the requested appearance'), {code: 'UNSUPPORTED_WASM_PACKAGE'});
     const shell = takeShell(engine.renderInteractiveHtmlConfigured(markdown,
       opts.font, opts.darkMode, opts.title, opts.lang, opts.fontScale));
     const preview = renderer.html(markdown);
@@ -131,6 +133,7 @@ export function createNativeWorkspacePublisher(dependencies) {
       ? [...shell.diagnostics, ...renderer.diagnostics] : [...renderer.diagnostics];
     return Object.freeze({format: 'interactive-html', mimeType: 'text/html;charset=utf-8',
       extension: 'html', sourceLength, bytes, diagnostics,
+      ...(opts.appearance === undefined ? {} : {appearance: opts.appearance}),
       text: () => new TextDecoder('utf-8', {fatal: true}).decode(bytes),
       blob: () => new Blob([bytes], {type: 'text/html;charset=utf-8'}), filename});
   }

@@ -102,7 +102,7 @@ import {
 
 const source = await readFile('./article.md', 'utf8');
 const project = createNativeSourceProject(source, {
-  title: 'Article', author: 'Author', font: 'serif', fontScale: 1.125,
+  title: 'Article', author: 'Author', font: 'serif', fontScale: 1.125, appearance: 'high-contrast-light',
   metadataEpochSeconds: 0, toc: true, tocDepth: 3, pageNumbers: true,
   page: {size: 'a4', margins: 36},
   running: {header: {left: '{chapter}', right: '{section}'},
@@ -133,6 +133,11 @@ It is synchronous and returns `bytes`, `sourceLength`, `text()`, `blob()` and
 Unsupported switches, such as custom CSS and raw-HTML passthrough, fail rather
 than silently disappearing from the project. Source-project output is data,
 not a new native rendering format or an extension of `FmdOutputFormat`.
+
+An explicit `appearance` preset, including `auto`, is retained as document data.
+Omission remains omitted. Reading or saving the palette does not initialize a
+renderer or grant access to resources; opening it in a workspace requires
+matching appearance-aware bindings before a native preview can be published.
 
 `readNativeSourceProject(input)` accepts JSON text, an ArrayBuffer or an exact
 byte view. It returns `{source, options}`. Options, image/font arrays and binary

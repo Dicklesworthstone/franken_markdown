@@ -32,10 +32,10 @@ new FlowReaderView(container).render(doc);
 void [old, current, count];
 // @ts-expect-error raw wire ancestry is optional, not nullable
 const invalid: FlowReadingNode = { ...old, listPath: null };
-// @ts-expect-error ordinals never pass through JavaScript Number
 const rounded: FlowReadingListItem = {
   listId: "1",
   ordered: true,
+  // @ts-expect-error ordinals never pass through JavaScript Number
   start: 9007199254740993,
   itemIndex: 0,
   task: null,

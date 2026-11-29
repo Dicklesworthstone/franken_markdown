@@ -605,7 +605,8 @@ function fmdWorkspaceDiagramAssets(doc) {
         <label>Markdown dialect<select name="profile"><option value="">Default (GFM Plus)</option><option value="commonmark-gfm">CommonMark + GFM</option><option value="gfm-plus">GFM Plus</option></select></label>
         <label>Body font<select name="font"><option value="sans">Sans serif</option><option value="serif">Serif</option></select></label>
         <label>Type scale (0.5–3)<input name="fontScale" type="number" min="0.5" max="3" step="any" required></label>
-        <label>Document color mode<select name="darkMode"><option value="auto">Automatic</option><option value="disabled">Light</option></select></label>
+        <label>Automatic appearance behavior<select name="darkMode"><option value="auto">Follow viewing preference</option><option value="disabled">Use light in automatic mode</option></select></label>
+        <label>Document appearance<select name="appearance"><option value="">Renderer default</option><option value="auto">Automatic</option><option value="light">Light</option><option value="dark">Dark</option><option value="charcoal">Charcoal</option><option value="high-contrast-light">High contrast light</option><option value="high-contrast-dark">High contrast dark</option></select></label>
         <label>TOC depth<input name="tocDepth" type="number" min="1" max="6" step="1" required></label>
         <label><input name="toc" type="checkbox"> Table of contents</label>
         <label><input name="pageNumbers" type="checkbox"> PDF page numbers</label>
@@ -680,7 +681,7 @@ function fmdWorkspaceDiagramAssets(doc) {
     const field = name => form.elements.namedItem(name);
     const flags = ['toc', 'pageNumbers', 'codeLineNumbers', 'footnoteBacklinks', 'splitFootnotes'];
     const numbers = ['fontScale', 'tocDepth'];
-    const texts = ['font', 'darkMode', 'title', 'author', 'lang', 'profile'];
+    const texts = ['font', 'darkMode', 'title', 'author', 'lang', 'profile', 'appearance'];
     const settingsFields = [...flags, ...numbers, ...texts];
     const typographyFlags = ['homogeneous', 'antiriver', 'pareto', 'themeSpacing'];
     const typographyNumbers = ['lineHeight', 'tableCellPaddingXEm', 'tableCellPaddingYEm'];
@@ -840,7 +841,7 @@ function fmdWorkspaceDiagramAssets(doc) {
         // even when an input normalizes newlines; omitted values stay omitted.
         for (const name of settingsFields) if (raw(name) !== initial[name]) {
           patch[name] = flags.includes(name) ? raw(name) : numbers.includes(name) ? field(name).valueAsNumber
-            : ['title', 'author', 'lang', 'profile'].includes(name) && raw(name) === '' ? undefined : raw(name);
+            : ['title', 'author', 'lang', 'profile', 'appearance'].includes(name) && raw(name) === '' ? undefined : raw(name);
         }
         for (const name of typographyFlags) if (raw(name) !== initial[name]) {
           // Keep unedited and omitted nested switches exactly as saved. The

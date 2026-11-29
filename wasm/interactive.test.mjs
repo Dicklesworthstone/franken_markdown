@@ -82,6 +82,32 @@ test('one-shot dialect admission rejects aliases and invalid values before sourc
   }
 });
 
+test('one-shot palette is captured before startup and never leaves an unrelated shell preview', async () => {
+  for (const appearance of ['auto', 'light', 'dark', 'charcoal', 'high-contrast-light', 'high-contrast-dark']) {
+    reset(); let release;
+    state.gate = new Promise(resolve => {release = resolve;});
+    const options = {appearance}, pending = renderOfflineWorkspace('# Palette', runtime(), options);
+    options.appearance = 'light'; release();
+    const result = await pending, saved = payload(result);
+    assert.equal(saved.options.appearance, appearance);
+    assert.doesNotMatch(result.text(), />Legacy shell preview<\/div>/);
+    assert.match(result.text(), /Preview pending: the selected document appearance/);
+    assert.deepEqual(result.diagnostics, []);
+    assert.equal(Object.hasOwn(result, 'appearance'), false, 'packaging alone does not claim native rendering');
+    const f = profileBindings();
+    assert.throws(() => createNativeWorkspaceRenderer(f.bindings, saved), {code: 'UNSUPPORTED_WASM_PACKAGE'});
+  }
+});
+
+test('one-shot invalid, inherited and accessor palettes fail before source or resource reads', async () => {
+  for (const options of [{appearance: null}, {appearance: 'Dark'}, {appearance: false},
+    Object.create({appearance: 'dark'}), {get appearance() {assert.fail('palette accessor invoked');}}]) {
+    reset(); const unread = () => {assert.fail('input read before palette admission');};
+    await assert.rejects(renderOfflineWorkspace({toString: unread}, {get wasm() {unread();}}, options), {code: 'INVALID_OPTIONS'});
+    assert.equal(state.calls.length, 0);
+  }
+});
+
 for (const profile of ['commonmark-gfm', 'gfm-plus']) {
   test(`one-shot ${profile} is captured once before init and survives saved renderer dispatch`, async () => {
     reset(); let release, reads = 0, selected = profile;

@@ -38,7 +38,8 @@ function field(tag, attributes) {
   };
   return result;
 }
-function setup(options = {}, {async = false, old = false, profiledHtml = true, profiledPdf = true} = {}) {
+function setup(options = {}, {async = false, old = false, profiledHtml = true, profiledPdf = true,
+  appearanceHtml = true, appearancePdf = true} = {}) {
   const source = '# Current source', calls = [], htmlCalls = [], patches = [], jobs = [];
   function renderHtml(name, args) {
     htmlCalls.push({name, args, committed: renderer.settings});
@@ -50,10 +51,16 @@ function setup(options = {}, {async = false, old = false, profiledHtml = true, p
     const render = (...args) => renderHtml('renderHtmlConfiguredProfiled', args);
     Object.defineProperty(render, 'length', {value: 22}); bindings.renderHtmlConfiguredProfiled = render;
   }
+  if (appearanceHtml) {
+    const render = (...args) => renderHtml('renderHtmlConfiguredAppearance', args);
+    Object.defineProperty(render, 'length', {value: 24}); bindings.renderHtmlConfiguredAppearance = render;
+  }
   for (const [name, arity] of [['renderPdfConfiguredMulti', 28], ['renderPdfConfiguredPage', 29],
-    ['renderPdfConfiguredRunning', 33], ['renderPdfConfiguredRunningImages', 36], ['renderPdfConfiguredGrid', 37], ['renderPdfConfiguredProfiled', 40]]) {
+    ['renderPdfConfiguredRunning', 33], ['renderPdfConfiguredRunningImages', 36], ['renderPdfConfiguredGrid', 37],
+    ['renderPdfConfiguredProfiled', 40], ['renderPdfConfiguredAppearance', 41]]) {
     if (old && name.includes('Running')) continue;
     if (!profiledPdf && name === 'renderPdfConfiguredProfiled') continue;
+    if (!appearancePdf && name === 'renderPdfConfiguredAppearance') continue;
     const render = (...args) => {
       calls.push({name, args}); const bytes = new TextEncoder().encode('%PDF-ADAPTER');
       return {bytes, mimeType: 'application/pdf', diagnosticsJson: () => '[]', free() {}};
@@ -155,6 +162,49 @@ test('running settings controls preserve defaults and exact unedited templates',
     if (options.running) assert.equal(f.renderer.settings.running.header.left, 'Line one\r\nLine two');
     else assert.equal(Object.hasOwn(f.renderer.settings, 'running'), false);
   }
+});
+
+test('appearance controls preserve omission and apply, reopen and clear every canonical palette', () => {
+  const f = setup(); f.open();
+  assert.equal(f.field('appearance').value, '');
+  f.apply(); assert.equal(f.patches.length, 0);
+  for (const appearance of ['auto', 'light', 'dark', 'charcoal', 'high-contrast-light', 'high-contrast-dark']) {
+    f.open(); f.edit('appearance', appearance); f.apply();
+    assert.equal(f.dialog.open, false); assert.equal(f.renderer.settings.appearance, appearance);
+    assert.equal(f.htmlCalls.at(-1).name, 'renderHtmlConfiguredAppearance');
+    assert.equal(f.htmlCalls.at(-1).args[23], appearance);
+    f.renderer.pdf('# Current'); assert.equal(f.calls.at(-1).args[40], appearance);
+    f.open(); assert.equal(f.field('appearance').value, appearance);
+    const before = f.renderer.settings; f.apply(); assert.equal(f.renderer.settings, before);
+  }
+  f.open(); f.edit('appearance', ''); f.apply();
+  assert.equal(Object.hasOwn(f.renderer.settings, 'appearance'), false);
+  assert.equal(f.htmlCalls.at(-1).name, 'renderHtmlConfiguredAdvanced');
+});
+
+test('unsupported and invalid appearance drafts preserve committed document settings', () => {
+  for (const bindings of [{appearanceHtml: false}, {appearancePdf: false}]) {
+    const f = setup({}, bindings), before = f.renderer.settings;
+    f.open(); f.edit('appearance', 'charcoal'); f.apply();
+    assert.equal(f.renderer.settings, before); assert.equal(f.dialog.open, true);
+    assert.match(f.status, /appearance.*matching WASM bindings/);
+    f.edit('appearance', ''); f.apply(); assert.equal(f.dialog.open, false);
+  }
+  const f = setup(), before = f.renderer.settings;
+  f.open(); f.edit('appearance', 'sepia'); f.apply();
+  assert.equal(f.renderer.settings, before); assert.match(f.status, /Invalid appearance preset/);
+});
+
+test('changing an appearance draft cancels old asynchronous preflight before publication', async () => {
+  const f = setup({}, {async: true}), before = f.renderer.settings;
+  f.open(); f.edit('appearance', 'charcoal'); f.apply();
+  const older = f.jobs[0];
+  f.edit('appearance', 'high-contrast-light'); f.finish(older);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(older.cancelled, true); assert.equal(f.renderer.settings, before);
+  f.apply(); f.finish(); await Promise.resolve(); await Promise.resolve();
+  assert.equal(f.renderer.settings.appearance, 'high-contrast-light');
+  assert.equal(f.htmlCalls.at(-1).args[23], 'high-contrast-light');
 });
 
 test('long-document settings reach native PDF and preserve saved state on reopen', () => {

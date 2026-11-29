@@ -922,10 +922,10 @@ function epubTextBytes(text, maximum, label) {
 }
 
 export async function renderInteractiveHtml(markdown, options = {}) {
-  rejectUnsupportedAppearance(options, "Interactive HTML does not yet retain appearance presets across edits; use renderHtml for a fixed publication");
   if (typeof wasmBindings.renderInteractiveHtmlConfiguredAdvanced !== "function"
       && typeof wasmBindings.renderInteractiveHtmlConfiguredProfiled !== "function")
     requireBrowserBinding("renderInteractiveHtmlConfigured", "wasm-workspace");
+  rejectUnsupportedAppearance(options, "Interactive HTML does not yet retain appearance presets across edits; use renderHtml for a fixed publication");
   const prepared = interactiveHtmlArguments(markdown, options);
   let render = requireBrowserBinding(prepared.profile !== undefined
     ? "renderInteractiveHtmlConfiguredProfiled" : prepared.advanced

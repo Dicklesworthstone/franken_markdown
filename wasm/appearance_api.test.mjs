@@ -15,6 +15,7 @@ const routes = [
   ["renderSvg", "svg", "renderSvgConfiguredAppearance", 18, "renderSvgConfiguredResources", 14],
   ["renderEpub", "epub", "renderEpubConfiguredAppearance", 22, "renderEpubConfiguredAdvanced", 18],
   ["verifyPdf", "pdf-verification", "verifyPdfConfiguredAppearance", 39, "verifyPdfConfigured", 38],
+  ["renderInteractiveHtml", "interactive-html", "renderInteractiveHtmlConfiguredAppearance", 22, "renderInteractiveHtmlConfigured", 6],
 ];
 const report = () => ({ schema_version: "1", target: "pdf", verdict: "clean", page_count: 0,
   digest: "fnv1a64:0123456789abcdef", anchors: { resolved: 0, unresolved: [] }, findings: [], pages: [] });
@@ -30,8 +31,9 @@ async function fixture({ missing = false, short = false, hold } = {}) {
     const fn = (...args) => {
       calls.push({ name, args });
       if (format === "pdf-verification") return JSON.stringify(report());
-      return { format, extension: format,
-        mimeType: { html: "text/html; charset=utf-8", pdf: "application/pdf", svg: "image/svg+xml", epub: "application/epub+zip" }[format],
+      return { format, extension: format === "interactive-html" ? "html" : format,
+        mimeType: { html: "text/html; charset=utf-8", pdf: "application/pdf", svg: "image/svg+xml", epub: "application/epub+zip",
+          "interactive-html": "text/html; charset=utf-8" }[format],
         sourceLength: utf8(args[0]).length, bytes: utf8(name), diagnosticsJson: () => "[]", free() {} };
     };
     return Object.defineProperty(fn, "length", { value: count });
@@ -45,6 +47,9 @@ async function fixture({ missing = false, short = false, hold } = {}) {
     ["renderSvgConfigured", "svg", 5], ["renderSvgConfiguredResources", "svg", 14],
     ["renderEpubConfigured", "epub", 6], ["renderEpubConfiguredAdvanced", "epub", 19],
     ["verifyPdfConfigured", "pdf-verification", 38],
+    ["renderInteractiveHtmlConfigured", "interactive-html", 6],
+    ["renderInteractiveHtmlConfiguredAdvanced", "interactive-html", 20],
+    ["renderInteractiveHtmlConfiguredProfiled", "interactive-html", 21],
   ]) bindings[name] = render(name, format, count);
   if (!missing) for (const [, format, name, count] of routes)
     bindings[name] = render(name, format, count - Number(short));
@@ -165,9 +170,9 @@ test("PDF appearance retains paper, running bands, typography, grid and archival
   assert.deepEqual(f.calls.at(-1).args.slice(36), [12, "commonmark-gfm", "high-contrast-light"]);
 });
 
-test("interactive and legacy root book entry points reject explicit unsupported palettes", async () => {
+test("legacy root book entry points reject explicit unsupported palettes", async () => {
   const f = await fixture();
-  for (const method of ["renderInteractiveHtml", "renderBookPdf", "renderBookSite"])
+  for (const method of ["renderBookPdf", "renderBookSite"])
     await assert.rejects(f.api[method]([], { appearance: "auto" }), { code: "UNSUPPORTED_WASM_PACKAGE" });
   assert.equal(f.inits, 0); assert.equal(f.calls.length, 0);
 });

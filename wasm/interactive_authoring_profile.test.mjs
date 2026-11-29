@@ -16,7 +16,7 @@ const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve()
 const extensions = 'Term\n: Definition with **emphasis**\n\n<!-- pagebreak -->\n\nAfter';
 const explicit = profile => JSON.stringify({version: 1, profile});
 
-function fixture({source = '# Original\r\n', profile, profileText, profileType = 'application/json', diagramText,
+function fixture({source = '# Original\r\n', profile, profileText, profileType = 'application/json', diagramText, presentationText,
   duplicate = false, styled = false, native = false, nativePayload = false, initial = '<h1>Native original</h1>'} = {}) {
   const downloads = [], blobs = new Map(), timers = new Map(), calls = [], copies = [];
   const doc = new EventTarget(), win = new EventTarget();
@@ -114,7 +114,7 @@ function fixture({source = '# Original\r\n', profile, profileText, profileType =
   if (diagramText !== undefined) data('fmd-diagram-assets', diagramText);
   data('fmd-image-assets', JSON.stringify([['chart.png', 'data:image/png;base64,AQID']]));
   if (nativePayload) data('fmd-native-runtime', '{"version":1,"options":{"profile":"commonmark-gfm"}}');
-  if (styled) data('fmd-presentation', JSON.stringify({version: 1, css: 'body {color:purple}', title: 'Profile',
+  if (styled) data('fmd-presentation', presentationText ?? JSON.stringify({version: 1, css: 'body {color:purple}', title: 'Profile',
     lang: 'en', toc: false, tocDepth: 6}));
   const app = body.appendChild(new Element('div', 'fmd-app-body')); app.classList.add('view-split');
   const pane = app.appendChild(new Element('div', 'editor-pane'));
@@ -166,8 +166,69 @@ function savedState(html) {
   // may contain lookalike scripts and must not be promoted into app metadata.
   const owned = html.slice(0, html.indexOf('<div id="fmd-app-body">'));
   const read = id => owned.match(new RegExp('<script id="' + id + '" type="application/json">([\\s\\S]*?)</script>'))?.[1];
-  return {source: JSON.parse(read('fmd-raw-source')), profileText: read('fmd-authoring-profile'), diagramText: read('fmd-diagram-assets')};
+  return {source: JSON.parse(read('fmd-raw-source')), profileText: read('fmd-authoring-profile'),
+    diagramText: read('fmd-diagram-assets'), presentationText: read('fmd-presentation')};
 }
+
+for (const appearance of ['light', 'dark', 'charcoal', 'high-contrast-light', 'high-contrast-dark']) {
+  test('fixed ' + appearance + ' presentation survives reader themes, edits, save/reopen and printing', async () => {
+    // The native stylesheet is an explicit fixture. The shipped parser,
+    // presentation adapter and controller execute unchanged here.
+    const css = 'body {color:purple}\n@media (prefers-color-scheme: dark){body {color:orange}}';
+    const presentationText = JSON.stringify({version: 1, css, appearance, title: 'Palette', lang: 'fr', toc: true, tocDepth: 2});
+    const f = fixture({source: '\ufeff# Original é😀\r\n', profile: 'commonmark-gfm', styled: true, presentationText});
+    f.click('save-markdown'); assert.equal(await f.saved(), '\ufeff# Original é😀\r\n');
+    f.click('theme-toggle'); // Reader chrome is dark.
+    f.edit(extensions + '\n\n# Edited');
+    assert.match(f.rendered(), /@media \(prefers-color-scheme: dark\)/);
+    assert.equal(f.rendered().includes('@media all'), false);
+    assert.equal(f.rendered().includes('<dl>'), false);
+    assert.match(f.rendered(), /<nav class="toc">[\s\S]*href="#edited"/);
+    f.click('save-html');
+    const state = savedState(await f.saved());
+    assert.equal(state.presentationText, presentationText);
+    assert.equal(JSON.parse(state.presentationText).appearance, appearance);
+    assert.equal(state.profileText, explicit('commonmark-gfm'));
+    const reopened = fixture({...state, styled: true});
+    reopened.click('theme-toggle'); reopened.click('theme-toggle'); // Reader chrome is light.
+    reopened.edit(state.source + '\n\nAfter reopen');
+    assert.match(reopened.rendered(), /After reopen/);
+    assert.equal(reopened.rendered().includes('@media not all'), false);
+    reopened.click('export-pdf'); await flush();
+    assert.equal(reopened.calls.length, 1); assert.equal(reopened.calls[0][0], 'styled-print');
+    assert.match(reopened.calls[0][1], /@media \(prefers-color-scheme: dark\)/);
+    assert.match(reopened.calls[0][1], /After reopen/);
+    assert.equal(reopened.calls[0][1].includes('<dl>'), false);
+    reopened.click('save-html');
+    assert.equal(savedState(await reopened.saved()).presentationText, presentationText);
+  });
+}
+
+for (const appearance of [undefined, 'auto']) {
+  test((appearance ?? 'legacy') + ' styled documents retain reader dark/light preference across reopening', async () => {
+    const presentationText = JSON.stringify({version: 1, css: '@media (prefers-color-scheme: dark){body {color:white}}',
+      title: 'Automatic', lang: 'en', toc: false, tocDepth: 6, ...(appearance === undefined ? {} : {appearance})});
+    const f = fixture({styled: true, presentationText});
+    f.click('theme-toggle'); f.edit('# Dark reader');
+    assert.match(f.rendered(), /@media all/);
+    f.click('theme-toggle'); f.edit('# Light reader');
+    assert.match(f.rendered(), /@media not all/);
+    f.click('save-html');
+    const reopened = fixture({...savedState(await f.saved()), styled: true});
+    reopened.click('theme-toggle'); reopened.edit('# Reopened dark reader');
+    assert.match(reopened.rendered(), /@media all/);
+    reopened.click('export-pdf'); await flush();
+    assert.match(reopened.calls[0][1], /@media all/);
+  });
+}
+
+test('styled presentation rejects unknown saved palette names without coercion', () => {
+  const context = {};
+  vm.runInNewContext(presentation.slice(0, presentation.indexOf('\n(function()')), context);
+  const config = {version: 1, css: '', title: '', lang: 'en', toc: false, tocDepth: 6};
+  for (const appearance of [null, '', 'Dark', ' dark ', 'sepia', true, {toString() {assert.fail('coercion');}}])
+    assert.throws(() => context.fmdCreateStyledPresentation({...config, appearance}), /Invalid saved document presentation/);
+});
 
 for (const styled of [false, true]) {
   for (const profile of ['commonmark-gfm', 'gfm-plus', undefined]) {

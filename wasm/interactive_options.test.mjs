@@ -5,7 +5,7 @@ import {test} from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {SourceTextModule, SyntheticModule} from 'node:vm';
 const source = await readFile(new URL('./franken_markdown.js', import.meta.url), 'utf8');
-async function fixture({advanced = true, profiled = true, legacy = true, metadata, gate, failure} = {}) {
+async function fixture({advanced = true, profiled = true, appearance = false, legacy = true, metadata, gate, failure} = {}) {
   const calls = []; let inits = 0, frees = 0;
   function output(args) {
     if (failure) throw failure;
@@ -18,6 +18,11 @@ async function fixture({advanced = true, profiled = true, legacy = true, metadat
     accessibilityAudit() {}, documentStats() {}, searchIndex() {}, semanticDiff() {}, renderSemanticDiffHtml() {}};
   if (legacy) bindings.renderInteractiveHtmlConfigured = (...args) => {calls.push({kind: 'legacy', args}); return output(args);};
   if (metadata) bindings.sourceMetadata = metadata;
+  if (appearance) {
+    const render = (...args) => {calls.push({kind: 'appearance', args}); return output(args);};
+    Object.defineProperty(render, 'length', {value: typeof appearance === 'number' ? appearance : 22});
+    bindings.renderInteractiveHtmlConfiguredAppearance = render;
+  }
   if (profiled) {
     const render = (...args) => {calls.push({kind: 'profiled', args}); return output(args);};
     Object.defineProperty(render, 'length', {value: typeof profiled === 'number' ? profiled : 21});
@@ -247,4 +252,69 @@ test('packages without any interactive export refuse before even inspecting opti
   const options = new Proxy({}, {get: unread, ownKeys: unread, getPrototypeOf: unread, getOwnPropertyDescriptor: unread});
   await assert.rejects(f.api.renderInteractiveHtml({toString: unread}, options), {code: 'UNSUPPORTED_WASM_PACKAGE'});
   assert.equal(reads, 0); assert.equal(f.inits, 0); assert.equal(f.calls.length, 0);
+});
+
+test('one appearance binding carries both dialects, inherited metadata and owned resources without legacy exports', async () => {
+  let release; const gate = new Promise(resolve => {release = resolve;});
+  const metadataSources = [];
+  const f = await fixture({advanced: false, profiled: false, legacy: false, appearance: true, gate,
+    metadata(source) {metadataSources.push(source); return '{"title":"From source","lang":"fr","toc":true,"tocDepth":3}';}});
+  const image = Uint8Array.of(9, 1, 2, 9), font = Uint8Array.of(8, 3, 4, 8);
+  let source = '\ufeff# Before é😀\r\n';
+  const options = {appearance: 'high-contrast-dark', profile: 'commonmark-gfm', font: 'serif',
+    darkMode: 'disabled', fontScale: 1.25, htmlFontFormat: 'woff2', customCss: '.fmd{color:purple}',
+    pdfImages: [{destination: 'chart.png', bytes: new DataView(image.buffer, 1, 2)}],
+    fontAssets: [{slot: 'body-regular', weight: 550, bytes: font.subarray(1, 3)}]};
+  const pending = f.api.renderInteractiveHtml({toString: () => source}, options);
+  source = 'Later'; options.appearance = 'light'; options.profile = 'gfm-plus';
+  options.pdfImages[0].destination = 'later.png'; image.fill(0); font.fill(0);
+  release(); const result = await pending, {kind, args} = f.calls[0];
+  assert.equal(kind, 'appearance'); assert.equal(args.length, 22);
+  assert.deepEqual(args.slice(0, 7), ['\ufeff# Before é😀\r\n', 'serif', 'disabled', 'From source', '.fmd{color:purple}', false, 1.25]);
+  assert.deepEqual([...args[7]], [3, 4]); assert.deepEqual([...args[12]], [550, 0, 0, 0, 0]);
+  assert.deepEqual(args[13], ['chart.png']); assert.deepEqual([...args[14]], [1, 2]);
+  assert.deepEqual(args.slice(16), ['fr', true, 3, 'woff2', 'commonmark-gfm', 'high-contrast-dark']);
+  assert.equal(result.appearance, 'high-contrast-dark'); assert.equal(result.profile, 'commonmark-gfm');
+  assert.deepEqual(metadataSources, ['\ufeff# Before é😀\r\n']); assert.equal(f.frees, 1);
+  await f.api.renderInteractiveHtml('Second', {appearance: 'auto', profile: 'gfm-plus',
+    title: 'Explicit', lang: 'en', toc: false, tocDepth: 1});
+  assert.deepEqual(f.calls[1].args.slice(16), ['en', false, 1, undefined, 'gfm-plus', 'auto']);
+  assert.equal(metadataSources.length, 1);
+});
+
+test('undefined appearance preserves legacy, advanced and profiled calls byte for byte', async () => {
+  const f = await fixture();
+  for (const options of [{}, {font: 'serif', toc: true}, {profile: 'commonmark-gfm'}]) {
+    const before = await f.api.renderInteractiveHtml('Source', options), call = f.calls.at(-1);
+    const after = await f.api.renderInteractiveHtml('Source', {...options, appearance: undefined});
+    assert.deepEqual(f.calls.at(-1), call);
+    assert.equal(Object.hasOwn(before, 'appearance'), false);
+    assert.equal(Object.hasOwn(after, 'appearance'), false);
+  }
+});
+
+test('appearance data validation and capability checks precede source, metadata and assets', async () => {
+  let reads = 0;
+  const unread = () => {reads++; throw Error('input inspected before appearance admission');};
+  const resources = new Proxy([], {get: unread, ownKeys: unread});
+  const f = await fixture({appearance: true, metadata: unread});
+  for (const appearance of [null, '', 'Dark', ' dark ', 'sepia', true, {}, []])
+    await assert.rejects(f.api.renderInteractiveHtml({toString: unread}, {appearance, pdfImages: resources}), {code: 'INVALID_OPTIONS'});
+  const getter = {}; Object.defineProperty(getter, 'appearance', {get: unread});
+  await assert.rejects(f.api.renderInteractiveHtml({toString: unread}, getter), /field or accessor/);
+  assert.equal(f.inits, 0);
+  for (const appearance of [false, 21]) {
+    const old = await fixture({appearance, metadata: unread});
+    await assert.rejects(old.api.renderInteractiveHtml({toString: unread}, {
+      appearance: 'charcoal', profile: 'commonmark-gfm', pdfImages: resources, fontAssets: resources,
+    }), {code: 'UNSUPPORTED_WASM_PACKAGE'});
+    assert.equal(old.inits, 0); assert.equal(old.calls.length, 0);
+  }
+  assert.equal(reads, 0);
+});
+
+test('native appearance refusals propagate without retrying an older interactive renderer', async () => {
+  const failure = Error('native fixed palette refused'), f = await fixture({appearance: true, failure});
+  await assert.rejects(f.api.renderInteractiveHtml('Source', {appearance: 'dark', profile: 'gfm-plus'}), error => error === failure);
+  assert.deepEqual(f.calls.map(call => call.kind), ['appearance']); assert.equal(f.frees, 0);
 });

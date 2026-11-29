@@ -4,7 +4,9 @@ function fmdCreateStyledPresentation(config) {
   if (config?.version !== 1 || typeof config.css !== 'string'
       || config.css.length > 192 * 1024 * 1024 || typeof config.title !== 'string'
       || typeof config.lang !== 'string' || typeof config.toc !== 'boolean'
-      || !Number.isInteger(config.tocDepth) || config.tocDepth < 1 || config.tocDepth > 6) {
+      || !Number.isInteger(config.tocDepth) || config.tocDepth < 1 || config.tocDepth > 6
+      || (config.appearance !== undefined && !['auto', 'light', 'dark', 'charcoal',
+        'high-contrast-light', 'high-contrast-dark'].includes(config.appearance))) {
     throw Error('Invalid saved document presentation');
   }
   const escape = value => String(value).replace(/[&<>"']/g, ch =>
@@ -13,14 +15,17 @@ function fmdCreateStyledPresentation(config) {
   // placement, real heading labels/IDs and which headings live in notes.
   // Capture settings once so edited and printed fragments use the same policy.
   const contents = Object.freeze({toc: config.toc, tocDepth: config.tocDepth});
+  // Fixed document palettes survive editing, printing and reader chrome
+  // changes. Automatic and older saved documents keep their viewing controls.
+  const followsView = config.appearance === undefined || config.appearance === 'auto';
   function render(parser, source, assets, profile, diagramLookup) {
     return parser(source, assets, profile, contents, diagramLookup);
   }
   function documentHtml(fragment, display = {}) {
     if (typeof fragment !== 'string' || fragment.length > 32 * 1024 * 1024) throw Error('Preview exceeds its output limit');
     let css = config.css;
-    if (display.theme === 'dark') css = css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, '@media all');
-    if (display.theme === 'light') css = css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, '@media not all');
+    if (followsView && display.theme === 'dark') css = css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, '@media all');
+    if (followsView && display.theme === 'light') css = css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, '@media not all');
     const scale = Number.isFinite(display.scale) ? Math.min(2, Math.max(0.7, display.scale)) : 1;
     // Escape raw-text closers again when opening a manually edited saved file.
     css = css.replace(/<\/style/gi, '<\\/style');
@@ -32,7 +37,7 @@ function fmdCreateStyledPresentation(config) {
   }
   const displayKey = (display = {}) => JSON.stringify([
     Number.isFinite(display.scale) ? Math.min(2, Math.max(0.7, display.scale)) : 1,
-    display.theme === 'dark' || display.theme === 'light' ? display.theme : null,
+    followsView && (display.theme === 'dark' || display.theme === 'light') ? display.theme : null,
   ]);
   function frame(fragment, display) {
     return '<iframe data-fmd-styled-preview title="Markdown preview" sandbox="allow-same-origin allow-modals" '

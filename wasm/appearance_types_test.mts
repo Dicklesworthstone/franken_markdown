@@ -21,7 +21,7 @@ const worker = createWorkerRenderer();
 const appearances: readonly FmdAppearance[] = ["auto", "light", "dark", "charcoal",
   "high-contrast-light", "high-contrast-dark"];
 for (const appearance of appearances) {
-  for (const render of [renderHtml, renderPdf, renderSvg, renderEpub]) {
+  for (const render of [renderHtml, renderPdf, renderSvg, renderEpub, renderInteractiveHtml]) {
     const result = await render("# Source", { appearance });
     const receipt: FmdAppearance | undefined = result.appearance;
     void receipt;
@@ -30,6 +30,8 @@ for (const appearance of appearances) {
   const palette: FmdAppearance | undefined = report.appearance;
   const fromWorker = await worker.renderPdf("# Source", { appearance, page: { size: "a4" } });
   const workerPalette: FmdAppearance | undefined = fromWorker.appearance;
+  const editable = await worker.renderInteractiveHtml("# Source", {appearance, profile: "commonmark-gfm"});
+  const editablePalette: FmdAppearance | undefined = editable.appearance;
   await worker.publish("# Source", [{ format: "html", options: { appearance } },
     { format: "pdf", options: { appearance } }, { format: "svg", options: { appearance } },
     { format: "epub", options: { appearance } }]);
@@ -40,7 +42,7 @@ for (const appearance of appearances) {
   const reportPalette: FmdAppearance | undefined = verification.report.appearance;
   const book = await createBook([{ path: "index.md", source: "# Source" }], { appearance });
   book.dispose();
-  void [palette, workerPalette, flowPalette, reportPalette];
+  void [palette, workerPalette, editablePalette, flowPalette, reportPalette];
 }
 worker.dispose();
 
@@ -48,8 +50,8 @@ worker.dispose();
 renderHtml("# Source", { appearance: "Dark" });
 // @ts-expect-error Palette selection is not a boolean dark-mode switch.
 worker.renderPdf("# Source", { appearance: true });
-// @ts-expect-error The lightweight shell API has no palette; saved native workspaces do.
-renderInteractiveHtml("# Source", { appearance: "dark" });
+// @ts-expect-error Lightweight workspaces accept only the same canonical palettes.
+renderInteractiveHtml("# Source", { appearance: "sepia" });
 // @ts-expect-error Legacy root book PDF must use the appearance-capable ./book API.
 renderLegacyBookPdf([{ path: "index.md", source: "# Source" }], { appearance: "dark" });
 // Saved workspaces retain the same palette as their publications.

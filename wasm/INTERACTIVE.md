@@ -29,7 +29,30 @@ the lightweight shell preview with a pending notice and returns no applied
 appearance receipt. Unsupported native bindings fail explicitly when the
 workspace starts. The [reusable exporter](NATIVE_WORKSPACE.md) renders and checks
 the initial native preview before returning its completed file.
-The lightweight `renderInteractiveHtml` API does not accept appearance presets.
+
+## Appearance in lightweight saved documents
+
+`renderInteractiveHtml(markdown, {appearance: 'high-contrast-dark'})` accepts the
+same six palettes. The initial native render applies the selected palette, and
+the lightweight editor retains its stylesheet across edits, Save HTML, reopening
+and browser printing. The toolbar's light/dark toggle changes the editor chrome;
+fixed document palettes stay selected. `auto` and older documents retain the
+existing viewing preference controls and `darkMode` policy. Zoom remains
+available with every palette. Custom CSS keeps its existing replacement role.
+
+An explicit palette, including `auto`, requires the matching
+`renderInteractiveHtmlConfiguredAppearance` generated binding. It also carries
+an optional authoring profile, navigation, selected font faces and images.
+Missing or incompatible bindings fail with `UNSUPPORTED_WASM_PACKAGE` before
+source coercion, resource snapshots or initialization. Completed outputs include
+`result.appearance`; the document-worker's `renderInteractiveHtml` and
+`publish` paths preserve and check this receipt too. Omitted appearance keeps
+the original legacy, configured or profiled binding call.
+
+This remains the lightweight JavaScript editor described below. Browser printing
+uses the current styled preview; it does not become native PDF generation or
+embed the WASM engine. Native offline workspaces retain their existing runtime,
+settings controls and publication behavior.
 
 ## Authoring profiles in lightweight saved documents
 
@@ -41,6 +64,7 @@ import {renderInteractiveHtml} from '@franken-suite/franken-markdown';
 
 const workspace = await renderInteractiveHtml(markdown, {
   profile: 'commonmark-gfm',
+  appearance: 'high-contrast-light',
   title: 'Editing notes',
   toc: true,
 });
@@ -55,7 +79,8 @@ and reopening retain it too. The editor remains the documented JavaScript
 subset for other syntax; it does not embed the native WASM runtime.
 
 An explicit profile requires a matching
-`renderInteractiveHtmlConfiguredProfiled` generated binding. Missing or
+`renderInteractiveHtmlConfiguredProfiled` generated binding, or the appearance
+binding when a palette is selected. Missing or
 incompatible bindings fail with `UNSUPPORTED_WASM_PACKAGE` before source
 coercion, initialization or resource snapshots. A native refusal is returned
 without retrying another grammar. Successful explicit requests include the

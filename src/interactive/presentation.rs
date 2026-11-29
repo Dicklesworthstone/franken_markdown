@@ -40,5 +40,12 @@ pub(super) fn push_manifest(opts: &HtmlOptions, css: &str, out: &mut String) {
     out.push_str(if opts.toc { "true" } else { "false" });
     out.push_str(",\"tocDepth\":");
     out.push(char::from(b'0' + opts.toc_depth.unwrap_or(6).clamp(1, 6)));
+    // Automatic presentation keeps the historical reader-theme controls and
+    // serialized shape. Fixed palettes belong to the publication, so the
+    // offline editor must not replace them with its own viewing preference.
+    if opts.theme.appearance != crate::SystemAppearance::Auto {
+        out.push_str(",\"appearance\":");
+        super::push_source_json(opts.theme.appearance.as_str(), out);
+    }
     out.push_str("}</script>\n");
 }

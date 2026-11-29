@@ -17,8 +17,8 @@ export interface DocumentOutput<K extends DocumentFormat = DocumentFormat> {
   /** Acknowledged by the renderer and checked against this request's dialect.
    * Omitted when no profile was selected, including editable HTML. */
   readonly profile?: FmdAuthoringProfile;
-  /** Checked against the captured selection; editable HTML does not support palettes. */
-  readonly appearance?: K extends "interactive-html" ? never : FmdAppearance;
+  /** Checked against the captured selection, including editable HTML. */
+  readonly appearance?: FmdAppearance;
   readonly bytes: Uint8Array;
   /** Source-byte findings and optional document scope/reason codes are preserved. */
   readonly diagnostics: FmdDiagnostic[];

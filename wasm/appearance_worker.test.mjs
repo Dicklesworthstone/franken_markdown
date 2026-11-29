@@ -15,6 +15,7 @@ const formats = {
   svg: ["renderSvg", "image/svg+xml", "svg"],
   epub: ["renderEpub", "application/epub+zip", "epub"],
 };
+const documentFormats = {...formats, "interactive-html": ["renderInteractiveHtml", "text/html; charset=utf-8", "html"]};
 const utf8 = text => new TextEncoder().encode(text);
 const parse = value => JSON.parse(new TextDecoder().decode(value.bytes));
 function endpoint(url, data = {}, alter) {
@@ -44,7 +45,7 @@ if (!isMainThread) {
   const receipt = options => options.appearance === undefined || workerData.receipt === "missing" ? {}
     : { appearance: workerData.receipt === "wrong" ? "light" : options.appearance };
   installDocumentWorker(port, async () => ({
-    ...Object.fromEntries(Object.entries(formats).map(([format, [method, mimeType, extension]]) => [method,
+    ...Object.fromEntries(Object.entries(documentFormats).map(([format, [method, mimeType, extension]]) => [method,
       async (source, options) => ({ format, mimeType, extension, sourceLength: utf8(source).length,
         bytes: utf8(JSON.stringify({ source, options })), diagnostics: [], ...receipt(options),
         ...(options.profile === undefined ? {} : { profile: options.profile }) })])),
@@ -71,7 +72,7 @@ if (!isMainThread) {
   test("document worker applies every palette to all supported formats and verification", async t => {
     const api = document(t);
     for (const appearance of palettes) {
-      for (const [format, [method]] of Object.entries(formats)) {
+      for (const [format, [method]] of Object.entries(documentFormats)) {
         const value = await api[method]("# Source é", { appearance });
         assert.equal(value.format, format); assert.equal(value.appearance, appearance);
         assert.equal(parse(value).options.appearance, appearance);
@@ -94,21 +95,41 @@ if (!isMainThread) {
     assert.equal(Object.hasOwn(omitted, "appearance"), false);
   });
 
-  test("invalid or unsupported document palettes fail before a worker starts", async () => {
+  test("invalid document palettes fail before a worker starts", async () => {
     let starts = 0;
     const api = createWorkerRenderer({ workerFactory() { starts++; throw Error("unexpected worker"); } });
     for (const options of [{ appearance: "Dark" }, { appearance: null },
       { get appearance() { assert.fail("appearance getter must not execute"); } }])
-      await assert.rejects(api.renderPdf("# A", options), { code: "INVALID_OPTIONS" });
-    await assert.rejects(api.renderInteractiveHtml("# A", { appearance: "auto" }), { code: "INVALID_OPTIONS" });
+      for (const method of ["renderPdf", "renderInteractiveHtml"])
+        await assert.rejects(api[method]("# A", options), { code: "INVALID_OPTIONS" });
     assert.equal(starts, 0); api.dispose();
   });
 
   for (const receipt of ["missing", "wrong"]) test(`document worker refuses ${receipt} renderer appearance receipts`, async t => {
     await assert.rejects(document(t, { receipt }).renderPdf("# A", { appearance: "dark" }),
       { code: "UNSUPPORTED_WASM_PACKAGE" });
+    await assert.rejects(document(t, { receipt }).renderInteractiveHtml("# A", { appearance: "dark" }),
+      { code: "UNSUPPORTED_WASM_PACKAGE" });
     await assert.rejects(document(t, { receipt }).verifyPdf("# A", { appearance: "dark" }),
       { code: "UNSUPPORTED_WASM_PACKAGE" });
+  });
+
+  test("document worker captures an editable palette with grammar, resources and other publication targets", async t => {
+    const api = document(t), image = Uint8Array.of(1, 2, 3), font = Uint8Array.of(4, 5, 6);
+    const options = {appearance: "charcoal", profile: "commonmark-gfm", toc: true, htmlFontFormat: "woff2",
+      pdfImages: [{destination: "chart.png", bytes: image}], fontAssets: [{slot: "body-regular", bytes: font}]};
+    const pending = api.publish("# Owned source", [{format: "interactive-html", options},
+      {format: "html", options: {appearance: "high-contrast-dark"}}]);
+    options.appearance = "light"; options.profile = "gfm-plus"; image.fill(0); font.fill(0);
+    const {outputs} = await pending, editable = outputs[0], captured = parse(editable).options;
+    assert.deepEqual(outputs.map(output => output.appearance), ["charcoal", "high-contrast-dark"]);
+    assert.equal(editable.profile, "commonmark-gfm"); assert.equal(captured.profile, "commonmark-gfm");
+    assert.deepEqual(Object.values(captured.pdfImages[0].bytes), [1, 2, 3]);
+    assert.deepEqual(Object.values(captured.fontAssets[0].bytes), [4, 5, 6]);
+    assert.equal(captured.htmlFontFormat, "woff2"); assert.equal(captured.toc, true);
+    const legacy = await api.renderInteractiveHtml("legacy");
+    assert.equal(Object.hasOwn(legacy, "appearance"), false);
+    assert.equal(api.pendingBytes, 0); assert.equal(api.pendingOperations, 0);
   });
 
   test("document client refuses a worker that forges a different valid appearance", async t => {

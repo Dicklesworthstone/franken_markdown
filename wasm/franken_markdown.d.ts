@@ -278,9 +278,11 @@ export interface FmdPdfVerificationReport {
  * Non-default presentation requires matching configured-workspace bindings.
  * An explicit authoring profile requires the matching profiled binding and is
  * retained across edits, Save HTML, reopening and browser printing.
+ * Appearance presets require matching appearance-aware bindings. Fixed presets
+ * retain their palette across reader theme controls; auto follows viewing policy.
  */
 export interface FmdInteractiveRenderOptions extends Pick<FmdRenderOptions,
-  "profile" | "font" | "darkMode" | "title" | "lang" | "fontScale" | "typeSize" | "customCss" |
+  "profile" | "appearance" | "font" | "darkMode" | "title" | "lang" | "fontScale" | "typeSize" | "customCss" |
   "toc" | "tocDepth" | "pdfImages" | "fontAssets" | "htmlFontFormat"> {
   allowRawHtml?: false;
 }

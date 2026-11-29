@@ -25,9 +25,9 @@ mod pdf_page;
 pub use pdf_page::{
     render_book_pdf_configured_advanced, render_book_pdf_configured_grid,
     render_book_pdf_configured_page, render_book_pdf_configured_profiled,
-    render_book_pdf_configured_sources, render_pdf_configured_appearance, render_pdf_configured_grid,
-    render_pdf_configured_page, render_pdf_configured_profiled, verify_pdf_configured,
-    verify_pdf_configured_appearance,
+    render_book_pdf_configured_sources, render_pdf_configured_appearance,
+    render_pdf_configured_grid, render_pdf_configured_page, render_pdf_configured_profiled,
+    verify_pdf_configured, verify_pdf_configured_appearance,
 };
 
 mod epub;
@@ -44,6 +44,9 @@ mod authoring_profile_tests;
 
 #[cfg(test)]
 mod interactive_profile_tests;
+
+#[cfg(test)]
+mod interactive_appearance_tests;
 
 #[cfg(test)]
 mod appearance_tests;
@@ -478,6 +481,74 @@ pub fn render_interactive_html_configured_profiled(
     html_font_format: Option<String>,
     authoring_profile: Option<String>,
 ) -> std::result::Result<FmdRenderResult, JsValue> {
+    render_interactive_html_configured_appearance(
+        markdown,
+        font,
+        dark_mode,
+        title,
+        custom_css,
+        allow_raw_html,
+        font_scale,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        lang,
+        toc,
+        toc_depth,
+        html_font_format,
+        authoring_profile,
+        None,
+    )
+}
+
+/// Render a self-contained editable workspace with the shared document palette.
+/// Fixed presets remain part of the saved presentation through edits, printing
+/// and reopening, independently of the editor's own light/dark controls. An
+/// automatic or omitted appearance retains the reader's viewing preference.
+///
+/// The existing workspace bindings keep their signatures and output when this
+/// selector is omitted. Explicit appearance uses the isolated styled preview,
+/// including when the automatic preset resolves to the default theme.
+///
+/// # Errors
+/// Rejects unknown appearance and authoring-profile selectors before admitting
+/// resources, then applies the configured workspace's existing input limits.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(
+    feature = "wasm-workspace",
+    wasm_bindgen(js_name = renderInteractiveHtmlConfiguredAppearance)
+)]
+pub fn render_interactive_html_configured_appearance(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    custom_css: Option<String>,
+    allow_raw_html: bool,
+    font_scale: Option<f64>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    lang: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    html_font_format: Option<String>,
+    authoring_profile: Option<String>,
+    appearance: Option<String>,
+) -> std::result::Result<FmdRenderResult, JsValue> {
+    let appearance = parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile =
         parse_authoring_profile(authoring_profile.as_deref()).map_err(JsValue::from_str)?;
     if allow_raw_html {
@@ -517,6 +588,7 @@ pub fn render_interactive_html_configured_profiled(
         ));
     }
     let mut options = options_with_font_and_dark_mode(font, dark_mode)?;
+    apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
     options.title = nonempty_verbatim(title);
     options.custom_css = nonempty_verbatim(custom_css);

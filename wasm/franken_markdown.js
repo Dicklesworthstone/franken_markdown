@@ -923,14 +923,16 @@ function epubTextBytes(text, maximum, label) {
 
 export async function renderInteractiveHtml(markdown, options = {}) {
   if (typeof wasmBindings.renderInteractiveHtmlConfiguredAdvanced !== "function"
-      && typeof wasmBindings.renderInteractiveHtmlConfiguredProfiled !== "function")
+      && typeof wasmBindings.renderInteractiveHtmlConfiguredProfiled !== "function"
+      && typeof wasmBindings.renderInteractiveHtmlConfiguredAppearance !== "function")
     requireBrowserBinding("renderInteractiveHtmlConfigured", "wasm-workspace");
-  rejectUnsupportedAppearance(options, "Interactive HTML does not yet retain appearance presets across edits; use renderHtml for a fixed publication");
   const prepared = interactiveHtmlArguments(markdown, options);
-  let render = requireBrowserBinding(prepared.profile !== undefined
+  let render = requireBrowserBinding(prepared.appearance !== undefined
+    ? "renderInteractiveHtmlConfiguredAppearance" : prepared.profile !== undefined
     ? "renderInteractiveHtmlConfiguredProfiled" : prepared.advanced
     ? "renderInteractiveHtmlConfiguredAdvanced" : "renderInteractiveHtmlConfigured", "wasm-workspace");
-  if (prepared.profile !== undefined) requireBindingArguments(render, 21, "Interactive Markdown authoring profiles");
+  if (prepared.appearance !== undefined) requireBindingArguments(render, 22, "Interactive document appearance");
+  else if (prepared.profile !== undefined) requireBindingArguments(render, 21, "Interactive Markdown authoring profiles");
   else if (prepared.advanced) requireBindingArguments(render, 20, "Configured interactive HTML");
   await init();
   const args = prepared.args;
@@ -945,9 +947,10 @@ export async function renderInteractiveHtml(markdown, options = {}) {
   }
   // A narrow legacy binding can still carry title/language defaults, but must
   // never silently discard inherited navigation. Keep its original ABI shape.
-  return normalizeResult(render(...(prepared.profile !== undefined
+  return normalizeResult(render(...(prepared.appearance !== undefined
+    ? [...args, prepared.profile, prepared.appearance] : prepared.profile !== undefined
     ? [...args, prepared.profile] : prepared.advanced
-    ? args : [args[0], args[1], args[2], args[3], args[16], args[6]])), prepared.profile);
+    ? args : [args[0], args[1], args[2], args[3], args[16], args[6]])), prepared.profile, prepared.appearance);
 }
 
 function interactiveTextBytes(value, maximum, label) {
@@ -964,7 +967,7 @@ function interactiveTextBytes(value, maximum, label) {
 
 function interactiveHtmlArguments(markdown, input) {
   const fields = ["font", "darkMode", "title", "lang", "fontScale", "typeSize", "customCss",
-    "allowRawHtml", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat", "profile"];
+    "allowRawHtml", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat", "profile", "appearance"];
   function data(value, keys, label) {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${label} must be a data object`);
     const prototype = Object.getPrototypeOf(value);
@@ -979,10 +982,14 @@ function interactiveHtmlArguments(markdown, input) {
   }
   const options = data(input, fields, "interactive HTML option");
   const profile = normalizeAuthoringProfile(Object.getOwnPropertyDescriptor(options, "profile")?.value);
+  const appearance = normalizeAppearance(Object.getOwnPropertyDescriptor(options, "appearance")?.value);
   // The selected grammar must exist before source coercion or asset snapshots.
   // Adding only saved metadata around an unprofiled render would parse the
   // initial document differently from its later edits.
-  if (profile !== undefined) {
+  if (appearance !== undefined) {
+    const binding = requireBrowserBinding("renderInteractiveHtmlConfiguredAppearance", "interactive document appearance");
+    requireBindingArguments(binding, 22, "Interactive document appearance");
+  } else if (profile !== undefined) {
     const binding = requireBrowserBinding("renderInteractiveHtmlConfiguredProfiled", "interactive Markdown authoring profiles");
     requireBindingArguments(binding, 21, "Interactive Markdown authoring profiles");
   } else if (typeof wasmBindings.renderInteractiveHtmlConfiguredAdvanced !== "function") {
@@ -1019,19 +1026,19 @@ function interactiveHtmlArguments(markdown, input) {
     return result;
   }
   const rawImages = assets(options.pdfImages, false), rawFonts = assets(options.fontAssets, true);
-  const advanced = profile !== undefined || font === "serif" || dark === "disabled" || (scale !== undefined && scale !== 1)
+  const advanced = appearance !== undefined || profile !== undefined || font === "serif" || dark === "disabled" || (scale !== undefined && scale !== 1)
     || css !== undefined || Boolean(options.toc) || depth !== undefined || format !== undefined
     || rawImages.length > 0 || rawFonts.length > 0;
   const inheritToc = options.toc === undefined;
   // Keep one argument layout while resolving metadata; collapse only at the
   // final legacy call. These empty resources have no caller-owned backing.
-  if (!advanced) return {advanced, inheritToc, profile, args: [
+  if (!advanced) return {advanced, inheritToc, profile, appearance, args: [
     source, font, dark, title, undefined, false, scale,
     new Uint8Array(), new Uint8Array(), new Uint8Array(), new Uint8Array(), new Uint8Array(),
     new Uint32Array(5), [], new Uint8Array(), new Uint32Array(),
     lang, false, undefined, undefined,
   ]};
-  if (profile === undefined) {
+  if (appearance === undefined && profile === undefined) {
     const binding = requireBrowserBinding("renderInteractiveHtmlConfiguredAdvanced", "wasm-workspace with configured HTML");
     requireBindingArguments(binding, 20, "Configured interactive HTML");
   }
@@ -1079,7 +1086,7 @@ function interactiveHtmlArguments(markdown, input) {
   let offset = 0;
   for (const image of images) {flat.set(image.bytes, offset); offset += image.bytes.byteLength;}
   const ownedFonts = fonts.map(asset => ({...asset, bytes: new Uint8Array(asset.bytes)}));
-  return {advanced, inheritToc, profile, args: [source, font, dark, title, css, false, scale,
+  return {advanced, inheritToc, profile, appearance, args: [source, font, dark, title, css, false, scale,
     ...["body-regular", "body-bold", "body-italic", "body-bold-italic", "mono-regular"].map(slot => fontBytesForSlot(ownedFonts, slot)),
     fontWeightsForSlots(ownedFonts), images.map(image => image.destination), flat, lengths,
     lang, Boolean(options.toc), depth, format]};

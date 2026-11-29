@@ -430,8 +430,14 @@ selection and shows a pending preview until its embedded engine starts; it
 does not claim an applied palette merely from packaging. Fixed palettes take
 precedence over viewing light/dark controls. See [native workspace settings](NATIVE_WORKSPACE.md).
 
-The smaller `renderInteractiveHtml` editor still rejects appearance presets.
-Legacy root `renderBookPdf` and `renderBookSite` also reject them; import the corresponding helper or
+The smaller `renderInteractiveHtml` editor also accepts these six palettes,
+including through `document-worker`. A fixed palette remains selected across
+edits, Save HTML, reopening, browser printing and the toolbar's light/dark
+controls; automatic appearance keeps the existing viewing policy. This requires
+the matching `renderInteractiveHtmlConfiguredAppearance` binding. Completed
+outputs include the same appearance receipt. See [lightweight saved documents](INTERACTIVE.md#appearance-in-lightweight-saved-documents).
+
+Legacy root `renderBookPdf` and `renderBookSite` reject presets; import the corresponding helper or
 `createBook` from `@franken-suite/franken-markdown/book` instead. See
 [Flow export options](EXPORT.md#fidelity-and-options) and [book settings](BOOK.md).
 
@@ -478,7 +484,8 @@ The smaller `renderInteractiveHtml` workspace also accepts an explicit
 `profile`. Its native initial render selects that grammar before parsing, and
 the saved editor retains the choice through edits, Save HTML, reopening and
 browser printing. This requires the matching
-`renderInteractiveHtmlConfiguredProfiled` binding; an older package reports
+`renderInteractiveHtmlConfiguredProfiled` binding, or the appearance binding
+when a palette is selected; an older package reports
 `UNSUPPORTED_WASM_PACKAGE` before initialization or resource copies. Omission
 preserves the existing legacy ABI and default dialect. See
 [lightweight authoring profiles](./INTERACTIVE.md#authoring-profiles-in-lightweight-saved-documents).

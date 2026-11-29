@@ -39,6 +39,25 @@ to the smaller of 8 MiB UTF-8 JSON and `maxOutputBytes`. It requires matching
 verification bindings and does not accept PDF/A certification settings. See
 [configured PDF verification](PDF_VERIFICATION.md) for the report and options.
 
+`searchIndex(source, { fullContent: true, profile: "commonmark-gfm" }, controls)`
+builds a reader-facing index in the same worker. Full coverage includes code,
+table rows, definition lists, TeX, supported HTML and referenced footnotes;
+omission or `fullContent: false` keeps the heading/body-paragraph index. Results
+use `fmd-search-index-v1`, with plain-text entries and actual publication anchor
+IDs. A referenced note still targets the correct note when a heading occupies
+its usual `fn-ID` name. Code that merely contains note syntax does not activate
+an otherwise unreferenced note.
+
+Search captures source, dialect and coverage before worker creation or queueing.
+Its source limit is 4 MiB UTF-8; its complete JSON report is bounded to the
+smaller of `maxOutputBytes` and the exported `SEARCH_INDEX_REPORT_LIMIT` (8 MiB).
+Full indexes require matching `searchIndexFull` generated bindings and carry a
+checked `fullContent: true` receipt. The worker rejects a renderer that ignores
+coverage or grammar with `UNSUPPORTED_WASM_PACKAGE`; mismatched replies fail
+with `WORKER_PROTOCOL_ERROR` before exposing entries. Both close the worker.
+Search uses the cancellation and deadline rules below and has no main-thread
+fallback. It grants no image, font, filesystem or raw-HTML permissions.
+
 ## Cancellation and lifecycle
 
 Each renderer owns one dedicated worker and uses the existing owned RPC

@@ -543,11 +543,35 @@ substitute for rendering/parity checks against a generated WASM artifact.
 
 `documentStats`, `accessibilityAudit` and `searchIndex` accept an optional
 `{ profile: "commonmark-gfm" | "gfm-plus" }` and select the same source grammar
-as publication. Renderer instances expose the same signatures. Analysis options
-accept only the canonical optional profile; they grant no image, font, layout
-or raw-HTML authority. The source and grammar are captured before initialization
-yields. Search retains its heading/body-paragraph scope, with headings and
-visible paragraph text parsed using the selected dialect.
+as publication. Renderer instances expose the same signatures. Source analysis
+grants no image, font, layout or raw-HTML authority. The source and grammar are
+captured before initialization yields. Search keeps its heading/body-paragraph
+scope by default; `{ fullContent: true }` additionally indexes code and diagram
+source, table rows, definition lists, TeX mathematics, supported HTML content,
+and referenced footnotes in publication order. Unreferenced notes are omitted.
+Footnote targets use the actual HTML anchor allocation, even when a heading
+already occupies a `fn-ID` name.
+
+```js
+const index = await renderer.searchIndex(source, {
+  profile: "commonmark-gfm", fullContent: true,
+});
+// Entries remain plain text with document-local anchors.
+const matches = index.entries.filter(entry => entry.text.includes("timeout"));
+```
+
+Full coverage requires the matching `searchIndexFull` generated binding and a
+native `fullContent: true` acknowledgment; older packages fail with
+`UNSUPPORTED_WASM_PACKAGE` instead of returning an incomplete index. The source
+is bounded to 4 MiB UTF-8 and the complete report to 8 MiB. Omitted or false
+`fullContent` retains the legacy ABI and report shape. Non-heading entries keep
+the v1 `paragraph` kind. Render entry text with `textContent`; treat anchors as
+IDs in the associated document, never as markup or external resource URLs.
+
+`createWorkerRenderer().searchIndex(source, options, { signal, timeoutMs })`
+provides the same index off the UI thread with owned request capture, queue
+budgets and cancellation. The worker and client both check the requested grammar
+and coverage. See [document workers](DOCUMENT_WORKER.md).
 
 Revision comparison accepts one profile for both sources, including the visual
 HTML comparison. For example:

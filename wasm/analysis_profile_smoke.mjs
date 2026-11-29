@@ -74,7 +74,38 @@ if (!isMainThread) {
   const { createWorkerRenderer } = await import(pathToFileURL(resolve(packageDir, "document_worker.mjs")));
   const worker = createWorkerRenderer({ workerFactory: () => new Endpoint(), timeoutMs: 60000 });
   try {
+    const searchable = "# fn-a\n\n```rust\ncodeneedle();\n```\n\n"
+      + "| Col |\n| --- |\n| tableneedle |\n\nTerm\n: definitionneedle\n\n"
+      + "$$mathneedle^2$$\n\n<div><p>htmlneedle</p><script>hiddenneedle</script></div>\n\n"
+      + "Body[^a].\n\n[^a]: noteneedle.\n\n[^unused]: unusedneedle.\n";
+    for (const profile of [undefined, "gfm-plus"]) {
+      const options = { fullContent: true, ...(profile === undefined ? {} : { profile }) };
+      const full = await direct.searchIndex(searchable, options);
+      assert.equal(full.fullContent, true);
+      assert.equal(full.profile, profile);
+      assert.deepEqual(full, JSON.parse(bindings.searchIndexFull(searchable, profile)));
+      assert.deepEqual(await worker.searchIndex(searchable, options), full);
+      const text = full.entries.map(entry => entry.text).join("\n");
+      for (const needle of ["codeneedle", "tableneedle", "definitionneedle", "mathneedle", "htmlneedle", "noteneedle"])
+        assert.ok(text.includes(needle), needle);
+      for (const needle of ["hiddenneedle", "unusedneedle"])
+        assert.ok(!text.includes(needle), needle);
+      const publication = await direct.renderHtml(searchable, profile === undefined ? {} : { profile });
+      const note = full.entries.find(entry => entry.text === "noteneedle.");
+      assert.equal(note.anchor, "fn-a-2");
+      assert.ok(publication.text().includes(`<li id="${note.anchor}">`));
+      const legacy = await worker.searchIndex(searchable, profile === undefined ? {} : { profile });
+      assert.equal(Object.hasOwn(legacy, "fullContent"), false);
+      assert.ok(!legacy.entries.some(entry => entry.text.includes("codeneedle")));
+      assert.deepEqual(await worker.searchIndex(searchable, { ...options, fullContent: false }), legacy);
+    }
+    const fullCommonmark = await worker.searchIndex(source, { fullContent: true, profile: "commonmark-gfm" });
+    assert.equal(fullCommonmark.profile, "commonmark-gfm");
+    assert.ok(fullCommonmark.entries.some(entry => entry.text === "Term : café"));
+    console.log("full search: generated native binding, complete visible content, real-worker parity and note anchors PASS");
+
     for (const profile of ["commonmark-gfm", "gfm-plus"]) {
+
       const options = { ...names, profile };
       const report = await direct.semanticDiff(before, after, options);
       const html = await direct.renderSemanticDiff(before, after, options);

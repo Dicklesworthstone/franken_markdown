@@ -430,7 +430,7 @@ export interface FmdRenderer {
     options?: FmdDiffOptions,
   ): Promise<FmdDiffRenderOutput>;
   renderSvg(markdown: string, options?: FmdSvgRenderOptions): Promise<FmdSvgRenderOutput>;
-  searchIndex(markdown: string, options?: FmdAnalysisOptions): Promise<FmdSearchIndex>;
+  searchIndex(markdown: string, options?: FmdSearchOptions): Promise<FmdSearchIndex>;
   semanticDiff(
     oldMarkdown: string,
     newMarkdown: string,
@@ -455,6 +455,14 @@ export interface FmdFinding {
 /** Source grammar only; PDF layout and resources retain engine audit defaults. */
 export interface FmdAnalysisOptions {
   profile?: FmdAuthoringProfile;
+}
+/** Search shares publication's grammar and actual HTML anchor allocation. */
+export interface FmdSearchOptions extends FmdAnalysisOptions {
+  /** Include code, tables, definition lists, TeX, supported HTML and referenced
+   * footnotes. Default false preserves the heading/body-paragraph index.
+   * Full indexes require matching generated bindings; source/report limits are
+   * 4 MiB / 8 MiB of UTF-8. This grants no image, font or raw-HTML authority. */
+  fullContent?: boolean;
 }
 export interface FmdDocumentStats {
   schema: "fmd-document-stats-v1";
@@ -485,6 +493,10 @@ export interface FmdAccessibilityReport {
 export interface FmdSearchIndex {
   schema: "fmd-search-index-v1";
   readonly profile?: FmdAuthoringProfile;
+  /** Native acknowledgement; omitted for legacy heading/body-paragraph indexes. */
+  readonly fullContent?: true;
+  /** Non-heading content retains the v1 paragraph kind. Treat text as text and
+   * anchors as document IDs, never as HTML or external resource URLs. */
   entries: Array<{ kind: "heading" | "paragraph"; level?: number; anchor: string; text: string }>;
 }
 export interface FmdSemanticDiff {
@@ -563,7 +575,7 @@ export function renderSemanticDiff(
   options?: FmdDiffOptions,
 ): Promise<FmdDiffRenderOutput>;
 export function renderSvg(markdown: string, options?: FmdSvgRenderOptions): Promise<FmdSvgRenderOutput>;
-export function searchIndex(markdown: string, options?: FmdAnalysisOptions): Promise<FmdSearchIndex>;
+export function searchIndex(markdown: string, options?: FmdSearchOptions): Promise<FmdSearchIndex>;
 export function semanticDiff(
   oldMarkdown: string,
   newMarkdown: string,

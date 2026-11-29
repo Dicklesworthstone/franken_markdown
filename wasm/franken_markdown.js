@@ -1,6 +1,6 @@
 import { pdfPageGeometry } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { normalizeAnalysisOptions, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { normalizeAnalysisOptions, normalizeSearchOptions, searchIndexTextBytes, SEARCH_INDEX_SOURCE_LIMIT, SEARCH_INDEX_REPORT_LIMIT, validateSearchIndex, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import * as wasmBindings from "./pkg/franken_markdown.js";
 import initWasm, {
   renderEpubConfigured,
@@ -1115,7 +1115,17 @@ export async function documentStats(markdown, options = {}) {
 }
 
 export async function searchIndex(markdown, options = {}) {
-  return analyzeDocument(markdown, options, wasmSearchIndex, "searchIndexProfiled", "search index JSON");
+  const captured = normalizeSearchOptions(options);
+  if (!captured.fullContent)
+    return analyzeDocument(markdown, captured, wasmSearchIndex, "searchIndexProfiled", "search index JSON");
+  const analyze = requireBrowserBinding("searchIndexFull", "full-content search");
+  requireBindingArguments(analyze, 2, "Full-content search");
+  const source = markdownSource(markdown);
+  searchIndexTextBytes(source, SEARCH_INDEX_SOURCE_LIMIT, "search source");
+  await init();
+  const json = analyze(source, captured.profile);
+  searchIndexTextBytes(json, SEARCH_INDEX_REPORT_LIMIT, "search index JSON");
+  return validateSearchIndex(parseJson(json, "search index JSON"), captured);
 }
 
 export async function accessibilityAudit(markdown, options = {}) {

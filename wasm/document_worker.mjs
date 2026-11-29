@@ -4,9 +4,10 @@ import { FlowWorkerError, OwnedWorkerRpc, serveOwnedWorker, workerLimits } from 
 
 import { normalizePdfPage } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { analysisAuthoringProfileReceipt, appearanceReceipt, authoringProfileReceipt, normalizeAppearance, isPdfPaginationError, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { analysisAuthoringProfileReceipt, appearanceReceipt, authoringProfileReceipt, normalizeSearchOptions, searchIndexReceipt, validateSearchIndex, SEARCH_INDEX_REPORT_LIMIT, normalizeAppearance, isPdfPaginationError, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 
 export { FlowWorkerError } from "./worker_transport.mjs";
+export { SEARCH_INDEX_REPORT_LIMIT } from "./render_typography.mjs";
 export const DOCUMENT_SOURCE_LIMIT = 4 * 1024 * 1024;
 export const DOCUMENT_OUTPUT_LIMIT = 64 * 1024 * 1024;
 export const COMPARISON_REPORT_LIMIT = 8 * 1024 * 1024;
@@ -207,6 +208,42 @@ function verificationInput(source, options) {
   // Reuse PDF publication's deep option capture, resource admission and queue
   // charging. Verification never grants archival or another format's settings.
   return { ...normalize("pdf", source, admitted), format: "verify" };
+}
+
+function searchInput(source, options) {
+  const sourceLength = text(source, DOCUMENT_SOURCE_LIMIT, "search source");
+  const owned = normalizeSearchOptions(options);
+  return { format: "search", source, sourceLength, options: owned,
+    charge: 768 + 2 * source.length + (owned.profile?.length ?? 0) * 2 };
+}
+
+function searchEnvelope(value, max, expected) {
+  if (!value || value.format !== "search-index"
+      || !Number.isSafeInteger(value.sourceLength) || value.sourceLength < 0
+      || value.sourceLength > DOCUMENT_SOURCE_LIMIT
+      || (expected && value.sourceLength !== expected.sourceLength)
+      || !(value.json instanceof Uint8Array))
+    fail("WORKER_PROTOCOL_ERROR", "invalid search index envelope");
+  searchIndexReceipt(value, expected ?? {
+    profile: Object.getOwnPropertyDescriptor(value, "profile")?.value,
+    fullContent: Object.getOwnPropertyDescriptor(value, "fullContent")?.value,
+  }, "WORKER_PROTOCOL_ERROR");
+  let size;
+  try { size = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get.call(value.json.buffer); }
+  catch { fail("WORKER_PROTOCOL_ERROR", "search index bytes must not be shared"); }
+  if (!size || value.json.byteOffset !== 0 || value.json.byteLength !== size)
+    fail("WORKER_PROTOCOL_ERROR", "search indexes require an exact owned report buffer");
+  if (size > Math.min(SEARCH_INDEX_REPORT_LIMIT, max))
+    fail("BUDGET_EXCEEDED", "search index exceeds its output limit");
+  return value;
+}
+
+function searchHelpers(value, max, expected) {
+  searchEnvelope(value, max, expected);
+  let report;
+  try { report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(value.json)); }
+  catch { fail("WORKER_PROTOCOL_ERROR", "invalid search index JSON"); }
+  return Object.freeze(validateSearchIndex(report, expected, "WORKER_PROTOCOL_ERROR"));
 }
 
 function verificationEnvelope(value, max, expected) {
@@ -531,6 +568,21 @@ async function verifyInWorker(engine, input, max) {
   return { state: null, value, transfer: [json.buffer] };
 }
 
+async function searchInWorker(engine, input, max) {
+  if (typeof engine?.searchIndex !== "function")
+    fail("UNSUPPORTED_WASM_PACKAGE", "Document search requires matching renderer and WASM bindings");
+  const report = await engine.searchIndex(input.source, input.options);
+  const receipt = searchIndexReceipt(report, input.options);
+  try { validateSearchIndex(report, input.options, "WORKER_PROTOCOL_ERROR"); }
+  catch (error) { fail(error.code ?? "WORKER_PROTOCOL_ERROR", error.message); }
+  const jsonText = JSON.stringify(report);
+  text(jsonText, Math.min(SEARCH_INDEX_REPORT_LIMIT, max), "search index report");
+  const json = new TextEncoder().encode(jsonText);
+  const value = { format: "search-index", sourceLength: input.sourceLength, ...receipt, json };
+  searchEnvelope(value, max, { sourceLength: input.sourceLength, ...input.options });
+  return { state: null, value, transfer: [json.buffer] };
+}
+
 /** A lazy, reusable worker per renderer. Methods accept a final {signal,
  * timeoutMs}. Cancellation in flight closes this renderer; create a new one.
  * Requests queued but not dispatched can be cancelled independently. */
@@ -577,6 +629,7 @@ export function createWorkerRenderer(options = {}) {
             if (method === "compare") comparisonEnvelope(value, maxOutputBytes);
             else if (method === "publish") publicationEnvelope(value, maxOutputBytes);
             else if (method === "verify") verificationEnvelope(value, maxOutputBytes);
+            else if (method === "search") searchEnvelope(value, maxOutputBytes);
             else result(value, method, maxOutputBytes);
           });
         } catch (error) {
@@ -594,6 +647,7 @@ export function createWorkerRenderer(options = {}) {
       }
       const expected = format === "compare"
         ? { oldSourceLength: input.oldSourceLength, newSourceLength: input.newSourceLength, profile: input.options.profile }
+        : format === "search" ? { sourceLength: input.sourceLength, ...input.options }
         : format === "verify" ? { sourceLength: input.sourceLength, profile: input.options.profile, appearance: input.options.appearance }
         : format === "publish" ? { sourceLength: input.sourceLength, formats: input.targets.map(target => target.format),
           policies: input.targets.map(target => ({
@@ -604,6 +658,7 @@ export function createWorkerRenderer(options = {}) {
         try {
           if (format === "publish") return publicationHelpers(value, maxOutputBytes, expected);
           if (format === "verify") return verificationHelpers(value, maxOutputBytes, expected);
+          if (format === "search") return searchHelpers(value, maxOutputBytes, expected);
           return format === "compare" ? comparisonHelpers(value, maxOutputBytes, expected)
             : helpers(result(value, format, maxOutputBytes, expected, input.options));
         }
@@ -614,6 +669,9 @@ export function createWorkerRenderer(options = {}) {
   const render = (format, source, options = {}, controls = {}) =>
     execute(format, () => normalize(format, source, options), controls);
   const api = {
+    searchIndex(source, options = {}, controls = {}) {
+      return execute("search", () => searchInput(source, options), controls);
+    },
     verifyPdf(source, options = {}, controls = {}) {
       return execute("verify", () => verificationInput(source, options), controls);
     },
@@ -644,6 +702,7 @@ export function installDocumentWorker(endpoint, loadRenderer) {
       fail("WORKER_PROTOCOL_ERROR", "invalid document request");
     const input = method === "compare" ? comparisonInput(args[0], args[1], args[2])
       : method === "verify" ? verificationInput(args[1], args[2])
+      : method === "search" ? searchInput(args[1], args[2])
       : method === "publish" ? publicationInput(args[1], args[2]) : normalize(args[0], args[1], args[2]);
     if (input.charge > 64 * 1024 * 1024) fail("BUDGET_EXCEEDED", "document ingress limit exceeded");
     const max = integer(args[3], 1, DOCUMENT_OUTPUT_LIMIT, "maxOutputBytes");
@@ -653,6 +712,7 @@ export function installDocumentWorker(endpoint, loadRenderer) {
       if (method === "compare") return await compareInWorker(engine, input, max);
       if (method === "publish") return await publishInWorker(engine, input, max);
       if (method === "verify") return await verifyInWorker(engine, input, max);
+      if (method === "search") return await searchInWorker(engine, input, max);
       const output = await engine[FORMATS[method][0]](input.source, input.options);
       result(output, method, max, input.sourceLength, input.options, "UNSUPPORTED_WASM_PACKAGE");
       // Never detach a binding's storage. Only transfer the owned boundary copy;

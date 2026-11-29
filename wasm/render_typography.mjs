@@ -50,6 +50,96 @@ export function normalizeAnalysisOptions(value = {}) {
   return Object.freeze(profile === undefined ? {} : { profile });
 }
 
+/** Search may additionally request the native full-content index. Omission and
+ * false keep the original heading/body-paragraph contract and older ABI. */
+export function normalizeSearchOptions(value = {}) {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+      || ![Object.prototype, null].includes(Object.getPrototypeOf(value)))
+    invalid("search options must be a plain data object");
+  const out = {};
+  for (const key of Reflect.ownKeys(value)) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!["profile", "fullContent"].includes(key) || !field || !Object.hasOwn(field, "value"))
+      invalid("search accepts only data-valued profile and fullContent options");
+    if (key === "profile") {
+      const profile = normalizeAuthoringProfile(field.value);
+      if (profile !== undefined) out.profile = profile;
+    } else {
+      if (field.value !== undefined && typeof field.value !== "boolean")
+        invalid("fullContent must be boolean");
+      if (field.value === true) out.fullContent = true;
+    }
+  }
+  return Object.freeze(out);
+}
+
+export const SEARCH_INDEX_SOURCE_LIMIT = 4 * 1024 * 1024;
+export const SEARCH_INDEX_REPORT_LIMIT = 8 * 1024 * 1024;
+
+/** Count UTF-8 without allocating a second copy of a source/report string. */
+export function searchIndexTextBytes(value, max, label) {
+  const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
+  if (typeof value !== "string") fail("INVALID_WASM_RESPONSE", `${label} must be a string`);
+  if (value.length > max) fail("BUDGET_EXCEEDED", `${label} exceeds its byte limit`);
+  let bytes = 0;
+  for (let index = 0; index < value.length; index++) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = value.charCodeAt(++index);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) fail("INVALID_UNICODE", `invalid ${label} UTF-16`);
+      bytes += 4;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) fail("INVALID_UNICODE", `invalid ${label} UTF-16`);
+    else bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
+    if (bytes > max) fail("BUDGET_EXCEEDED", `${label} exceeds its byte limit`);
+  }
+  return bytes;
+}
+
+/** Coverage is acknowledged by the full native binding, never fabricated around
+ * a legacy index. A default request must not receive an unsolicited full index. */
+export function searchIndexReceipt(report, expected = {}, code = "UNSUPPORTED_WASM_PACKAGE") {
+  const receipt = authoringProfileReceipt(report, expected.profile, code);
+  if (report && typeof report === "object" && "profile" in report
+      && !Object.hasOwn(report, "profile"))
+    throw Object.assign(new Error("Search dialect receipt must be an own data property"), { code });
+  const field = report && typeof report === "object"
+    ? Object.getOwnPropertyDescriptor(report, "fullContent") : undefined;
+  const fullContent = field?.value;
+  if ((field && !Object.hasOwn(field, "value")) || fullContent !== expected.fullContent
+      || (fullContent !== undefined && fullContent !== true)
+      || (!field && report && "fullContent" in Object(report)))
+    throw Object.assign(new Error("Search output did not acknowledge the requested content coverage; rebuild matching renderer and worker packages"), { code });
+  return { ...receipt, ...(fullContent === true ? { fullContent } : {}) };
+}
+
+/** Validate the native schema before search results become navigable content.
+ * No string is interpreted as markup or as a resource authorization. */
+export function validateSearchIndex(report, expected = {}, code = "INVALID_WASM_RESPONSE") {
+  const fail = () => { throw Object.assign(new Error("Invalid native search index"), { code }); };
+  const field = (record, key) => {
+    if (!record || typeof record !== "object" || Array.isArray(record)) return fail();
+    const property = Object.getOwnPropertyDescriptor(record, key);
+    if (!property || !Object.hasOwn(property, "value")) return fail();
+    return property.value;
+  };
+  if (field(report, "schema") !== "fmd-search-index-v1") fail();
+  const entries = field(report, "entries");
+  if (!Array.isArray(entries) || entries.length > SEARCH_INDEX_REPORT_LIMIT / 32) fail();
+  for (let index = 0; index < entries.length; index++) {
+    const property = Object.getOwnPropertyDescriptor(entries, String(index));
+    if (!property || !Object.hasOwn(property, "value")) fail();
+    const entry = property.value, kind = field(entry, "kind");
+    if (!["heading", "paragraph"].includes(kind)
+        || typeof field(entry, "anchor") !== "string" || typeof field(entry, "text") !== "string") fail();
+    if (kind === "heading") {
+      const level = field(entry, "level");
+      if (!Number.isInteger(level) || level < 1 || level > 6) fail();
+    } else if ("level" in entry) fail();
+  }
+  searchIndexReceipt(report, expected, code);
+  return report;
+}
+
 /** Check that a renderer or analysis consumed the requested grammar. A legacy
  * facade that ignores extra arguments cannot supply a successful receipt.
  * Read only an own data property; an accessor is not an acknowledgment. */

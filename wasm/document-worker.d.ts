@@ -1,4 +1,4 @@
-import type { FmdAppearance, FmdDiagnostic, FmdRenderOptions, FmdPdfRenderOptions, FmdPdfVerifyOptions, FmdPdfVerificationReport, FmdInteractiveRenderOptions, FmdDiffOptions, FmdSemanticDiff, FmdAuthoringProfile } from "./franken_markdown.js";
+import type { FmdAppearance, FmdDiagnostic, FmdRenderOptions, FmdPdfRenderOptions, FmdPdfVerifyOptions, FmdPdfVerificationReport, FmdInteractiveRenderOptions, FmdDiffOptions, FmdSemanticDiff, FmdAuthoringProfile, FmdSearchOptions, FmdSearchIndex } from "./franken_markdown.js";
 
 export type DocumentFormat = "html" | "pdf" | "svg" | "epub" | "interactive-html";
 type Shared = Pick<FmdRenderOptions, "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize">;
@@ -76,6 +76,10 @@ export interface DocumentWorkerRenderer {
   readonly disposed: boolean;
   readonly pendingOperations: number;
   readonly pendingBytes: number;
+  /** Build a native index off the UI thread. Source, grammar and fullContent
+   * are captured before worker creation. Shares the render queue/cancellation;
+   * source is bounded to 4 MiB, report to min(maxOutputBytes, 8 MiB). */
+  searchIndex(markdown: string, options?: FmdSearchOptions, controls?: DocumentControl): Promise<FmdSearchIndex>;
   /** Full native PDF layout/authoring report from one owned source/options/assets
    * snapshot. Uses publication's queue, cancellation and deadlines. Source is
    * bounded to 4 MiB and the complete report to min(maxOutputBytes, 8 MiB).
@@ -105,5 +109,6 @@ export class FlowWorkerError extends Error { readonly code: string; }
 export const DOCUMENT_SOURCE_LIMIT: number;
 export const DOCUMENT_OUTPUT_LIMIT: number;
 export const COMPARISON_REPORT_LIMIT: number;
+export const SEARCH_INDEX_REPORT_LIMIT: number;
 /** Construction is synchronous and lazy; no worker or WASM starts until a valid render request. */
 export function createWorkerRenderer(options?: DocumentWorkerOptions): DocumentWorkerRenderer;

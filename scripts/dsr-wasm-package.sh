@@ -62,6 +62,8 @@ node --test wasm/tests/book_source_archive*.test.mjs
 node --test wasm/tests/book_source_folder*.test.mjs
 node --test wasm/document_batch*.test.mjs wasm/document_publication.test.mjs
 node --test wasm/document_comparison.test.mjs wasm/document_worker.test.mjs wasm/demo_worker.test.mjs wasm/pdf_page.test.mjs wasm/pdf_page_abi.test.mjs
+node --experimental-vm-modules --test --test-concurrency=1 wasm/search_index_api.test.mjs wasm/document_search.test.mjs
+node wasm/analysis_profile_smoke.mjs "$PACKAGE" "$PACKAGE/pkg/franken_markdown_bg.wasm"
 node --test --test-concurrency=1 wasm/tests/demo_workspace*.test.mjs
 node --test --test-concurrency=1 wasm/tests/demo_file_*.test.mjs
 node --test wasm/tests/flow_project*.test.mjs wasm/tests/flow_source_entry.test.mjs wasm/tests/flow_source_package.test.mjs wasm/tests/flow_demo_package.test.mjs

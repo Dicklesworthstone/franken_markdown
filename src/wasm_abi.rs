@@ -53,7 +53,8 @@ mod appearance_tests;
 
 mod analysis_profiles;
 pub use analysis_profiles::{
-    render_semantic_diff_html_profiled, search_index_profiled, semantic_diff_profiled,
+    render_semantic_diff_html_profiled, search_index_full, search_index_profiled,
+    semantic_diff_profiled,
 };
 
 mod svg;

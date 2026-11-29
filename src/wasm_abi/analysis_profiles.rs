@@ -45,6 +45,45 @@ fn search_index_inner(
     )))
 }
 
+/// Index all reader-visible content with publication-consistent anchors.
+///
+/// Code, tables, definitions, mathematics, supported HTML and referenced notes
+/// join the legacy heading/paragraph entries. The explicit receipt lets browser
+/// hosts refuse older packages that silently ignore the requested coverage.
+/// Unreferenced notes and inert HTML are not reader-visible search results.
+///
+/// # Errors
+/// Rejects an unknown authoring profile before parsing the source.
+#[wasm_bindgen(js_name = searchIndexFull)]
+pub fn search_index_full(
+    markdown: &str,
+    authoring_profile: Option<String>,
+) -> Result<String, JsValue> {
+    search_index_full_inner(markdown, authoring_profile.as_deref()).map_err(JsValue::from_str)
+}
+
+fn search_index_full_inner(
+    markdown: &str,
+    authoring_profile: Option<&str>,
+) -> Result<String, &'static str> {
+    let profile = parse_authoring_profile(authoring_profile)?;
+    let document = crate::parse_markdown_with_profile(markdown, profile);
+    let document = crate::apply_profile(&document, profile);
+    let mut json =
+        crate::search_index_json(&crate::search_index::build_full_search_index(&document));
+    // The shared serializer always emits one complete JSON object. Add only
+    // canonical receipt values; all document text stays in its escaped entries.
+    json.pop();
+    json.push_str(",\"fullContent\":true");
+    if let Some(profile) = profile {
+        json.push_str(",\"profile\":\"");
+        json.push_str(profile.as_str());
+        json.push('"');
+    }
+    json.push('}');
+    Ok(json)
+}
+
 /// Compare two revisions using one captured authoring dialect.
 ///
 /// Both originals use the selected grammar and publication transforms. The
@@ -291,6 +330,10 @@ mod tests {
         for profile in ["", " ", "gfm", "GFM-PLUS", "gfm-plus ", "2b"] {
             assert_eq!(
                 search_index_inner("source", Some(profile)),
+                Err("profile must be commonmark-gfm or gfm-plus")
+            );
+            assert_eq!(
+                search_index_full_inner("source", Some(profile)),
                 Err("profile must be commonmark-gfm or gfm-plus")
             );
         }

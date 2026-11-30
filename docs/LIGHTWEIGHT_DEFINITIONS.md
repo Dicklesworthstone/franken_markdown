@@ -54,7 +54,12 @@ Valid leading frontmatter is excluded before collecting blocks, references or
 footnotes. Admission follows the native parser's existing subset: exact `---`
 opening and closing lines, at least one nonempty assignment key using `=` or
 `:`, optional comments, ordinary/quoted values, and indented `|` or `>` block
-scalars with optional `+`/`-` chomping indicators. Unknown keys remain metadata.
+scalars with optional `+`/`-` chomping indicators. An empty `author:` key
+accepts a block list of names. Native publication joins the names in source
+order with commas. Unknown keys such as `tags:` also accept scalar block lists.
+List markers may align with their key or use a consistent deeper indentation.
+Quoted items can include literal commas, colons and hashes. Nested collections
+and malformed item indentation leave the original Markdown intact.
 Scalar indentation is validated, including partial dedents and over-indented
 leading blank lines. This is the project's metadata grammar, not full YAML.
 

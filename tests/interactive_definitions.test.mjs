@@ -317,3 +317,16 @@ test('an oversized unterminated label leaves later independent definitions usabl
   assert.match(html, /href="\/manual"/);
   assert.match(html, /\[xxx/);
 });
+
+test('YAML author and tag lists stay out of the body and its reference inventory', () => {
+  const source = "\ufeff---\r\ntitle: Guide\r\nauthor:\r\n- 'O''Brien, Mae'\r\n"
+    + '- "Sam: Docs #2" # lead\r\ntags:\r\n  - C#\r\n  - "[shadow]: /metadata"\r\n'
+    + 'lang: en\r\n---\r\n# Body\r\n\r\n[shadow]\r\n';
+  assert.equal(render(source), render('# Body\n\n[shadow]\n'));
+  for (const metadata of ['author:\n  - name: Jane', 'author:\n  - Jane\n    city: Paris',
+    "author:\n - 'unfinished", 'author:\n- Team\n  - Nested', 'title:\n - Wrong',
+    'author=\n - Jane', 'tags:\n- [nested, values]']) {
+    const input = '---\n' + metadata + '\n---\n# Body';
+    assert.notEqual(render(input), render('# Body'), metadata);
+  }
+});

@@ -3153,6 +3153,15 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       while (end > start && /\p{White_Space}/u.test(value[end - 1])) { charge(); end--; }
       return value.slice(start, end);
     };
+    // Match the native scalar block-list subset before removing metadata.
+    // Quoted names may contain separators, comments or escaped quotes.
+    function validSequenceScalar(raw) {
+      if (raw[0] === "'") return /^'(?:[^']|'')*'(?:[ \t]+#[\s\S]*)?$/u.test(raw);
+      if (raw[0] === '"') return /^"(?:[^"\\]|\\["\\])*"(?:[ \t]+#[\s\S]*)?$/u.test(raw);
+      const plain = trim(raw.split(/[ \t]#/, 1)[0]);
+      return plain.length > 0 && !/^[#\[\]{}&*!|>%@`]|^[-?](?:$|[ \t])|:(?:$|[ \t])/u.test(plain);
+    }
+    let sequenceParent = null, itemIndent = null;
     let sawAssignment = false, scalarParent = null, scalarIndent = null, leadingBlankIndent = 0;
     while (cursor < candidate.length) {
       const line = nextLine();
@@ -3171,10 +3180,22 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       }
       scalarParent = null;
       if (blank || /^[ \t]*#/.test(line)) continue;
+      const item = /^-(?:[ \t]([\s\S]*)|$)/u.exec(line.slice(indent));
+      if (item) {
+        if (sequenceParent === null || indent < sequenceParent || (itemIndent !== null && indent !== itemIndent)
+            || !validSequenceScalar(trim(item[1] || ''))) return body;
+        itemIndent = indent;
+        continue;
+      }
+      if (itemIndent !== null && indent > sequenceParent) return body;
+      sequenceParent = null; itemIndent = null;
       const separator = line.search(/[=:]/);
-      if (separator < 0 || !trim(line.slice(0, separator))) return body;
+      const key = separator < 0 ? '' : trim(line.slice(0, separator));
+      if (!key) return body;
       sawAssignment = true;
       const value = trim(line.slice(separator + 1));
+      if (line[separator] === ':' && (!value || value[0] === '#') && !/^(title|lang|toc|toc_depth)$/i.test(key))
+        sequenceParent = indent;
       const comment = value.search(/(?:^|\p{White_Space})#/u);
       const header = trim(comment < 0 ? value : value.slice(0, comment));
       if (/^[|>][+-]?$/.test(header)) {

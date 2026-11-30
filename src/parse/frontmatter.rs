@@ -4,8 +4,9 @@
 //! Supports the project's `key=value` grammar and a small YAML-style subset:
 //! `key: value`, quoted scalar values, and indented literal (`|`) or folded
 //! (`>`) block scalars with optional strip (`-`) or keep (`+`) chomping. This
-//! is NOT a general YAML/TOML parser: collections, tags, anchors, and explicit
-//! block indentation indicators are not interpreted. Recognized keys:
+//! also accepts single-line scalar items in YAML block lists for authors and
+//! unknown metadata (such as tags). Nested collections, tags, anchors, and explicit
+//! block indentation indicators are outside this subset. Recognized keys:
 //! `title`, `author`, `lang`, `toc`, `toc_depth`. Unknown keys are collected
 //! (never fatal) so the CLI can warn and editors can lint.
 //!
@@ -50,6 +51,7 @@ pub fn split_frontmatter(src: &str) -> (Option<Frontmatter>, &str) {
     let mut body_lines: Vec<&str> = Vec::new();
     let mut closed_at = None;
     let mut block_indent = None;
+    let mut sequence_parent = None;
     for line in lines.by_ref() {
         let trimmed = logical_line_content(line);
         if trimmed == "---" {
@@ -62,9 +64,12 @@ pub fn split_frontmatter(src: &str) -> (Option<Frontmatter>, &str) {
         if is_blank_line(trimmed)
             || trimmed.trim_start_matches([' ', '\t']).starts_with('#')
             || block_indent.is_some_and(|parent| indent > parent)
+            || (sequence_parent.is_some_and(|parent| indent >= parent)
+                && sequence_item(trimmed).is_some())
         {
             body_lines.push(trimmed);
-        } else if let Some((_, value)) = split_assignment(trimmed) {
+        } else if let Some((key, separator, value)) = split_assignment(trimmed) {
+            sequence_parent = sequence_header(key, separator, value).then_some(indent);
             block_indent = block_scalar_style(value).map(|_| indent);
             body_lines.push(trimmed);
         } else {
@@ -97,13 +102,17 @@ pub fn split_frontmatter(src: &str) -> (Option<Frontmatter>, &str) {
 
 /// The FIRST separator belongs to the key; later `=` or `:` characters are
 /// part of the value (notably equations, URLs, and quoted titles).
-fn split_assignment(line: &str) -> Option<(&str, &str)> {
+fn split_assignment(line: &str) -> Option<(&str, u8, &str)> {
     let separator = line.find(['=', ':'])?;
     let key = line[..separator].trim();
     if key.is_empty() {
         return None;
     }
-    Some((key, line[separator + 1..].trim()))
+    Some((
+        key,
+        line.as_bytes()[separator],
+        line[separator + 1..].trim(),
+    ))
 }
 
 fn leading_spaces(line: &str) -> usize {
@@ -112,6 +121,107 @@ fn leading_spaces(line: &str) -> usize {
 
 fn is_blank_line(line: &str) -> bool {
     line.bytes().all(|byte| byte == b' ' || byte == b'\t')
+}
+
+/// Block lists belong to an empty YAML mapping value. Legacy key=value
+/// metadata and the scalar-only title, language and TOC keys retain their grammar.
+fn sequence_header(key: &str, separator: u8, value: &str) -> bool {
+    separator == b':'
+        && (value.is_empty() || value.starts_with('#'))
+        && !["title", "lang", "toc", "toc_depth"]
+            .iter()
+            .any(|known| key.eq_ignore_ascii_case(known))
+}
+
+fn sequence_item(line: &str) -> Option<&str> {
+    let tail = line.trim_start_matches(' ').strip_prefix('-')?;
+    (tail.is_empty() || tail.starts_with([' ', '\t'])).then(|| tail.trim())
+}
+
+fn sequence_scalar(raw: &str) -> Option<String> {
+    if raw.starts_with(['\'', '"']) {
+        let quote = raw.chars().next()?;
+        let mut text = String::new();
+        let mut chars = raw[1..].char_indices().peekable();
+        while let Some((index, ch)) = chars.next() {
+            if ch == quote {
+                if quote == '\'' && chars.next_if(|(_, ch)| *ch == '\'').is_some() {
+                    text.push(quote);
+                    continue;
+                }
+                let rest = &raw[index + 2..];
+                return (rest.is_empty()
+                    || (rest.starts_with([' ', '\t']) && rest.trim_start().starts_with('#')))
+                .then_some(text);
+            }
+            if quote == '"' && ch == '\\' {
+                let (_, escaped) = chars.next()?;
+                if !matches!(escaped, '"' | '\\') {
+                    return None;
+                }
+                text.push(escaped);
+            } else {
+                text.push(ch);
+            }
+        }
+        return None;
+    }
+    let value = raw.split_once(" #").map_or(raw, |(value, _)| value);
+    let value = value
+        .split_once("\t#")
+        .map_or(value, |(value, _)| value)
+        .trim_end();
+    if value.is_empty()
+        || value.starts_with([
+            '#', '[', ']', '{', '}', '&', '*', '!', '|', '>', '%', '@', '`',
+        ])
+        || value == "?"
+        || value.starts_with("? ")
+        || value.starts_with("?\t")
+        || sequence_item(value).is_some()
+        || value.ends_with(':')
+        || value.contains(": ")
+        || value.contains(":\t")
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// A list may be indented or aligned with its key. All its markers must
+/// share a column; a mapping or continuation nested in an item is outside
+/// this grammar and leaves the entire document untouched.
+fn parse_sequence(lines: &[&str], index: &mut usize, parent: usize) -> Option<Option<String>> {
+    let mut cursor = *index;
+    let mut item_indent = None;
+    let mut joined = String::new();
+    while let Some(&line) = lines.get(cursor) {
+        if is_blank_line(line) || line.trim_start_matches([' ', '\t']).starts_with('#') {
+            cursor += 1;
+            continue;
+        }
+        let indent = leading_spaces(line);
+        let Some(raw) = sequence_item(line) else {
+            if item_indent.is_some() && indent > parent {
+                return None;
+            }
+            break;
+        };
+        if indent < parent || item_indent.is_some_and(|expected| indent != expected) {
+            return None;
+        }
+        let value = sequence_scalar(raw)?;
+        if item_indent.is_some() {
+            joined.push_str(", ");
+        }
+        joined.push_str(&value);
+        item_indent = Some(indent);
+        cursor += 1;
+    }
+    if item_indent.is_some() {
+        *index = cursor;
+    }
+    Some(item_indent.map(|_| joined))
 }
 
 #[derive(Clone, Copy)]
@@ -244,8 +354,18 @@ fn parse_frontmatter_lines(lines: &[&str]) -> Option<Frontmatter> {
         if is_blank_line(line) || line.trim_start_matches([' ', '\t']).starts_with('#') {
             continue;
         }
-        let (key, value) = split_assignment(line)?;
-        let value = if let Some(style) = block_scalar_style(value) {
+        if sequence_item(line).is_some() {
+            return None;
+        }
+        let (key, separator, value) = split_assignment(line)?;
+        let sequence = if sequence_header(key, separator, value) {
+            parse_sequence(lines, &mut index, leading_spaces(line))?
+        } else {
+            None
+        };
+        let value = if let Some(sequence) = sequence {
+            sequence
+        } else if let Some(style) = block_scalar_style(value) {
             let (parsed, next) = parse_block_scalar(lines, index, leading_spaces(line), style)?;
             index = next;
             parsed
@@ -375,6 +495,45 @@ mod tests {
         assert_eq!(fm.author.as_deref(), Some("Jane Doe\nTeam Rust"));
         assert_eq!(fm.toc, Some(true));
         assert_eq!(rest, "# Content\n");
+    }
+
+    #[test]
+    fn yaml_lists_preserve_publication_metadata_and_the_original_body() {
+        let input = "\u{feff}---\r\ntitle: Platform guide\r\nauthor: # contributors\r\n- 'O''Brien, Mae'\r\n- \"Sam: Docs #2\" # lead\r\ntags:\r\n  - api\r\n  # metadata comment\r\n  - C#\r\nlang: fr\r\n---\r\n# Body\r\n";
+        let (metadata, body) = split_frontmatter(input);
+        let metadata = metadata.unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("Platform guide"));
+        assert_eq!(
+            metadata.author.as_deref(),
+            Some("O'Brien, Mae, Sam: Docs #2")
+        );
+        assert_eq!(metadata.lang.as_deref(), Some("fr"));
+        assert_eq!(metadata.unknown_keys, ["tags"]);
+        assert_eq!(body, "# Body\r\n");
+    }
+
+    #[test]
+    fn unsupported_lists_keep_source_intact() {
+        for body in [
+            "author:\n  - name: Jane",
+            "author:\n  - Jane\n    surname: Smith",
+            "author:\n - Jane\n  - Sam",
+            "author:\n - - nested",
+            "author:\n -",
+            "author:\n - 'unfinished",
+            "author:\n - \"name\" trailing",
+            "tags:\n - [a,b]",
+            "title:\n - a title",
+            "lang=en\n- prose",
+            "author=\n - Jane",
+        ] {
+            let source = format!("---\n{body}\n---\n# Read me");
+            assert_eq!(
+                split_frontmatter(&source),
+                (None, source.as_str()),
+                "{body}"
+            );
+        }
     }
 
     #[test]

@@ -216,14 +216,18 @@ Before choosing those broad fallbacks, non-strict optimal rendering can recover
 a page plan when a heading or short introduction cannot fit with its subject.
 A measured introduction of up to three lines can introduce a figure, table,
 code block, or child list in the same source container. The planner compares
-the entire chain of headings and introductions with the smallest legal first
+the chain of headings and introductions with the smallest legal first
 fragment of the subject. For a figure this is the whole figure. For a paragraph
 it includes the rows needed to satisfy widow and orphan rules. For a table it
 includes the header and any rows that must stay with it. The introductory
 chain and the first fragment must each fit an empty page independently, while
 their combined fixed-point height and note reservations exceed the full page.
-Only the final block's keep with the subject becomes a finite, high-cost
-preference. Heading and introduction interiors, other keeps, explicit breaks,
+When the introductions alone exceed a page, the planner measures successive
+prefixes. If adding a complete introduction would overflow the prefix and each
+part fits independently, the planner admits a break before that introduction
+at a legal boundary and restarts measurement there. For the last fitting
+prefix, the same check uses the subject's first legal fragment. Each admitted
+keep becomes a finite, high-cost preference. Heading and introduction interiors, other keeps, explicit breaks,
 hard widow/orphan minima, baseline-grid heights and page-foot reservations
 retain the original planner's rules. The artwork and font sizes are unchanged.
 

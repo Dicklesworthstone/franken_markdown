@@ -892,3 +892,52 @@ fn optimal_heading_recovery_preserves_an_indivisible_three_line_paragraph() {
     assert!(roomy.pagination.page_breaks.is_exact());
     assert_eq!(painted_pages(&roomy.bytes).len(), 1);
 }
+
+#[test]
+fn oversized_heading_sequences_preserve_title_rules_and_body_fragments() {
+    use franken_markdown::{PdfPaginationStrategy, render_pdf_reported};
+
+    let headings = (0..10)
+        .map(|i| format!("## TITLE{i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let body = (0..12)
+        .map(|i| format!("BODY{i:02}"))
+        .collect::<Vec<_>>()
+        .join("  \n");
+    for source in [headings.clone(), format!("{headings}\n\n{body}")] {
+        let mut opts = small_options();
+        opts.strict_pagination = true;
+        assert_eq!(
+            render_pdf(&source, &opts).unwrap_err().code(),
+            "pagination_infeasible"
+        );
+
+        opts.strict_pagination = false;
+        opts.optimal_pagination = true;
+        let output = render_pdf_reported(&source, &opts).unwrap();
+        assert_eq!(
+            output.pagination.page_breaks.strategy,
+            PdfPaginationStrategy::RelaxedHeight
+        );
+        let pages = painted_pages(&output.bytes);
+        assert!(pages.len() > 1);
+        let mut previous = 0;
+        for i in 0..10 {
+            let page = page_of(&pages, &format!("TITLE{i:02}"));
+            assert!(page >= previous);
+            previous = page;
+        }
+        if source.contains("BODY") {
+            for i in 0..12 {
+                let page = page_of(&pages, &format!("BODY{i:02}"));
+                assert!(page >= previous);
+                previous = page;
+            }
+        }
+        for page in pages {
+            assert_eq!(page.rules.len(), page.text.matches("TITLE").count());
+            assert_ne!(page.text.matches("BODY").count(), 1);
+        }
+    }
+}

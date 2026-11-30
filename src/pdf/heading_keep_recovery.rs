@@ -2,9 +2,9 @@
 //!
 //! The hard planner always runs first. Measure the chain of headings and short
 //! introductions, then the smallest legal first fragment of their subject.
-//! Each must fit alone, while their combined heights and reservations cannot.
-//! The final block's keep is then priced by the existing boundary penalty;
-//! block interiors, the rest of the chain and every other hard rule survive.
+//! If the chain itself is too tall, restart it at complete introductions that
+//! would overflow an otherwise fitting prefix. At each admitted break both
+//! parts fit separately. Only the preceding keep becomes a priced preference.
 //! One bounded replan covers all admitted boundaries. Strict requests and the
 //! continued-footnote allocator never enter this recovery path.
 
@@ -97,11 +97,24 @@ fn boundaries(
         {
             let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
             let measured = Measured::prefix(&variant, end - start)?;
-            chain = Some(chain.unwrap_or_default().add(measured)?);
+            let previous = chain.unwrap_or_default();
+            let combined = previous.add(measured)?;
+            if chain.is_some()
+                && combined.occupied(prefix)? > capacity
+                && previous.occupied(prefix)? <= capacity
+                && measured.occupied(prefix)? <= capacity
+                && !pdf_split_is_hard_forbidden(lines, start)
+            {
+                // Even on a fresh page this whole prefix is impossible. Keep
+                // the current title intact and bonded to its following subject.
+                result.push(last_intro);
+                chain = Some(measured);
+            } else {
+                chain = Some(combined);
+            }
             last_intro = start;
         } else {
-            if lines[start].flow.kind != FlowKind::Heading
-                && !policy.break_before
+            if !policy.break_before
                 // A label, definition term or hyphenated word may independently
                 // forbid this boundary; recovery cannot weaken it.
                 && !pdf_split_is_hard_forbidden(lines, start)
@@ -340,7 +353,7 @@ mod tests {
         oversized[2].size = 101.0;
         cases.push(oversized);
         let mut headings = fixture();
-        headings[0].size = 81.0;
+        headings[0].size = 101.0;
         cases.push(headings);
         let mut definition = fixture();
         definition[1].flow.note_definition_keep_next = Some(true);
@@ -369,6 +382,23 @@ mod tests {
             );
             assert!(plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).is_none());
         }
+    }
+
+    #[test]
+    fn oversized_heading_prefix_restarts_at_a_legal_boundary() {
+        let mut lines = fixture();
+        lines[0].size = 81.0;
+        let page = page(100.0);
+        assert_eq!(
+            boundaries(&lines, page, LayoutUnit::ZERO, |_| 0.0),
+            Some(vec![0])
+        );
+        let recovered = plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).unwrap();
+        assert_eq!(recovered.ends[0], 1);
+        assert!(recovered.ends[1] >= 3, "second title stays with its figure");
+
+        lines[0].hyphenated = true;
+        assert!(plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).is_none());
     }
 
     #[test]

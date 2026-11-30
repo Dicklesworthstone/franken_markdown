@@ -33,12 +33,14 @@ export function fixture(t, { supported = true, openSupported = supported, saveSu
   const downloads = [], urls = [], revoked = [], renders = [], workspaces = [], prompts = [], pickers = [], timers = new Map();
   class Element extends EventTarget {
     _value = ""; checked = false; disabled = false; readOnly = false; textContent = ""; srcdoc = ""; children = [];
-    constructor(tag = "div") { super(); this.tag = tag; }
+    constructor(tag = "div") { super(); this.tag = tag; this.style = {}; }
     get value() { return this._value; }
     set value(value) { this._value = this.tag === "textarea" ? String(value).replace(/\r\n?/g, "\n") : String(value); }
     focus() { this.dispatchEvent(new Event("focus")); }
     appendChild(child) { this.children.push(child); child.parent = this; return child; }
+    append(...children) { for (const child of children) this.appendChild(child); }
     replaceChildren(...children) { this.children = children; }
+    setAttribute(name, value) { this[name] = String(value); }
     removeAttribute(name) { delete this[name]; }
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
     click() {
@@ -54,7 +56,14 @@ export function fixture(t, { supported = true, openSupported = supported, saveSu
   els.title.value = "Original title"; els.author.value = "Author"; els["line-numbers"].checked = true;
   els["image-folder"].webkitdirectory = true;
   const access = observeAccess ? sourceAccessFixture([els.markdown]) : null;
-  const doc = { querySelector: selector => els[selector.slice(1)], createElement: tag => new Element(tag), body: new Element("body") };
+  const descendant = (nodes, id) => {
+    for (const node of nodes) {
+      if (node.id === id) return node;
+      const match = descendant(node.children, id); if (match) return match;
+    }
+  };
+  const doc = { querySelector: selector => els[selector.slice(1)] ?? descendant(Object.values(els), selector.slice(1)),
+    createElement: tag => new Element(tag), body: new Element("body") };
   const win = new EventTarget(); let sequence = 0;
   win.approve = true; win.isSecureContext = supported;
   win.picked = new MemoryFileHandle(); win.saveTarget = new MemoryFileHandle("saved.md", "");

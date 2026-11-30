@@ -79,9 +79,9 @@ checked. **Reload file version** is an explicit discard/reopen operation, with a
 second disk comparison after confirmation so a changing file is not installed
 from an outdated read.
 
-### Review and merge external changes in Flow
+### Review and merge external changes
 
-The Flow panel's **Review external changes** reads the connected file and compares
+Both demos' **Review external changes** reads the connected file and compares
 three exact source versions: the last disk baseline, your current editor, and the
 current disk version. You can review before attempting Save, or use it to resolve
 a conflict found during Save. Review does not change the editor, request write
@@ -100,9 +100,12 @@ the existing Unicode and 4 MiB UTF-8 source limits.
 
 **Apply review to editor** re-reads the exact disk contents and checks the source,
 filename, file association, and editor access again. If either side changed,
-review again. Applying uses the ordinary source-edit path: undo/redo, applied
-publishing settings, and image grants remain available, and the normal preview,
-draft, and download invalidation listeners receive that edit. **Discard review**
+review again. Applying keeps the current document's title, authoring grammar,
+publishing settings, and image grants. The normal preview, draft, and download
+invalidation listeners receive that edit. In Flow, the edit also participates in
+its source undo/redo history. The ordinary HTML/PDF demo preserves the exact
+reviewed BOM and line terminators for source downloads and subsequent file saves,
+even when its textarea displays normalized newlines. **Discard review**
 leaves editor and disk untouched. Changing the source or filename,
 importing/restoring a document, disconnecting, or suspending the page retires the
 review. Completing a custom-text composition is required before Apply.
@@ -115,8 +118,9 @@ reports that match without claiming a write. A later external change is still
 detected by Save. An **uncertain** previous write cannot be cleared by merging:
 keep a recovery copy, then explicitly reload or save to a different file.
 
-This review UI is available in the Flow demo. The ordinary HTML/PDF demo retains
-its explicit reload, save-elsewhere, and recovery-download conflict options.
+Both demos also retain explicit reload, save-elsewhere, and recovery-download
+conflict options. Reviewing and applying remain available when rendering fails;
+renderer startup never acquires file-write permission.
 
 These checks are **not an operating-system-wide compare-and-swap**. Another
 application can write between the final comparison and close, and exclusive
@@ -165,11 +169,12 @@ picker invocation, temporary access changes, rendering failures, and file saving
 while an offline workspace is prepared. Package tests check the actual
 entrypoint, manifest and both assemblers; they do not substitute for a generated
 WASM package build.
-Flow merge checks exercise the real bounded merger, source controller, and undo
-history, including editor-only Apply followed by explicit Save, conflict choices,
-custom resolution and composition, repeated BOM/CRLF byte restoration, budget
-refusal, changed-disk rechecks, stale decisions and editor access, callback
-reentry, resource preservation, and suspension. These use the same explicit
+Both demos' merge checks exercise the real bounded merger and source controllers,
+including editor-only Apply followed by explicit Save, conflict choices, custom
+resolution and composition, repeated BOM/CRLF byte restoration, budget refusal,
+changed-disk rechecks, same-length edits and same-name replacements during reads,
+stale decisions and editor access, callback reentry, resource preservation, and
+suspension. Flow additionally checks its undo history. These use the same explicit
 file-system/DOM doubles; they do not establish native browser file permissions.
 
 Native file-picker UX, user-visible filesystem permissions, real writable-stream

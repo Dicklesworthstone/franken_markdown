@@ -677,12 +677,36 @@ export function createDemoController(doc, win, factory = createWorkerRenderer, {
       || current.source !== source || current.filename !== filename)
       throw Object.assign(new Error("The saved file was verified, but the editor changed while naming it. Choose the file again to reconnect."), { code: "STALE_SOURCE" });
   }
+  function applyReviewedSource(next, expected) {
+    requireReplacement();
+    const before = sourceDocument();
+    if (before.filename !== expected.filename || before.source !== expected.source || next.filename !== before.filename)
+      throw Object.assign(new Error("The editor changed after this file review. Review the current source again."), { code: "STALE_SOURCE" });
+    if (next.source === before.source) return;
+    const accessRevision = sourceAccess.synchronize(), identity = sourceIdentity, revision = sourceRevision;
+    // This edits the current document. Keep its title, dialect, publishing
+    // settings and explicit image grants; an Open/Reload transaction replaces
+    // those instead. Anchor the exact reviewed bytes before textarea newline
+    // normalization so source download and a later Save retain BOM/CRLF.
+    els.markdown.value = next.source;
+    cleanSource = els.markdown.value;
+    originalSource = next.source;
+    schedulePreview(true);
+    els.markdown.dispatchEvent(new Event("input", { bubbles: true }));
+    els.markdown.focus();
+    const installed = sourceDocument();
+    if (!alive || suspended || composing || sourceIdentity !== identity || sourceRevision !== revision + 1
+      || sourceAccess.synchronize() !== accessRevision || sourceAccess.blocked()
+      || installed.filename !== next.filename || installed.source !== next.source)
+      throw Object.assign(new Error("The editor changed while applying the file review. Its newer state is retained; reopen the file to reconnect."), { code: "STALE_SOURCE" });
+    els.fileStatus.textContent = `File review applied to ${next.filename}. Settings and local image access are retained. Use Save current file to write any unsaved changes.`;
+  }
   function startFiles() {
     try {
       directFiles = createDemoFileControls({
         root: doc, window: win, sourceEditor: els.markdown,
         readDocument: sourceDocument, replaceDocument: next => replaceSource(next, "Opened"),
-        renameDocument: renameSource, downloadMarkdown,
+        renameDocument: renameSource, applySource: applyReviewedSource, downloadMarkdown,
         isBlocked: () => !alive || suspended || composing || fileJob !== null,
         beforeOpen() {
           requireReplacement();
@@ -691,8 +715,12 @@ export function createDemoController(doc, win, factory = createWorkerRenderer, {
           retirePublication("File opening started. Prepare a fresh publication after the source is ready.");
           retireWorkspace("File opening started. Prepare the editable workspace after the source is ready.");
         },
+        beforeApply() {
+          requireReplacement();
+          sourceChanged(); // Retire a delayed browser-draft restore before disk reread.
+        },
         onState(state) {
-          directSourcePending = state?.busy === "Open" || state?.busy === "Reload";
+          directSourcePending = ["Open", "Reload", "Apply file review"].includes(state?.busy);
           refreshWorkspaceControls();
           refreshPublicationControls();
         },

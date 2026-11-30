@@ -32,7 +32,8 @@ test("direct demo saving ships the shared source-only file engine and exposes ev
   for (const file of ["demo/flow_file_session.mjs", "demo/flow_document.mjs", "flow_session.mjs"])
     assert(visited.has(file), `The shared source engine is absent: ${file}`);
   const html = await readFile(join(wasm, "demo/index.html"), "utf8");
-  for (const action of ["open", "save", "save-as", "reload", "keep", "backup", "disconnect", "status"])
+  for (const action of ["open", "save", "save-as", "review", "reload", "keep", "backup", "disconnect", "status",
+    "merge", "merge-content", "merge-apply", "merge-discard"])
     assert.equal([...html.matchAll(new RegExp(`id="direct-file-${action}"`, "g"))].length, 1);
   const demo = await readFile(join(wasm, "demo/demo.js"), "utf8");
   assert.match(demo, /import \{ createDemoFileControls \} from "\.\/demo_file_controls\.mjs"/);

@@ -2101,6 +2101,11 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     if (inParagraph) column = indentation(lines[line]).end;
     else while (lines[line][column] === ' ' && column < 3) column++;
     if (lines[line][column] !== '[') return null;
+    // A hanging footnote-shaped line is visible paragraph content, not an
+    // ordinary link definition. Removing it would hide the line and grant the
+    // following source permission to define phantom links. Genuine footnotes
+    // are collected by parseBlocks before this reference-only recognizer.
+    if (footnoteMarker(lines[line].slice(column))) return null;
     column++;
     let label = '', characters = 0;
     while (line < lines.length) {

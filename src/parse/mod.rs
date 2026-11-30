@@ -2817,6 +2817,16 @@ impl ReferenceDefinitionScan {
         if is_blank_line(line) {
             return None;
         }
+        if self.lines > 0 {
+            // A reference belongs to one paragraph. Its unfinished label,
+            // destination or title cannot consume a heading, fence or other
+            // block that terminates that paragraph. Hanging indentation stays
+            // valid, exactly as in ordinary paragraph continuation.
+            let scan = BlockStartScan::new(line, trim_space_tab(line));
+            if scanned_paragraph_interrupt(scan) || scanned_setext_underline(scan).is_some() {
+                return None;
+            }
+        }
         let line = if self.lines == 0 {
             if leading_spaces(line) > 3 {
                 return None;

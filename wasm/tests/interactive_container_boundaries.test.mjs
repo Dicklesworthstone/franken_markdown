@@ -132,14 +132,23 @@ test('ordered markers other than one and empty items cannot interrupt a matched 
     '<ul>\n<li>first</li>\n</ul>\n<ol start="2">\n<li>continued</li>\n</ol>\n');
 });
 
-test('multiline reference titles cannot manufacture a fence or heading in container ownership', () => {
+test('real block boundaries stop reference titles while escaped markers stay in their container', () => {
   for (const prefix of ['> ', '- ']) {
     const indent = prefix === '> ' ? '> ' : '  ';
     const source = `${prefix}[ref]: /real "title\n${indent}# literal heading\n${indent}\`\`\` literal fence\n${indent}tail"\ncontinued\n\n[ref]`;
     const html = render(source);
-    assert.match(html, /<a href="\/real" title="title\n# literal heading\n``` literal fence\ntail">ref<\/a>/, source);
-    assert.doesNotMatch(html, /<pre>|<h[1-6]/, source);
-    assert.ok(html.indexOf('continued') < Math.max(html.indexOf('</blockquote>'), html.indexOf('</ul>')), source);
+    // CommonMark.js 0.31.2 preserves these blocks and rejects the reference.
+    assert.match(html, /<h1 id="literal-heading">literal heading<\/h1>/, source);
+    assert.match(html, /<pre><code class="language-literal">tail&quot;\n<\/code><\/pre>/, source);
+    assert.doesNotMatch(html, /href="\/real"/, source);
+    assert.ok(html.endsWith('<p>continued</p>\n<p>[ref]</p>\n'), source);
+
+    const escaped = source.replace(indent + '# literal', indent + '\\# literal')
+      .replace(indent + '``` literal', indent + '\\``` literal');
+    const retained = render(escaped);
+    assert.match(retained, /<a href="\/real" title="title\n# literal heading\n``` literal fence\ntail">ref<\/a>/, escaped);
+    assert.doesNotMatch(retained, /<pre>|<h[1-6]/, escaped);
+    assert.ok(retained.indexOf('continued') < Math.max(retained.indexOf('</blockquote>'), retained.indexOf('</ul>')), escaped);
   }
 });
 

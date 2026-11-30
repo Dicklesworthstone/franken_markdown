@@ -211,13 +211,20 @@ test('HTML starts cannot become pipe-table cells or consume subsequent real tabl
   }
 });
 
-test('code and reference-title grammars retain their own HTML-looking content', () => {
+test('code and valid reference titles retain HTML-looking content without hiding block starts', () => {
   const text = '<custom>\n[r]: /hidden\n</custom>';
   for (const fenced of ['```\n' + text + '\n```', text.split('\n').map(line => '    ' + line).join('\n')]) {
     assert.equal(render(fenced + '\n\n[r]'), '<pre><code>' + escape(text) + '\n</code></pre>\n<p>[r]</p>\n');
   }
   const title = 'title\n<custom>\n# literal\n</custom>\nend';
+  // CommonMark.js 0.31.2: the type-seven tag cannot interrupt this
+  // paragraph, but the following heading still terminates the title.
   assert.equal(render('[r]: /right "' + title + '"\n\n[r]'),
+    '<p>[r]: /right &quot;title\n&lt;custom&gt;</p>\n'
+    + '<h1 id="literal">literal</h1>\n'
+    + '<p>&lt;/custom&gt;\nend&quot;</p>\n<p>[r]</p>\n');
+  const escapedTitle = title.replace('# literal', '\\# literal');
+  assert.equal(render('[r]: /right "' + escapedTitle + '"\n\n[r]'),
     '<p><a href="/right" title="' + escape(title) + '">r</a></p>\n');
 });
 

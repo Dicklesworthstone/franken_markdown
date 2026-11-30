@@ -113,7 +113,10 @@ test('multiline labels preserve Unicode content while folding ASCII padding and 
 
 test('reference collection retains Unicode-only label and title lines in containers', () => {
   const quote = '> [\u00a0]: /target "first\n> \u00a0\n> # title content\n> last"\n>\n> [label][\u00a0]\n';
-  assert.equal(render(quote), '<blockquote>\n<p><a href="/target" title="first\n\u00a0\n# title content\nlast">label</a></p>\n</blockquote>\n');
+  assert.match(render(quote), /<h1 id="title-content">title content<\/h1>/);
+  assert.doesNotMatch(render(quote), /href="\/target"/);
+  const escaped = quote.replace('# title content', '\\# title content');
+  assert.equal(render(escaped), '<blockquote>\n<p><a href="/target" title="first\n\u00a0\n# title content\nlast">label</a></p>\n</blockquote>\n');
   const list = '- [\u00a0]: /target "first\n  \u00a0\n  last"\n\n[label][\u00a0]\n';
   assert.match(render(list), /<a href="\/target" title="first\n\u00a0\nlast">label<\/a>/);
   assert.doesNotMatch(render(list), /<h[1-6]\b/);
@@ -138,10 +141,13 @@ test('ASCII blank lines still reject same-line-started titles and empty labels',
 });
 
 test('preserved Unicode title lines keep markup inert and unsafe URLs blocked', () => {
-  const title = 'first\n\u00a0\n<script>[hidden](/hidden)</script>&quot; onmouseover=&quot;x';
+  const title = 'first\n\u00a0\n\\<script>[hidden](/hidden)</script>&quot; onmouseover=&quot;x';
   const html = render('[ref]: /safe "' + title + '"\n\n[label][ref]\n');
   assert.match(html, /href="\/safe"/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>| onmouseover="|href="\/hidden"/);
   assert.doesNotMatch(render('[ref]: javascript:alert(1) "' + title + '"\n\n[label][ref]\n'), /<a\b|<script>/);
+  const interrupted = render('[ref]: /safe "' + title.replace('\\<script>', '<script>') + '"\n\n[label][ref]\n');
+  assert.match(interrupted, /\[ref\]: \/safe/);
+  assert.doesNotMatch(interrupted, /href="\/safe"|<script>| onmouseover="|href="\/hidden"/);
 });

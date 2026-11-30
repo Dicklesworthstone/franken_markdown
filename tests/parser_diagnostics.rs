@@ -87,10 +87,18 @@ fn definition_list_terms_have_their_own_grammar() {
 
 #[test]
 fn accepted_references_keep_precedence_over_definition_list_terms() {
-    for source in ["[term]:\n===\n", "[term]:\n:\n"] {
-        assert_clean(source);
-        assert!(parse_markdown(source).blocks.is_empty());
-    }
+    let source = "[term]:\n:\n";
+    assert_clean(source);
+    assert!(parse_markdown(source).blocks.is_empty());
+    // A setext underline ends the candidate's paragraph before it can become
+    // a reference destination (CommonMark.js 0.31.2).
+    assert_eq!(
+        parse_markdown("[term]:\n===\n").blocks,
+        [franken_markdown::Block::Heading {
+            level: 1,
+            inlines: vec![franken_markdown::Inline::Text("[term]:".into())],
+        }]
+    );
     let source = "[term]: /target\n: An ordinary paragraph.\n\nUse [term].\n";
     assert_clean(source);
     assert_eq!(

@@ -2151,6 +2151,10 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     return trimSpaceTab(text);
   }
+  // A reference definition owns only its paragraph. Real block starts and
+  // setext underlines end unfinished labels, destinations and titles, while
+  // four-column indentation and noninterrupting markers remain continuation.
+  const referenceParagraphLine = line => !setextLevel(line) && !interruptsParagraph(line);
   // Reference definitions have a different grammar from inline destinations:
   // their label, destination and title can continue onto subsequent lines. A
   // cursor reads only this candidate, never joins the remaining document. All
@@ -2160,6 +2164,11 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     // titles from the retained source so container tabs remain literal data.
     if (!inParagraph && indentation(lines[start]).width > 3) return null;
     const sourceLine = index => literalCodeLine(lines, index, 0);
+    function continues(row) {
+      if (row >= lines.length) return false;
+      charge(lines[row].length + 1);
+      return referenceParagraphLine(lines[row]);
+    }
     let line = start, column = indentation(sourceLine(start)).end;
     if (sourceLine(line)[column] !== '[') return null;
     // A hanging footnote-shaped line is visible paragraph content, not an
@@ -2173,9 +2182,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       charge();
       const text = sourceLine(line), ch = text[column];
       if (ch === undefined) {
-        if (line + 1 >= lines.length) return null;
-        charge(sourceLine(line + 1).length + 1);
-        if (blankLine(sourceLine(line + 1))) return null;
+        if (!continues(line + 1)) return null;
         label += '\n'; characters++; line++; column = 0;
       } else if (ch === ']') {
         column++;
@@ -2199,7 +2206,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     spaces();
     if (column === sourceLine(line).length) {
-      if (line + 1 >= lines.length) return null;
+      if (!continues(line + 1)) return null;
       line++; column = 0; spaces();
       if (column === sourceLine(line).length) return null; // no blank line before a destination
     }
@@ -2242,9 +2249,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         charge();
         const text = sourceLine(row), ch = text[col];
         if (ch === undefined) {
-          if (row + 1 >= lines.length) return null;
-          charge(sourceLine(row + 1).length + 1);
-          if (blankLine(sourceLine(row + 1))) return null;
+          if (!continues(row + 1)) return null;
           title += '\n'; row++; col = 0; continue;
         }
         if (ch === close) {
@@ -2267,7 +2272,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     // A malformed same-line title invalidates the whole definition. A malformed
     // next-line title leaves the already-valid URL definition in place and the
     // untouched candidate line available for normal block parsing.
-    if (line + 1 < lines.length) {
+    if (continues(line + 1)) {
       line++; column = 0; spaces();
       const result = titleAt(line, column);
       if (result) return {label, url, title: result.title, consumed: result.end - start + 1};
@@ -2275,14 +2280,14 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     return {label, url, title: '', consumed: destinationLine - start + 1};
   }
   // Constant-size recognition state for a reference candidate crossing physical
-  // lines. Container collection must not treat title text as a fence or heading,
-  // and must never repeatedly reparse an accumulated label/title prefix.
+  // lines. Container collection shares paragraph boundaries with the actual
+  // recognizer without repeatedly reparsing accumulated label/title prefixes.
   function referenceTail() {
     let phase = 'label', lines = 0, characters = 0, hasText = false;
     let escaped = false, nesting = 0, separated = false, close = '';
     const punctuation = ch => /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/.test(ch);
     return line => {
-      if (blankLine(line)) return null;
+      if (blankLine(line) || lines && !referenceParagraphLine(line)) return null;
       if (!lines++) {
         const trimmed = line.replace(/^[ \t]+/, '');
         if (indentation(line).width > 3 || !trimmed.startsWith('[')) return null;

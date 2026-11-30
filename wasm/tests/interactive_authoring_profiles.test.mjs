@@ -133,7 +133,9 @@ test('reference prefixes and definitions are collected with native block precede
     + '<p><a href="/target">r</a></p>\n');
   assert.equal(render(source, 'commonmark-gfm'), '<p>Term\n: <a href="/literal">definition</a></p>\n'
     + '<p><a href="/target">r</a></p>\n');
-  for (const destination of [':', '===']) assert.equal(render('[term]:\n' + destination + '\n'), '');
+  assert.equal(render('[term]:\n:\n'), '');
+  // Setext closes the paragraph before an unfinished definition can consume it.
+  assert.equal(render('[term]:\n===\n'), '<h1 id="term">[term]:</h1>\n');
   assert.equal(render('[term]: /target\n: An ordinary paragraph.\n\nUse [term].'),
     '<p>: An ordinary paragraph.</p>\n<p>Use <a href="/target">term</a>.</p>\n');
   assert.equal(render('[term]:\n: Definition.'), dl(pair('[term]:', 'Definition.')));

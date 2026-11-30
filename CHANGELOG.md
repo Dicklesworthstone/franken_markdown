@@ -67,6 +67,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native and standalone browser reference definitions stop at actual paragraph
+  boundaries. Unfinished labels, destinations and titles can no longer consume
+  following code fences, headings, lists, quotes, HTML blocks or setext underlines
+  and expose example links or images. Escaped and indented multiline continuations
+  remain valid, with matching source/destination spans and container ownership.
+
 - Nested dollar-delimited math inside complete TeX groups stays inside its
   containing formula across native and standalone interactive parsing. Inner
   links, images, notes and table pipes retain mathematical ownership; enclosing

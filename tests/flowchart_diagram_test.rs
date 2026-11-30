@@ -200,6 +200,25 @@ fn feedback_loops_keep_parallel_nodes_on_five_layers_in_every_direction() {
 }
 
 #[test]
+fn predeclared_nodes_do_not_reverse_a_feedback_workflow() {
+    let workflow = "A-->B; B-->C; B-->D; C-->E; D-->E; E-->A; E-->Exit";
+    for direction in ["TD", "LR"] {
+        let source = format!("flowchart {direction}\nE; D; C; B; A; {workflow}");
+        let svg = render_diagram_svg(&source, "mermaid").unwrap();
+        let axis = |label| {
+            let (x, y) = position(&svg, label);
+            if direction == "TD" { y } else { x }
+        };
+        assert!(axis("A") < axis("B"));
+        assert!(axis("B") < axis("C"));
+        assert_eq!(axis("C"), axis("D"));
+        assert!(axis("D") < axis("E"));
+        assert!(axis("E") < axis("Exit"));
+        assert_eq!(edges(&svg), 7);
+    }
+}
+
+#[test]
 fn downstream_dag_branches_do_not_inherit_a_cycles_serial_fallback() {
     let source = "flowchart TD\nA-->B; B-->A; B-->C; B-->D; C-->E; D-->E; \
                   X-->Y; Y-->X; Y-->Z; I; I-->I;";

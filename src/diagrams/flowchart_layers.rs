@@ -1,9 +1,10 @@
 //! Stable layers for directed graphs with feedback loops.
 //!
 //! All acyclic dependencies retain the existing longest-path layers. Within a
-//! strongly connected component, source order selects a deterministic forward
-//! orientation: self-loops and edges to earlier nodes are feedback for layering
-//! only. The original edges remain intact for drawing and outside-lane routing.
+//! strongly connected component, compare declaration order with the order in
+//! which nodes first appear on edges. Prefer the one retaining more forward
+//! edges, with declaration order breaking ties. The original edges remain intact
+//! for drawing and outside-lane routing.
 //! This is a bounded layout heuristic, not a minimum-feedback or optimal-layout
 //! solver. Both component traversals are iterative and visit each edge once.
 
@@ -22,6 +23,8 @@ pub(super) fn assign(
         .collect();
     let mut outgoing = vec![Vec::new(); node_order.len()];
     let mut incoming = vec![Vec::new(); node_order.len()];
+    let mut edge_order = vec![usize::MAX; node_order.len()];
+    let mut next_rank = 0;
     for edge in edges {
         if let (Some(&from), Some(&to)) = (
             indices.get(edge.from.as_str()),
@@ -29,13 +32,42 @@ pub(super) fn assign(
         ) && nodes.contains_key(&edge.from)
             && nodes.contains_key(&edge.to)
         {
+            for index in [from, to] {
+                if edge_order[index] == usize::MAX {
+                    edge_order[index] = next_rank;
+                    next_rank += 1;
+                }
+            }
             outgoing[from].push(to);
             incoming[to].push(from);
         }
     }
 
     let components = components(&outgoing, &incoming);
-    let forward = |from: usize, to: usize| components[from] != components[to] || from < to;
+    // Grouped or alphabetical node declarations can precede the entire
+    // workflow. Choose an order independently for each cyclic component.
+    let mut scores = vec![(0usize, 0usize); node_order.len()];
+    for (from, neighbors) in outgoing.iter().enumerate() {
+        for &to in neighbors {
+            if components[from] == components[to] {
+                let (declared, connected) = &mut scores[components[from]];
+                *declared += usize::from(from < to);
+                *connected += usize::from(edge_order[from] < edge_order[to]);
+            }
+        }
+    }
+    let forward = |from: usize, to: usize| {
+        let component = components[from];
+        if components[to] != component {
+            return true;
+        }
+        let (declared, connected) = scores[component];
+        if connected > declared {
+            edge_order[from] < edge_order[to]
+        } else {
+            from < to
+        }
+    };
     let mut in_degrees = vec![0usize; node_order.len()];
     for (from, neighbors) in outgoing.iter().enumerate() {
         for &to in neighbors {
@@ -63,7 +95,7 @@ pub(super) fn assign(
         }
     }
     // Condensation edges form a DAG, and the remaining edges inside each
-    // component strictly increase source order. Every node therefore receives
+    // component strictly increase its selected rank. Every node therefore receives
     // a layer; no source-order fallback can serialize a cyclic branch or its
     // downstream acyclic neighbors.
     for (id, layer) in node_order.iter().zip(layers) {

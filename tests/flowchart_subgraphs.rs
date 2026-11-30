@@ -139,6 +139,298 @@ fn descendant(owner: &str, group: &str, parents: &BTreeMap<&str, &str>) -> bool 
     }
 }
 
+fn directed_port(bounds: Bounds, direction: &str, outgoing: bool) -> (f32, f32) {
+    let end = matches!(direction, "TD" | "TB" | "LR") == outgoing;
+    if matches!(direction, "LR" | "RL") {
+        (
+            bounds.x + if end { bounds.width } else { 0.0 },
+            bounds.y + bounds.height / 2.0,
+        )
+    } else {
+        (
+            bounds.x + bounds.width / 2.0,
+            bounds.y + if end { bounds.height } else { 0.0 },
+        )
+    }
+}
+
+/// Inspect the emitted scene, including every routing segment, instead of
+/// deriving expected positions from the layer implementation.
+fn assert_directed_scene(
+    svg: &str,
+    edges: &[(&str, &str, &str)],
+    owners: &BTreeMap<&str, &str>,
+    parents: &BTreeMap<&str, &str>,
+    groups: &[&str],
+) {
+    let root = svg.lines().next().unwrap();
+    let canvas = Bounds {
+        x: 0.0,
+        y: 0.0,
+        width: number(root, "width"),
+        height: number(root, "height"),
+    };
+    let nodes: BTreeMap<_, _> = owners.keys().map(|&id| (id, node(svg, id))).collect();
+    let groups: BTreeMap<_, _> = groups.iter().map(|&id| (id, group(svg, id))).collect();
+    for (&id, &bounds) in &nodes {
+        assert!(canvas.contains(bounds), "node {id} outside canvas");
+        for (&other, &other_bounds) in &nodes {
+            if id != other {
+                assert!(!bounds.overlaps(other_bounds), "{id} overlaps {other}");
+            }
+        }
+        for (&group, &group_bounds) in &groups {
+            if descendant(owners[id], group, parents) {
+                assert!(group_bounds.contains(bounds), "{id} outside {group}");
+                assert!(
+                    bounds.y >= group_bounds.y + 32.0,
+                    "{id} covers {group} title"
+                );
+            } else {
+                assert!(
+                    !group_bounds.overlaps(bounds),
+                    "{id} enters foreign {group}"
+                );
+            }
+        }
+    }
+    for (&id, &bounds) in &groups {
+        assert!(canvas.contains(bounds), "group {id} outside canvas");
+        if let Some(parent) = parents.get(id) {
+            assert!(groups[parent].contains(bounds));
+            assert!(bounds.y >= groups[parent].y + 32.0);
+        }
+        for (&other, &other_bounds) in &groups {
+            if !descendant(id, other, parents) && !descendant(other, id, parents) {
+                assert!(
+                    !bounds.overlaps(other_bounds),
+                    "groups {id}/{other} overlap"
+                );
+            }
+        }
+    }
+    let routes = paths(svg);
+    assert_eq!(routes.len(), edges.len());
+    for (route, &(from, to, direction)) in routes.iter().zip(edges) {
+        for (actual, expected) in [
+            (route[0], directed_port(nodes[from], direction, true)),
+            (
+                *route.last().unwrap(),
+                directed_port(nodes[to], direction, false),
+            ),
+        ] {
+            assert!(
+                (actual.0 - expected.0).abs() < 0.11 && (actual.1 - expected.1).abs() < 0.11,
+                "{from}->{to} has wrong {direction} port: {actual:?} != {expected:?}"
+            );
+        }
+        for &(x, y) in route {
+            assert!(x.is_finite() && y.is_finite());
+            assert!(x >= 0.0 && y >= 0.0 && x <= canvas.width && y <= canvas.height);
+        }
+        for segment in route.windows(2) {
+            assert!(
+                (segment[0].0 - segment[1].0).abs() < 0.11
+                    || (segment[0].1 - segment[1].1).abs() < 0.11,
+                "diagonal connector at a changed container axis: {segment:?}"
+            );
+            for (&id, &bounds) in &nodes {
+                assert!(
+                    !bounds.segment_inside(segment[0], segment[1]),
+                    "{from}->{to} crosses node {id}: {segment:?}"
+                );
+            }
+            for (&id, &bounds) in &groups {
+                if !descendant(owners[from], id, parents) && !descendant(owners[to], id, parents) {
+                    assert!(
+                        !bounds.segment_inside(segment[0], segment[1]),
+                        "{from}->{to} crosses foreign group {id}: {segment:?}"
+                    );
+                }
+            }
+        }
+    }
+    for caption in svg
+        .lines()
+        .filter(|line| line.contains("class=\"fmd-edge-label-bg\""))
+    {
+        let bounds = Bounds::rect(caption);
+        assert!(canvas.contains(bounds));
+        assert!(nodes.values().all(|node| !node.overlaps(bounds)));
+    }
+}
+
+#[test]
+fn nested_local_directions_keep_their_own_axes_ports_and_complete_bounds() {
+    let owners = BTreeMap::from([
+        ("A", "Outer"),
+        ("B", "Outer"),
+        ("C", "Inherited"),
+        ("D", "Inherited"),
+        ("E", "Nested"),
+        ("F", "Nested"),
+        ("Outside", ""),
+        ("Tail", ""),
+    ]);
+    let parents = BTreeMap::from([("Inherited", "Outer"), ("Nested", "Outer")]);
+    for outer in ["TD", "BT", "LR", "RL"] {
+        for local in ["TD", "BT", "LR", "RL"] {
+            for nested in ["TD", "BT", "LR", "RL"] {
+                let code = format!(
+                    "flowchart {outer}\nsubgraph Outer[Local]\ndirection {local}\n\
+                     A --> B\nsubgraph Inherited\nC --> D\nend\n\
+                     subgraph Nested\ndirection {nested}\nE --> F\n\
+                     F -->|feedback| E\nE --> E\nE -. parallel .-> F\nend\nend\nOutside --> Tail\n"
+                );
+                let svg = render_diagram_svg(&code, "mermaid").unwrap();
+                assert_eq!(svg, render_diagram_svg(&code, "mermaid").unwrap());
+                for (first, second, direction) in [
+                    ("A", "B", local),
+                    ("C", "D", local),
+                    ("E", "F", nested),
+                    ("Outside", "Tail", outer),
+                ] {
+                    let a = node(&svg, first);
+                    let b = node(&svg, second);
+                    match direction {
+                        "TD" => assert!(a.y + a.height < b.y),
+                        "BT" => assert!(a.y > b.y + b.height),
+                        "LR" => assert!(a.x + a.width < b.x),
+                        "RL" => assert!(a.x > b.x + b.width),
+                        _ => unreachable!(),
+                    }
+                }
+                assert_directed_scene(
+                    &svg,
+                    &[
+                        ("A", "B", local),
+                        ("C", "D", local),
+                        ("E", "F", nested),
+                        ("F", "E", nested),
+                        ("E", "E", nested),
+                        ("E", "F", nested),
+                        ("Outside", "Tail", outer),
+                    ],
+                    &owners,
+                    &parents,
+                    &["Outer", "Inherited", "Nested"],
+                );
+                for text in ["Local", "Inherited", "Nested", "feedback", "parallel"] {
+                    assert!(svg.contains(&format!(">{text}</text>")));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn external_node_links_inherit_the_effective_parent_direction_through_nested_groups() {
+    for outer in ["TD", "BT", "LR", "RL"] {
+        for local in ["TD", "BT", "LR", "RL"] {
+            for external in [false, true] {
+                let body = format!(
+                    "subgraph Outer\ndirection {local}\nA --> B\n\
+                     subgraph Linked\ndirection RL\nC --> D\nend\n\
+                     subgraph Free\ndirection BT\nE --> F\nend\nB --> C\nend\n"
+                );
+                let suffix = if external {
+                    "Start --> A\nD --> End\n"
+                } else {
+                    ""
+                };
+                let code = format!("flowchart {outer}\n{body}{suffix}");
+                let svg = render_diagram_svg(&code, "mermaid").unwrap();
+                let inherited = if external { outer } else { local };
+                // Removing a direction that Mermaid overrides must leave the
+                // exact same diagram, not merely an accepted graph.
+                let expected_body =
+                    body.replace("subgraph Linked\ndirection RL", "subgraph Linked");
+                let expected_body = if external {
+                    expected_body.replace(
+                        &format!("subgraph Outer\ndirection {local}"),
+                        "subgraph Outer",
+                    )
+                } else {
+                    expected_body
+                };
+                assert_eq!(
+                    svg,
+                    render_diagram_svg(
+                        &format!("flowchart {outer}\n{expected_body}{suffix}"),
+                        "mermaid"
+                    )
+                    .unwrap()
+                );
+                let mut owners = BTreeMap::from([
+                    ("A", "Outer"),
+                    ("B", "Outer"),
+                    ("C", "Linked"),
+                    ("D", "Linked"),
+                    ("E", "Free"),
+                    ("F", "Free"),
+                ]);
+                let parents = BTreeMap::from([("Linked", "Outer"), ("Free", "Outer")]);
+                let mut edges = vec![
+                    ("A", "B", inherited),
+                    ("C", "D", inherited),
+                    ("E", "F", "BT"),
+                    ("B", "C", inherited),
+                ];
+                if external {
+                    owners.extend([("Start", ""), ("End", "")]);
+                    edges.extend([("Start", "A", outer), ("D", "End", outer)]);
+                }
+                assert_directed_scene(
+                    &svg,
+                    &edges,
+                    &owners,
+                    &parents,
+                    &["Outer", "Linked", "Free"],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn local_direction_uses_final_node_ownership_and_preserves_statement_boundaries() {
+    let code = concat!(
+        "flowchart TD; subgraph Outer; direction BT; subgraph Inner; ",
+        "direction LR; A[\"direction TD; %% stays text\"]; B; end; end; ",
+        "A --> B; subgraph Later; direction RL; A --> C; end; C --> A;"
+    );
+    let svg = render_diagram_svg(code, "mermaid").unwrap();
+    // A still belongs to Inner; its crossing to C pins both Inner and Outer
+    // to TD. Later also inherits TD because C is linked to the outside.
+    let without_directions = code
+        .replace("direction BT; ", "")
+        .replace("direction LR; ", "")
+        .replace("direction RL; ", "");
+    assert_eq!(
+        svg,
+        render_diagram_svg(&without_directions, "mermaid").unwrap()
+    );
+    assert!(svg.contains(">direction TD; %% stays text</text>"));
+
+    let internal = "flowchart LR; subgraph G; direction TB; A; B; end; A --> B;";
+    let svg = render_diagram_svg(internal, "mermaid").unwrap();
+    assert!(
+        node(&svg, "A").y < node(&svg, "B").y,
+        "root edge syntax is still internal to G"
+    );
+    assert_eq!(
+        svg,
+        render_diagram_svg(&internal.replace("direction TB", "direction TD"), "mermaid").unwrap()
+    );
+    let replaced = "subgraph G; direction LR; A --> B; direction RL; end;";
+    let svg = render_diagram_svg(replaced, "flowchart").unwrap();
+    assert!(node(&svg, "A").x > node(&svg, "B").x);
+    assert_eq!(
+        svg,
+        render_diagram_svg(&replaced.replace("direction LR; ", ""), "flowchart").unwrap()
+    );
+}
+
 #[test]
 fn nested_subgraphs_keep_real_ownership_and_obstacle_free_relationships_in_every_direction() {
     let body = concat!(
@@ -369,7 +661,10 @@ fn unsupported_or_malformed_group_contracts_refuse_the_entire_graph() {
         "subgraph G\nA --> B\n",
         "end\nA --> B",
         "subgraph G\nA\nend\nend",
-        "subgraph G\ndirection LR\nA --> B\nend",
+        "subgraph G\ndirection SIDEWAYS\nA --> B\nend",
+        "subgraph G\ndirection\nA --> B\nend",
+        "subgraph G\ndirection LR trailing\nA --> B\nend",
+        "subgraph G\nA --> B\nend\ndirection LR",
         "subgraph G\nA --> B\nend\nG --> C",
         "G --> C\nsubgraph G\nA --> B\nend",
         "subgraph G\nG --> A\nend",

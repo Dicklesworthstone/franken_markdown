@@ -79,8 +79,19 @@ flowchart LR
 
 Use `subgraph Identifier` or `subgraph Identifier[Title]`, with optional spaces
 before the title. Quoted titles retain literal arrows, brackets, semicolons and
-`%%` text. Each group ends with `end`; groups may be nested. The global graph
-direction applies throughout. Ordinary node-to-node links work within a group,
+`%%` text. Each group ends with `end`; groups may be nested. A group can select
+`direction TD` (or `TB`), `BT`, `LR`, or `RL`; nested groups inherit their parent's
+direction unless they select their own. For example, a `direction LR` group can
+contain an independent `direction BT` review sequence. The last direction
+statement in a group takes effect; node labels containing `direction` remain
+literal text.
+
+As in Mermaid, if any node in a group or its descendants links outside that
+group, the group inherits its parent's direction instead. This rule follows
+actual node ownership, regardless of where an edge statement appears. A link
+written at the root between two nodes in the same group remains internal.
+Inheritance propagates through nested groups crossed by an external link;
+independent groups can retain their own directions. Ordinary node-to-node links work within a group,
 between groups, and across several nesting levels, including self-links,
 feedback, parallel links, labels, dotted lines and thick lines.
 
@@ -98,8 +109,8 @@ group can subsequently be included in one. Later explicit node labels still
 update that node. Group IDs must be unique and distinct from node IDs.
 
 This subset admits at most 64 groups and 16 nesting levels. Each group must
-contain a node or a populated child group. Local `direction` statements, links
-to a group ID itself, repeated group declarations, unnamed multiword group
+contain a node or a populated child group. Invalid or root-level `direction`
+statements, links to a group ID itself, repeated group declarations, unnamed multiword group
 headings, collapsed groups and group styling retain the entire source block.
 Grouped layouts additionally stop at a canvas dimension of 1,000,000 units or
 4 MiB of generated SVG. These limits prevent deeply expanded routing from

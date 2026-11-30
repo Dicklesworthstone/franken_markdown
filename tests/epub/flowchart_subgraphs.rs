@@ -46,3 +46,32 @@ fn grouped_architecture_keeps_titles_and_native_figures_in_single_and_book_epubs
         assert!(manifest.contains("properties=\"svg\""));
     }
 }
+
+#[test]
+fn local_group_directions_survive_single_document_and_book_epubs() {
+    use franken_markdown::BookInput;
+    use franken_markdown::book::BookRenderer;
+
+    let code = concat!(
+        "flowchart TD\nsubgraph Pipeline[Local directions]\ndirection LR\n",
+        "A[Author] --> B[Publish]\n",
+        "subgraph Review\ndirection BT\nC[Check] --> D[Approve]\nend\nend\n",
+    );
+    let source = format!("# Workflow\n\n```mermaid\n{code}```\n");
+    let diagram = franken_markdown::render_diagram_svg(code, "mermaid").unwrap();
+    let single = epub::render_epub(&parse_markdown(&source), &HtmlOptions::default()).unwrap();
+    let book = BookRenderer::new(&[BookInput {
+        path: "workflow.md".into(),
+        source,
+    }])
+    .unwrap()
+    .render_epub()
+    .unwrap();
+    for archive in [single, book] {
+        let chapter = entry_text(&archive, "OEBPS/chapter-1.xhtml");
+        assert_well_formed_xml(&chapter);
+        assert!(chapter.contains(&diagram));
+        assert!(!chapter.contains("language-mermaid"));
+        assert!(entry_text(&archive, "OEBPS/content.opf").contains("properties=\"svg\""));
+    }
+}

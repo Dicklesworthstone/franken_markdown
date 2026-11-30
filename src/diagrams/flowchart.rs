@@ -26,6 +26,7 @@ pub(super) struct Subgraph {
     pub id: String,
     pub label: String,
     pub parent: Option<usize>,
+    pub direction: Option<FlowDirection>,
 }
 
 pub(super) struct ParsedGraph {
@@ -82,13 +83,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
         parser.word()?;
         parser.spaces();
         if !parser.at_end_of_statement() {
-            graph.dir = match parser.word()? {
-                "TD" | "TB" => FlowDirection::TopToBottom,
-                "BT" => FlowDirection::BottomToTop,
-                "LR" => FlowDirection::LeftToRight,
-                "RL" => FlowDirection::RightToLeft,
-                _ => return None,
-            };
+            graph.dir = parser.direction()?;
             parser.spaces();
         }
         if !parser.at_end_of_statement() {
@@ -123,6 +118,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
                 id,
                 label,
                 parent: stack.last().copied(),
+                direction: None,
             });
             members.push(BTreeSet::new());
             stack.push(subgraphs.len() - 1);
@@ -140,6 +136,17 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
             for node in &members[group] {
                 owners.entry(node.clone()).or_insert(group);
             }
+            parser.separators()?;
+            continue;
+        }
+        if parser.keyword("direction") {
+            let group = *stack.last()?;
+            let direction = parser.direction()?;
+            parser.spaces();
+            if !parser.at_end_of_statement() {
+                return None;
+            }
+            subgraphs[group].direction = Some(direction);
             parser.separators()?;
             continue;
         }
@@ -271,10 +278,7 @@ impl<'a> Parser<'a> {
             // A node identifier can start with the same letters.
             return Some(false);
         };
-        if value.is_empty()
-            || slot.is_some()
-            || value.contains(['\u{fffe}', '\u{ffff}'])
-        {
+        if value.is_empty() || slot.is_some() || value.contains(['\u{fffe}', '\u{ffff}']) {
             return None;
         }
         self.pos = self.source.len() - end.len();
@@ -324,6 +328,16 @@ impl<'a> Parser<'a> {
             self.pos += c.len_utf8();
         }
         (self.pos != start).then_some(&self.source[start..self.pos])
+    }
+
+    fn direction(&mut self) -> Option<FlowDirection> {
+        Some(match self.word()? {
+            "TD" | "TB" => FlowDirection::TopToBottom,
+            "BT" => FlowDirection::BottomToTop,
+            "LR" => FlowDirection::LeftToRight,
+            "RL" => FlowDirection::RightToLeft,
+            _ => return None,
+        })
     }
 
     fn group(&mut self, graph: &mut Graph) -> Option<Vec<String>> {

@@ -203,10 +203,97 @@ fn flow_retains_group_labels_vector_routes_and_exact_accessible_source_at_narrow
 }
 
 #[test]
+fn local_directions_reach_shared_vector_publications_and_accessible_flow() {
+    let code = concat!(
+        "flowchart TD\nsubgraph Pipeline[Local directions]\ndirection LR\n",
+        "A[Author] -->|draft| B[Publish]\n",
+        "subgraph Review[Review]\ndirection BT\nC[Check] --> D[Approve]\nend\nend\n",
+    );
+    let source = markdown(code);
+    let diagram = render_diagram_svg(code, "mermaid").unwrap();
+    let html = render_html(&source, &HtmlOptions::default()).unwrap();
+    assert!(html.contains(&diagram));
+    assert!(!html.contains("language-mermaid"));
+    let document = parse_markdown(&source);
+    let options = PdfOptions {
+        optimal_pagination: true,
+        strict_pagination: true,
+        ..PdfOptions::default()
+    };
+    let pdf = render_pdf(&source, &options).unwrap();
+    assert_eq!(pdf, render_pdf(&source, &options).unwrap());
+    let pdf_text = String::from_utf8_lossy(&pdf);
+    assert_eq!(pdf_text.matches("/S /Figure").count(), 1);
+    assert!(!pdf_text.contains("/Subtype /Image"));
+    let layer = verification_text_layer(&document, &options).unwrap();
+    assert!(
+        layer
+            .pages
+            .iter()
+            .flat_map(|page| &page.runs)
+            .any(|run| run.kind == "image")
+    );
+    assert!(
+        !layer
+            .pages
+            .iter()
+            .flat_map(|page| &page.runs)
+            .any(|run| run.text.contains("subgraph"))
+    );
+    let (poster, _, warnings) = render_svg_with_diagnostics(&document, &SvgOptions::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(
+        String::from_utf8(poster)
+            .unwrap()
+            .contains(&franken_markdown::html::base64_encode(diagram.as_bytes()))
+    );
+
+    let fonts = BundledFlowFonts::new(FontFamily::Sans).unwrap();
+    for width in [240.0, 800.0] {
+        let session = FlowSession::new(
+            &source,
+            8,
+            FlowDisplayLimits::default(),
+            FlowLayoutOptions {
+                viewport_width: width,
+                ..FlowLayoutOptions::default()
+            },
+            |text, size, role, style| fonts.shape(text, size, role, style),
+        )
+        .unwrap();
+        let display = session.display();
+        let diagrams: Vec<_> = display
+            .reading_order()
+            .iter()
+            .filter(|node| node.role == AccessibleReadingRole::Diagram)
+            .collect();
+        assert_eq!(diagrams.len(), 1);
+        assert_eq!(diagrams[0].text, code);
+        assert!(diagrams[0].bounds.x >= 0.0 && diagrams[0].bounds.right() <= width + 0.01);
+        let text = |label: &str| {
+            display
+                .items()
+                .iter()
+                .find_map(|item| match item {
+                    DisplayItem::Text(run) if run.text == label => Some(run),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(text("Author").bounds.x < text("Publish").bounds.x);
+        assert!(text("Check").bounds.y > text("Approve").bounds.y);
+        for label in ["Local directions", "Review", "draft"] {
+            assert!(!text(label).text.is_empty());
+        }
+        assert!(session.pending_assets().is_empty());
+    }
+}
+
+#[test]
 fn unsupported_group_directions_and_endpoints_keep_the_entire_source_everywhere() {
     let fonts = BundledFlowFonts::new(FontFamily::Sans).unwrap();
     for code in [
-        "flowchart TD\nsubgraph KeepMe\ndirection LR\nBefore --> After\nend\n",
+        "flowchart TD\nsubgraph KeepMe\ndirection SIDEWAYS\nBefore --> After\nend\n",
         "flowchart TD\nsubgraph KeepMe\nBefore --> After\nend\nKeepMe --> Tail\n",
     ] {
         let source = markdown(code);

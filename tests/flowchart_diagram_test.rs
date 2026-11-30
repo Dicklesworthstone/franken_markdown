@@ -307,7 +307,7 @@ fn malformed_or_unsupported_statements_preserve_the_entire_source() {
         "B-->C ::: red",
         "B[[Subroutine]]",
         "B[/Slanted/]",
-        "subgraph Group\ndirection LR\nB-->C\nend",
+        "subgraph Group\ndirection SIDEWAYS\nB-->C\nend",
         "classDef blue fill:blue",
         "click B callback",
         "%%{init: {theme: 'dark'}}%%",
@@ -377,7 +377,7 @@ fn complete_graphs_reach_html_pdf_and_svg_and_fallback_remains_source() {
     assert!(warnings.is_empty(), "{warnings:?}");
 
     let unsupported =
-        "```mermaid\nflowchart TD\nA-->B\nsubgraph KeepMe\ndirection LR\nB-->C\nend\n```";
+        "```mermaid\nflowchart TD\nA-->B\nsubgraph KeepMe\ndirection SIDEWAYS\nB-->C\nend\n```";
     let layer = franken_markdown::pdf::verification_text_layer(
         &parse_markdown(unsupported),
         &PdfOptions::default(),
@@ -754,7 +754,10 @@ fn accessible_metadata_preserves_literal_labels_and_refuses_malformed_directives
         format!("accDescr: {}", "a".repeat(4097)),
     ] {
         let source = format!("flowchart TD\nA --> B\n{invalid}");
-        assert!(figure_svg_with_alt(&source, "mermaid").is_none(), "{invalid}");
+        assert!(
+            figure_svg_with_alt(&source, "mermaid").is_none(),
+            "{invalid}"
+        );
     }
 }
 

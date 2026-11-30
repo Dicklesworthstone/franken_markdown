@@ -90,6 +90,7 @@ struct Slot {
 }
 
 struct Container {
+    direction: FlowDirection,
     bounds: Rect,
     placements: Vec<Placement>,
     child_layers: BTreeMap<Child, usize>,
@@ -99,7 +100,6 @@ struct Container {
 }
 
 struct Scene {
-    dir: FlowDirection,
     ids: Vec<String>,
     nodes: Vec<FlowNode>,
     edges: Vec<FlowEdge>,
@@ -207,12 +207,29 @@ impl Scene {
                 Child::Group(index) => first_node[*index],
             });
         }
+        // Mermaid inherits the parent's direction when a group's nodes link
+        // outside that group. Resolve from actual descendant membership, not
+        // the statement containing an edge: a root statement may join two
+        // nodes in the same nested group. Parents precede children, so this
+        // also propagates an inherited direction through every crossed box.
+        let mut directions = vec![graph.dir; root + 1];
+        for (container, group) in subgraphs.iter().enumerate() {
+            let inherited = directions[parents[container]];
+            let crosses_boundary = endpoints.iter().any(|&(from, to)| {
+                children_of[container][from].is_some() != children_of[container][to].is_some()
+            });
+            directions[container] = if crosses_boundary {
+                inherited
+            } else {
+                group.direction.unwrap_or(inherited)
+            };
+        }
         let mut layouts: Vec<Option<Container>> = (0..=root).map(|_| None).collect();
         // Parents precede children in the parser, so reverse order sizes each
         // nested box before using it as an indivisible layout child.
         for container in (0..root).rev().chain(std::iter::once(root)) {
             layouts[container] = Some(layout_container(
-                graph.dir,
+                directions[container],
                 &children[container],
                 &children_of[container],
                 &nodes,
@@ -225,9 +242,9 @@ impl Scene {
         let mut containers = layouts.into_iter().collect::<Option<Vec<_>>>()?;
         let mut node_bounds = vec![Rect::default(); nodes.len()];
         let mut queue = VecDeque::from([(root, 0.0, 0.0)]);
-        let is_horizontal = horizontal(graph.dir);
         while let Some((container, x, y)) = queue.pop_front() {
             let layout = &mut containers[container];
+            let is_horizontal = horizontal(layout.direction);
             layout.bounds.x = x;
             layout.bounds.y = y;
             layout.title.0 += x;
@@ -256,7 +273,6 @@ impl Scene {
             }
         }
         Some(Self {
-            dir: graph.dir,
             ids,
             nodes,
             edges: graph.edges,
@@ -274,7 +290,7 @@ impl Scene {
         let layout = &self.containers[container];
         let layer = layout.layers.get(layout.child_layers.get(&child)?)?;
         let offset = 12.0 + layout.slots.get(&edge)?.order as f32 * SLOT_STEP;
-        Some(if forward(self.dir) == outgoing {
+        Some(if forward(layout.direction) == outgoing {
             layer.1 + offset
         } else {
             layer.0 - offset
@@ -288,13 +304,17 @@ impl Scene {
         ancestor: usize,
         outgoing: bool,
     ) -> Option<(Vec<(f32, f32)>, Child)> {
-        let is_horizontal = horizontal(self.dir);
-        let end = forward(self.dir) == outgoing;
+        let direction = self.containers[self.owners[node]].direction;
+        let is_horizontal = horizontal(direction);
+        let end = forward(direction) == outgoing;
         let mut points = vec![self.node_bounds[node].port(is_horizontal, end)];
         let mut container = self.owners[node];
         let mut child = Child::Node(node);
         while container != ancestor {
             let layout = &self.containers[container];
+            // Every boundary crossed by this node edge inherits its parent's
+            // direction. Isolated local directions never enter this path.
+            debug_assert_eq!(layout.direction, direction);
             let rail = layout.slots.get(&edge)?.rail?;
             let gap = self.gap(container, child, edge, outgoing)?;
             let last = *points.last()?;
@@ -318,12 +338,12 @@ impl Scene {
 
     fn routes(&self) -> Option<Vec<Route>> {
         let mut routes = Vec::with_capacity(self.edges.len());
-        let is_horizontal = horizontal(self.dir);
         for (edge, &(from, to)) in self.endpoints.iter().enumerate() {
             let mut ancestor = self.owners[from];
             while self.children_of[ancestor][to].is_none() {
                 ancestor = *self.parents.get(ancestor)?;
             }
+            let is_horizontal = horizontal(self.containers[ancestor].direction);
             let (mut points, from_child) = self.branch(from, edge, ancestor, true)?;
             let (target, to_child) = self.branch(to, edge, ancestor, false)?;
             let from_cross = cross(is_horizontal, *points.last()?);
@@ -561,6 +581,7 @@ fn layout_container(
         return None;
     }
     Some(Container {
+        direction: dir,
         bounds,
         placements,
         child_layers,

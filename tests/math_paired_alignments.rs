@@ -181,43 +181,59 @@ fn pdf_and_svg_draw_every_glyph_and_pdf_preserves_exact_accessible_source() {
     }
 }
 
+fn pdf_formula_bounds(formula: &str, width: f32) -> [f32; 4] {
+    let source = markdown(formula);
+    let mut options = PdfOptions::default();
+    options.theme.page.size = PageSize {
+        name: "paired-alignments",
+        width_pt: width,
+        height_pt: 200.0,
+    };
+    options.theme.page.margins = PageMargins {
+        top_pt: 20.0,
+        right_pt: 20.0,
+        bottom_pt: 20.0,
+        left_pt: 20.0,
+    };
+    let pdf = render_pdf(&source, &options).unwrap();
+    assert_pdf_formula_source(&pdf, formula);
+    let structure = String::from_utf8_lossy(&pdf);
+    let bbox: Vec<f32> = structure
+        .split("/BBox [")
+        .nth(1)
+        .unwrap()
+        .split(']')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|value| value.parse().unwrap())
+        .collect();
+    assert_eq!(bbox.len(), 4);
+    assert!(bbox.iter().all(|value| value.is_finite()));
+    assert!(bbox[0] >= 19.98 && bbox[2] <= width - 19.98, "{bbox:?}");
+    assert!(bbox[1] >= 19.98 && bbox[3] <= 180.02, "{bbox:?}");
+    assert!(bbox[0] < bbox[2] && bbox[1] < bbox[3]);
+    bbox.try_into().unwrap()
+}
+
 #[test]
 fn narrow_pdf_columns_fit_complete_paired_formulas_without_clipping() {
     for formula in [ALIGNEDAT, SPLIT] {
-        let source = markdown(formula);
         for width in [90.0, 420.0] {
-            let mut options = PdfOptions::default();
-            options.theme.page.size = PageSize {
-                name: "paired-alignments",
-                width_pt: width,
-                height_pt: 200.0,
-            };
-            options.theme.page.margins = PageMargins {
-                top_pt: 20.0,
-                right_pt: 20.0,
-                bottom_pt: 20.0,
-                left_pt: 20.0,
-            };
-            let pdf = render_pdf(&source, &options).unwrap();
-            assert_pdf_formula_source(&pdf, formula);
-            let structure = String::from_utf8_lossy(&pdf);
-            let bbox: Vec<f32> = structure
-                .split("/BBox [")
-                .nth(1)
-                .unwrap()
-                .split(']')
-                .next()
-                .unwrap()
-                .split_whitespace()
-                .map(|value| value.parse().unwrap())
-                .collect();
-            assert_eq!(bbox.len(), 4);
-            assert!(bbox.iter().all(|value| value.is_finite()));
-            assert!(bbox[0] >= 19.98 && bbox[2] <= width - 19.98, "{bbox:?}");
-            assert!(bbox[1] >= 19.98 && bbox[3] <= 180.02, "{bbox:?}");
-            assert!(bbox[0] < bbox[2] && bbox[1] < bbox[3]);
+            pdf_formula_bounds(formula, width);
         }
     }
+}
+
+#[test]
+fn pdf_keeps_alignment_glyphs_at_full_size_when_only_pair_spacing_needs_to_shrink() {
+    let formula = r"\begin{align*}a&=b&c&=d\\e&=f&g&=h\end{align*}";
+    let [left, bottom, right, top] = pdf_formula_bounds(formula, 150.0);
+    let [wide_left, wide_bottom, wide_right, wide_top] = pdf_formula_bounds(formula, 420.0);
+    assert!((top - bottom - (wide_top - wide_bottom)).abs() < 0.02);
+    // Equal outer margins and two equation pairs leave one third of each
+    // additional point of column width between the pairs.
+    assert!((wide_right - wide_left - (right - left) - 90.0).abs() < 0.03);
 }
 
 fn aligned_relation_x(paths: &[&DisplayPath], color: [f32; 4]) -> f32 {

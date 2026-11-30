@@ -39,6 +39,14 @@ place the label at the right edge. Placement includes visible ink and
 intentional spacing, with a one-em minimum gap between equation and label.
 Nested list and quote indentation therefore affects label placement.
 
+In a standalone `align*` or bare alignment, each `&`-separated pair of
+columns represents one equation. For example, `a &= b & c &= d` places two
+equations on the same row. PDF, SVG and Flow distribute spare width between
+the pairs after reserving room for an explicit tag. A narrow column closes
+these gaps down to one em before the renderer needs to shrink the equation.
+An inner `aligned` group keeps its own spacing, and `alignat*` leaves the
+spacing between pairs to the author.
+
 If the equation and label cannot fit at the normal size, these renderers fit
 the complete pair using their existing uniform scaling policy. They do not
 drop the tag, crop its characters, or lay it over the equation. The resulting
@@ -118,8 +126,10 @@ The width is in em units at the host's intended formula size. It must be finite,
 positive and at most 1,000,000 em. For a tagged formula, `Layout.width` is at
 least the requested width and may grow to the pair's minimum fitting width;
 the host must then fit or scroll the complete layout. Untagged `multline*`
-also occupies at least the supplied width; other untagged displays retain their
-existing intrinsic layout, independent of that width.
+also occupies at least the supplied width. Standalone `align*` and bare
+alignments with multiple equation pairs use the width to calculate their
+inner gaps. Their returned advance omits empty space outside the outer pairs.
+Other untagged displays keep their intrinsic layout.
 Glyphs, rules and constructed paths retain their exact source spans and paint
 order. Label parentheses refer to the original `\tag` command span.
 

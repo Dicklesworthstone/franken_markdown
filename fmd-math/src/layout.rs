@@ -153,8 +153,9 @@ impl Engine {
     /// If the pair cannot fit, the returned width grows to its minimum safe
     /// measure; the host can then fit or scroll the complete formula. Neither
     /// the formula nor its label is dropped. A standalone `multline*` uses
-    /// the column for its authored left/center/right rows; other untagged
-    /// formulas retain exactly the layout of [`Self::typeset`] in [`Style::Display`].
+    /// the column for its authored left/center/right rows. Standalone `align*`
+    /// and bare alignment rows share spare space between their equation pairs.
+    /// Other untagged formulas retain their intrinsic display layout.
     ///
     /// # Errors
     /// As [`Self::typeset`], plus invalid containing widths and the standalone
@@ -163,38 +164,36 @@ impl Engine {
     pub fn typeset_display(&self, source: &str, width_em: f64) -> Result<Layout, MathError> {
         crate::display::validate_width(width_em)?;
         let display = crate::parse::parse_display_with(source, self.budgets.max_input_bytes)?;
-        if let Some(rows) = display.multline_rows() {
-            return self.typeset_multline(rows, display.tag(), width_em);
-        }
-        let body = self.finish(
-            &display.body,
-            StyleCtx::new(Style::Display),
-            true,
-            None,
-            true,
-        )?;
-        let Some(tag) = display.tag else {
+        let tag = display
+            .tag()
+            .map(|tag| {
+                let layout = self.finish(tag, StyleCtx::new(Style::Text), false, None, true)?;
+                crate::display::MeasuredTag::new(self, layout)
+            })
+            .transpose()?;
+        let width = tag
+            .as_ref()
+            .map_or(width_em, |tag| tag.body_width(width_em));
+        let body = if let Some(rows) = display.multline_rows() {
+            self.typeset_multline(rows, width)?
+        } else {
+            self.finish(
+                &display.body,
+                StyleCtx::new(Style::Display),
+                true,
+                Some(width),
+                true,
+            )?
+        };
+        let Some(tag) = tag else {
             return Ok(body);
         };
-        let tag = self.finish(&tag, StyleCtx::new(Style::Text), false, None, true)?;
-        let layout = crate::display::compose(self, body, tag, width_em)?;
+        let layout = tag.compose(self, body, width_em)?;
         self.check_output_budgets(&layout)?;
         Ok(layout)
     }
 
-    fn typeset_multline(
-        &self,
-        rows: &[Vec<Node>],
-        tag: Option<&Node>,
-        width: f64,
-    ) -> Result<Layout, MathError> {
-        let tag = tag
-            .map(|tag| self.finish(tag, StyleCtx::new(Style::Text), false, None, true))
-            .transpose()?;
-        let body_width = match &tag {
-            Some(tag) => crate::display::multline_body_width(self, tag, width)?,
-            None => width,
-        };
+    fn typeset_multline(&self, rows: &[Vec<Node>], width: f64) -> Result<Layout, MathError> {
         let mut layouts = Vec::with_capacity(rows.len());
         let mut usage = (0, 0);
         for row in rows {
@@ -207,13 +206,7 @@ impl Engine {
             usage = self.check_output_budget_usage(&layout, usage)?;
             layouts.push(layout);
         }
-        let body = crate::display::multline(self, layouts, body_width)?;
-        let layout = match tag {
-            Some(tag) => crate::display::compose(self, body, tag, width)?,
-            None => body,
-        };
-        self.check_output_budgets(&layout)?;
-        Ok(layout)
+        crate::display::multline(self, layouts, width)
     }
 
     /// Typeset a TexText-contract string (text mainland + math islands).
@@ -269,8 +262,8 @@ impl Engine {
 
     /// Lay out a parsed root. `align_rows`: the root is the Tex surface,
     /// whose `\\` lines are align* rows; false for TexText paragraphs.
-    /// `line_width`: the paragraphs' line, ems, past which TexText lines
-    /// break; `None` never breaks.
+    /// `line_width`: the host's measure in ems. On the Tex surface it spaces
+    /// outer equation pairs; on the TexText surface it wraps paragraphs.
     fn finish(
         &self,
         root: &Node,
@@ -296,16 +289,11 @@ impl Engine {
             align_rows,
             in_display: align_rows,
             color: None,
-            line_width,
+            line_width: if align_rows { None } else { line_width },
             wide_accent_widths: &wide_accent_widths,
         };
-        let rows = items
-            .iter()
-            .any(|n| matches!(n.kind, NodeKind::Linebreak | NodeKind::AlignTab));
-        let boxx = if align_rows && rows {
-            self.align_star_rows(items, ctx, root.span)?
-        } else if align_rows {
-            self.hlist(items, ctx)?
+        let boxx = if align_rows {
+            self.math_root(items, root.span, ctx, line_width)?
         } else {
             // TexText's mainland is flush left (`\raggedright`); the
             // alignment environments set their own.
@@ -324,6 +312,38 @@ impl Engine {
         boxx.flatten_into(0.0, 0.0, &mut layout);
         self.check_output_budgets(&layout)?;
         Ok(layout)
+    }
+
+    /// Only the outer display can spend the host column's unused space.
+    /// Matrices, inline aligned groups and individual cells keep their own
+    /// intrinsic widths when nested inside an equation.
+    fn math_root(
+        &self,
+        items: &[Node],
+        span: Span,
+        ctx: LayCtx,
+        column: Option<f64>,
+    ) -> Result<MBox, MathError> {
+        if items
+            .iter()
+            .any(|n| matches!(n.kind, NodeKind::Linebreak | NodeKind::AlignTab))
+        {
+            return self.align_star_rows(items, ctx, span, column.unwrap_or(LINE_WIDTH));
+        }
+        if let Some(width) = column
+            && let [
+                Node {
+                    kind: NodeKind::Environment { name, spec, rows },
+                    span,
+                },
+            ] = items
+            && name == "align*"
+        {
+            let mut plan = self.environment_plan(name, spec.as_deref(), ctx, *span)?;
+            plan.grid.display_width = Some(width);
+            return self.grid(rows, plan.cells, &plan.grid, *span);
+        }
+        self.hlist(items, ctx)
     }
 
     /// The output budgets: a layout placing more glyphs or drawing more path
@@ -3149,7 +3169,13 @@ impl Engine {
     /// right-aligned first column. Each cell is its own formula, as in
     /// amsmath's template, so a declaration ends with its cell. Unlike the
     /// environment, the box keeps its first row's baseline.
-    fn align_star_rows(&self, items: &[Node], ctx: LayCtx, span: Span) -> Result<MBox, MathError> {
+    fn align_star_rows(
+        &self,
+        items: &[Node],
+        ctx: LayCtx,
+        span: Span,
+        width: f64,
+    ) -> Result<MBox, MathError> {
         let cell = |items: &[Node]| {
             let cell_span = match (items.first(), items.last()) {
                 (Some(first), Some(last)) => Span {
@@ -3185,7 +3211,7 @@ impl Engine {
                 col_sep: 1.0,
                 jot: self.consts.jot,
                 first_baseline: true,
-                display_width: Some(LINE_WIDTH),
+                display_width: Some(width),
                 ..Grid::centered(1.0)
             },
             span,

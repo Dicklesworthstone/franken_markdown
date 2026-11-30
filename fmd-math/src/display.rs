@@ -74,16 +74,56 @@ fn invalid(what: &str) -> MathError {
 
 const LABEL_GAP_EM: f64 = 1.0;
 
-/// Reserve the same symmetric label gutter that `compose` uses. A multline
-/// consumes its supplied measure; laying it across the full column first
-/// would make every tagged display unnecessarily wider than that column.
-pub(crate) fn multline_body_width(
-    engine: &Engine,
-    tag: &Layout,
-    width: f64,
-) -> Result<f64, MathError> {
-    let label = Bounds::of(engine, tag)?;
-    Ok((width - 2.0 * (label.width() + LABEL_GAP_EM)).max(0.01))
+/// Measure the tag once for reserving its space and placing its ink at the edge.
+pub(crate) struct MeasuredTag {
+    layout: Layout,
+    bounds: Bounds,
+}
+
+impl MeasuredTag {
+    pub(crate) fn new(engine: &Engine, layout: Layout) -> Result<Self, MathError> {
+        let bounds = Bounds::of(engine, &layout)?;
+        Ok(Self { layout, bounds })
+    }
+
+    fn gutters(&self) -> f64 {
+        2.0 * (self.bounds.width() + LABEL_GAP_EM)
+    }
+
+    pub(crate) fn body_width(&self, width: f64) -> f64 {
+        (width - self.gutters()).max(0.01)
+    }
+
+    /// Keep the equation centered in the complete column and its tag at the right
+    /// edge. A symmetric tag gutter makes these two requirements compatible. If
+    /// the column is narrower than the pair's minimum size, return that minimum
+    /// width: the host can apply its normal bounded fitting/overflow policy to the
+    /// complete formula, without overlapping its label or silently dropping text.
+    pub(crate) fn compose(
+        self,
+        engine: &Engine,
+        mut body: Layout,
+        width: f64,
+    ) -> Result<Layout, MathError> {
+        let equation = Bounds::of(engine, &body)?;
+        let width = width.max(equation.width() + self.gutters());
+        let Self {
+            mut layout,
+            bounds: label,
+        } = self;
+        validate_width(width)?;
+        let body_x = (width - equation.width()) * 0.5 - equation.left;
+        let tag_x = width - label.right;
+        let tag_y = (equation.top + equation.bottom - label.top - label.bottom) * 0.5;
+        translate(&mut body, body_x, 0.0);
+        translate(&mut layout, tag_x, tag_y);
+
+        append(&mut body, layout);
+        body.width = width;
+        body.height = equation.top.max(label.top + tag_y);
+        body.depth = -equation.bottom.min(label.bottom + tag_y);
+        Ok(body)
+    }
 }
 
 /// Authored multline rows use the real host column: first left, last right,
@@ -145,34 +185,6 @@ pub(crate) fn multline(
         append(&mut layout, row);
     }
     Ok(layout)
-}
-
-/// Keep the equation centered in the complete column and its tag at the right
-/// edge. A symmetric tag gutter makes these two requirements compatible. If
-/// the column is narrower than the pair's minimum size, return that minimum
-/// width: the host can apply its normal bounded fitting/overflow policy to the
-/// complete formula, without overlapping its label or silently dropping text.
-pub(crate) fn compose(
-    engine: &Engine,
-    mut body: Layout,
-    mut tag: Layout,
-    width: f64,
-) -> Result<Layout, MathError> {
-    let equation = Bounds::of(engine, &body)?;
-    let label = Bounds::of(engine, &tag)?;
-    let width = width.max(equation.width() + 2.0 * (label.width() + LABEL_GAP_EM));
-    validate_width(width)?;
-    let body_x = (width - equation.width()) * 0.5 - equation.left;
-    let tag_x = width - label.right;
-    let tag_y = (equation.top + equation.bottom - label.top - label.bottom) * 0.5;
-    translate(&mut body, body_x, 0.0);
-    translate(&mut tag, tag_x, tag_y);
-
-    append(&mut body, tag);
-    body.width = width;
-    body.height = equation.top.max(label.top + tag_y);
-    body.depth = -equation.bottom.min(label.bottom + tag_y);
-    Ok(body)
 }
 
 fn append(target: &mut Layout, mut source: Layout) {

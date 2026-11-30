@@ -224,3 +224,61 @@ fn body_and_label_share_the_same_output_budget() {
         })
     ));
 }
+
+#[test]
+fn outer_alignment_pairs_use_the_host_column_and_reserve_the_whole_display_tag() {
+    let engine = Engine::bundled().unwrap();
+    let rows = r"a&=b&c&=d\\e&=f&g&=h";
+    for source in [
+        rows.to_owned(),
+        format!(r"\begin{{align*}}{rows}\end{{align*}}"),
+    ] {
+        let intrinsic = engine.typeset(&source, Style::Display).unwrap();
+        let reference = engine.typeset_display(&source, 34.5).unwrap();
+        assert_eq!(reference, intrinsic);
+
+        let narrow = engine.typeset_display(&source, 10.0).unwrap();
+        let wide = engine.typeset_display(&source, 40.0).unwrap();
+        assert!(narrow.width <= 10.0, "forced shrink at {} em", narrow.width);
+        // Two pairs share the remaining width between one inner and two outer gaps.
+        assert!((wide.width - narrow.width - 10.0).abs() < 1e-8);
+        assert_eq!(wide.order, narrow.order);
+        for (before, after) in narrow.glyphs.iter().zip(&wide.glyphs) {
+            assert_eq!(
+                (before.span, before.size, before.y),
+                (after.span, after.size, after.y)
+            );
+            let shift = if matches!(before.ch, 'c' | 'd' | 'g' | 'h') {
+                10.0
+            } else if before.ch == '=' {
+                continue;
+            } else {
+                0.0
+            };
+            assert!((after.x - before.x - shift).abs() < 1e-8);
+        }
+
+        let tagged = format!(r"{source}\tag*{{Case}}");
+        let layout = engine.typeset_display(&tagged, 15.0).unwrap();
+        assert_eq!(layout.width, 15.0, "the pair gaps must yield to the tag");
+        let body_ink = ink(&engine, &partition(&layout, source.len(), false));
+        let label_ink = ink(&engine, &partition(&layout, source.len(), true));
+        assert!(label_ink.0 - body_ink.1 >= 1.0 - 1e-8);
+        let tight = engine.typeset_display(&tagged, 1.0).unwrap();
+        assert!(tight.width > 1.0);
+        assert_eq!(layout.glyphs.len(), tight.glyphs.len());
+        let tight_body = ink(&engine, &partition(&tight, source.len(), false));
+        let tight_label = ink(&engine, &partition(&tight, source.len(), true));
+        assert!(tight_label.0 - tight_body.1 >= 1.0 - 1e-8);
+    }
+    for source in [
+        r"\begin{aligned}a&=b&c&=d\end{aligned}",
+        r"\begin{alignat*}{2}a&=b&c&=d\end{alignat*}",
+        r"\frac{\begin{aligned}a&=b&c&=d\end{aligned}}{x}",
+        r"\begin{align*}a&=b\\c&=d\end{align*}",
+    ] {
+        let intrinsic = engine.typeset(source, Style::Display).unwrap();
+        assert_eq!(engine.typeset_display(source, 8.0).unwrap(), intrinsic);
+        assert_eq!(engine.typeset_display(source, 60.0).unwrap(), intrinsic);
+    }
+}

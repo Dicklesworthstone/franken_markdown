@@ -1,7 +1,7 @@
 //! Long revision histories retain unchanged content without quadratic fallbacks.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use franken_markdown::diff::{ChangeKind, DiffBlock, DocumentDiff, compute_diff, diff_documents};
+use franken_markdown::diff::{ChangeKind, DiffBlock, DiffInline, DocumentDiff, compute_diff, diff_documents};
 use franken_markdown::{Align, Block, Document, Inline, Table, parse_markdown};
 
 fn paragraph(text: impl Into<String>) -> Block {
@@ -127,7 +127,13 @@ fn large_code_math_and_inline_edits_count_only_changed_words() {
             .iter()
             .filter(|inline| matches!(inline, franken_markdown::diff::DiffInline::Unchanged(_)))
             .count(),
-        5_999,
+        6_001, // 3,000 whole code atoms plus all 3,001 original boundary/interior spaces.
+    );
+    assert_eq!(
+        inline_diff.iter().filter(|change| matches!(
+            change, DiffInline::Unchanged(Inline::Code(_))
+        )).count(),
+        3_000,
     );
     assert_revisions(&diff, &old, &new);
 }
@@ -152,8 +158,18 @@ fn disjoint_large_revisions_keep_every_change_after_search_budget_exhaustion() {
     let diff = compute_diff(&old, &new, "old", "new");
     assert_eq!(diff.stats.modified_blocks, BLOCKS);
     assert_eq!(diff.stats.unchanged_blocks, 0);
-    assert_eq!(diff.stats.words_inserted, BLOCKS * 2);
-    assert_eq!(diff.stats.words_deleted, BLOCKS * 2);
+    assert_eq!(diff.stats.words_inserted, BLOCKS);
+    assert_eq!(diff.stats.words_deleted, BLOCKS);
+    for (index, block) in diff.blocks.iter().enumerate() {
+        let DiffBlock::Modified { inline_diff, .. } = block else {
+            panic!("expected the paired paragraph edit");
+        };
+        assert_eq!(inline_diff, &[
+            DiffInline::Deleted(Inline::Text("Before".into())),
+            DiffInline::Inserted(Inline::Text("After".into())),
+            DiffInline::Unchanged(Inline::Text(format!(" {index}."))),
+        ]);
+    }
     assert_revisions(&diff, &old, &new);
 
     let report = diff_documents(&old, &new);

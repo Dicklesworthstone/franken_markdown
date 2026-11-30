@@ -10,9 +10,13 @@ class Document(HTMLParser):
         self.links = []
         self.sections = []
         self.revisions = set()
+        self.tags = []
+        self.void_tags = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag not in self.void_tags:
+            self.tags.append(tag)
         assert tag not in {"script", "iframe", "object", "embed"}, (tag, attrs)
         assert not any(name.lower().startswith("on") for name, _ in attributes), attrs
         if tag == "section":
@@ -37,6 +41,9 @@ class Document(HTMLParser):
                     assert value.startswith(f"#diff-{side}-"), (side, value)
 
     def handle_endtag(self, tag):
+        if tag not in self.void_tags:
+            assert self.tags and self.tags[-1] == tag, ("crossing or unmatched tag", tag, self.tags)
+            self.tags.pop()
         if tag == "section":
             assert self.sections, "unmatched section"
             self.sections.pop()
@@ -46,5 +53,6 @@ doc = Document()
 doc.feed(sys.stdin.read())
 doc.close()
 assert not doc.sections, "unclosed section"
+assert not doc.tags, ("unclosed tags", doc.tags)
 assert doc.revisions == {"old", "new"}, doc.revisions
 assert all(target in doc.ids for target in doc.links), set(doc.links) - doc.ids

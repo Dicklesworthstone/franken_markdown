@@ -67,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Semantic document comparisons highlight changed words within paragraphs and
+  headings, retaining unchanged prose and the original emphasis/link containers.
+  Word counts reflect the refined edits, with lossless whitespace, opaque code
+  and mathematics, and bounded fallback for oversized or unsupported inputs.
+
 - EPUB publication retains sanitized HTML table spans, row groups, captions
   and rich cell content instead of projecting merged cells onto empty native
   slots. Single-document and book exports share balanced XHTML preparation,

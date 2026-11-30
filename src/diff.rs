@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 mod canonical;
 mod html;
+mod inline;
 
 use canonical::canonical_block;
 
@@ -50,6 +51,11 @@ pub enum DiffBlock {
 }
 
 /// A fine-grained diff element at the inline/phrase level.
+///
+/// Prose changes can contain lossless word fragments with their enclosing
+/// emphasis/link structure retained. Whitespace is preserved; code, math,
+/// HTML, images and note references remain complete objects. Original block
+/// trees remain available in [`DiffBlock::Modified`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiffInline {
     /// Inline text/element is unchanged.
@@ -189,6 +195,9 @@ fn diff_block_inlines(old: &Block, new: &Block, stats: &mut DiffStats) -> Vec<Di
     match (old, new) {
         (Block::Paragraph(in_a), Block::Paragraph(in_b))
         | (Block::Heading { inlines: in_a, .. }, Block::Heading { inlines: in_b, .. }) => {
+            if let Some(refined) = inline::compare(in_a, in_b, stats) {
+                return refined;
+            }
             let raw = lcs_diff(in_a, in_b);
             raw.into_iter()
                 .map(|item| match item {

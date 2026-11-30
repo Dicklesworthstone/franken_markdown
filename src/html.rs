@@ -204,6 +204,60 @@ impl<'a> FragmentRenderer<'a> {
         );
     }
 
+    /// Diff decorations stay inside each original style/link container. URL
+    /// admission, revision prefixes and note-link state are the ordinary path.
+    pub(crate) fn inline_container(
+        &mut self,
+        inline: &Inline,
+        out: &mut String,
+        render_children: impl FnOnce(&mut Self, &mut String),
+    ) {
+        let (open, close) = match inline {
+            Inline::Emphasis(_) => ("<em>", "</em>"),
+            Inline::Strong(_) => ("<strong>", "</strong>"),
+            Inline::Strikethrough(_) => ("<del>", "</del>"),
+            Inline::Link { .. } => ("", ""),
+            _ => {
+                self.inline(inline, out);
+                return;
+            }
+        };
+        out.push_str(open);
+        let linked = if let Inline::Link { dest, title, .. } = inline {
+            render_link_open(dest, title.as_deref(), out, &mut self.state)
+        } else {
+            false
+        };
+        self.inline_scope(out, render_children);
+        if linked {
+            out.push_str("</a>");
+            self.state.in_link = false;
+        }
+        out.push_str(close);
+    }
+
+    /// Keep the ordinary raw-HTML lifetime across decorated sibling leaves.
+    pub(crate) fn inline_scope(
+        &mut self,
+        out: &mut String,
+        render_children: impl FnOnce(&mut Self, &mut String),
+    ) {
+        let saved_base = self.state.raw_html_base;
+        let base = self.state.raw_html.depth();
+        self.state.raw_html_base = base;
+        render_children(self, out);
+        self.state.raw_html.close_to(base, out);
+        self.state.raw_html_base = saved_base;
+    }
+
+    pub(crate) fn inline_fragment(&mut self, inline: &Inline, out: &mut String) {
+        render_inlines_body(std::slice::from_ref(inline), out, self.opts, &mut self.state);
+    }
+
+    pub(crate) fn text(&self, text: &str, out: &mut String) {
+        push_text_with_shortcodes(text, out);
+    }
+
     pub(crate) fn end_inline_block(&self, block: &Block, out: &mut String) {
         if let Block::Heading { level, .. } = block {
             out.push_str("</h");
@@ -986,9 +1040,10 @@ fn push_sanitized_html(
             crate::safe_html::UrlKind::Link => {
                 let replacement = state.canonical_local_destination(url);
                 let url = replacement.as_deref().unwrap_or(url);
+                let prefix = state.id_prefix;
                 match state.safe_url_cached(url, UrlContext::Link) {
                     Some(href) => {
-                        push_escaped_url(href, out);
+                        push_link_href(href, prefix, out);
                         true
                     }
                     None => false,
@@ -1303,6 +1358,18 @@ fn render_inlines(
     state.raw_html_base = saved_base;
 }
 
+/// Markdown links and sanitized raw anchors share revision-local fragments.
+/// The ordinary empty prefix retains the exact standalone URL serialization.
+fn push_link_href(href: &str, prefix: &str, out: &mut String) {
+    if let Some(anchor) = href.strip_prefix('#').filter(|s| !s.is_empty()) {
+        out.push('#');
+        push_escaped_attr(prefix, out);
+        push_escaped_url(anchor, out);
+    } else {
+        push_escaped_url(href, out);
+    }
+}
+
 fn render_link_open(
     dest: &str,
     title: Option<&str>,
@@ -1319,13 +1386,7 @@ fn render_link_open(
         return false;
     };
     out.push_str("<a href=\"");
-    if let Some(anchor) = href.strip_prefix('#').filter(|s| !s.is_empty()) {
-        out.push('#');
-        push_escaped_attr(prefix, out);
-        push_escaped_url(anchor, out);
-    } else {
-        push_escaped_url(href, out);
-    }
+    push_link_href(href, prefix, out);
     out.push('"');
     if let Some(title) = title {
         out.push_str(" title=\"");

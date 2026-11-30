@@ -2,7 +2,7 @@
 
 use super::{DiffBlock, DiffInline, DocumentDiff, html_escape};
 use crate::HtmlOptions;
-use crate::ast::{Block, Document};
+use crate::ast::{Block, Document, Inline};
 use crate::html::FragmentRenderer;
 
 const STYLE: &str = r#"
@@ -199,6 +199,19 @@ fn render_inline_changes(
     out: &mut String,
 ) {
     renderer.start_inline_block(block, out);
+    let original = match block {
+        Block::Paragraph(inlines) | Block::Heading { inlines, .. } => Some(inlines.as_slice()),
+        _ => None,
+    };
+    if let Some(inlines) = original
+        && let Some(highlights) = super::inline::highlights(inlines, changes, after)
+    {
+        renderer.inline_scope(out, |renderer, out| {
+            render_original_inlines(renderer, inlines, &mut highlights.iter(), after, out);
+        });
+        renderer.end_inline_block(block, out);
+        return;
+    }
     for change in changes {
         match change {
             DiffInline::Unchanged(inline) => renderer.inline(inline, out),
@@ -216,6 +229,58 @@ fn render_inline_changes(
         }
     }
     renderer.end_inline_block(block, out);
+}
+
+fn render_original_inlines(
+    renderer: &mut FragmentRenderer<'_>,
+    inlines: &[Inline],
+    highlights: &mut std::slice::Iter<'_, super::inline::Highlight>,
+    after: bool,
+    out: &mut String,
+) {
+    for inline in inlines {
+        if let Some((_, children)) = super::inline::children(inline)
+            && !children.is_empty()
+        {
+            renderer.inline_container(inline, out, |renderer, out| {
+                render_original_inlines(renderer, children, highlights, after, out);
+            });
+            continue;
+        }
+        match (inline, highlights.next()) {
+            (Inline::Text(text), Some(super::inline::Highlight::Text(spans))) => {
+                let mut start = 0;
+                for &(end, changed) in spans {
+                    highlight_start(out, after, changed);
+                    renderer.text(&text[start..end], out);
+                    highlight_end(out, after, changed);
+                    start = end;
+                }
+            }
+            (_, Some(super::inline::Highlight::Atom(changed))) => {
+                highlight_start(out, after, *changed);
+                renderer.inline_fragment(inline, out);
+                highlight_end(out, after, *changed);
+            }
+            _ => renderer.inline_fragment(inline, out),
+        }
+    }
+}
+
+fn highlight_start(out: &mut String, after: bool, changed: bool) {
+    if changed {
+        out.push_str(if after {
+            "<ins class=\"diff-inline\">"
+        } else {
+            "<del class=\"diff-inline\">"
+        });
+    }
+}
+
+fn highlight_end(out: &mut String, after: bool, changed: bool) {
+    if changed {
+        out.push_str(if after { "</ins>" } else { "</del>" });
+    }
 }
 
 fn only_note_definitions(block: &DiffBlock) -> bool {

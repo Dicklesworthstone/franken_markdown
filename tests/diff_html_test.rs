@@ -61,8 +61,8 @@ fn changed_headings_keep_their_real_levels_and_revision_anchors() {
     let html = compare("# Old title\n", "## New title\n");
     assert!(html.contains("<h1 id=\"diff-old-old-title\">"));
     assert!(html.contains("<h2 id=\"diff-new-new-title\">"));
-    assert!(html.contains("<del class=\"diff-inline\">Old title</del>"));
-    assert!(html.contains("<ins class=\"diff-inline\">New title</ins>"));
+    assert!(html.contains("<del class=\"diff-inline\">Old</del> title"));
+    assert!(html.contains("<ins class=\"diff-inline\">New</ins> title"));
     check_document(&html);
 }
 
@@ -128,7 +128,8 @@ fn inline_images_math_links_and_hard_breaks_use_the_core_renderer() {
     );
     assert_eq!(html.matches("<br>").count(), 2);
     assert_eq!(html.matches("<math ").count(), 2);
-    assert!(html.contains("<em>x</em>") && html.contains("<strong>x</strong>"));
+    assert!(html.contains("<em><del class=\"diff-inline\">x</del></em>"));
+    assert!(html.contains("<strong><ins class=\"diff-inline\">x</ins></strong>"));
     assert!(!html.contains("[Image:"));
     check_document(&html);
 }
@@ -167,5 +168,109 @@ fn comparison_reuses_safe_urls_css_and_attribute_escaping() {
     assert!(html.contains("&lt;script&gt;"));
     assert!(!html.contains("href=\"javascript:") && !html.contains("src=\"javascript:"));
     assert_eq!(html, diff.to_html_with_options(&opts));
+    check_document(&html);
+}
+
+
+#[test]
+fn word_highlights_keep_one_authored_link_and_all_nested_styles() {
+    let old = "# Target\n\nRead [the **installation** guide](#target \"A \\\"quoted\\\" & safe title\") today.";
+    let new = "# Target\n\nRead [the **setup** guide](#target \"A \\\"quoted\\\" & safe title\") today.";
+    let html = compare(old, new);
+    for side in ["old", "new"] {
+        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 1);
+    }
+    assert!(html.contains(
+        "<a href=\"#diff-old-target\" title=\"A &quot;quoted&quot; &amp; safe title\">the <strong><del class=\"diff-inline\">installation</del></strong> guide</a>"
+    ));
+    assert!(html.contains(
+        "<a href=\"#diff-new-target\" title=\"A &quot;quoted&quot; &amp; safe title\">the <strong><ins class=\"diff-inline\">setup</ins></strong> guide</a>"
+    ));
+    assert!(html.contains("+1 words") && html.contains("&minus;1 words"));
+    check_document(&html);
+}
+
+#[test]
+fn adjacent_equal_links_keep_their_separate_original_boundaries() {
+    let old = "# Target\n\n[first before](#target)[second stable](#target)";
+    let new = "# Target\n\n[first after](#target)[second stable](#target)";
+    let html = compare(old, new);
+    for side in ["old", "new"] {
+        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 2);
+        assert!(html.contains(&format!(
+            "</a><a href=\"#diff-{side}-target\">second stable</a>"
+        )));
+    }
+    assert!(html.contains("first <del class=\"diff-inline\">before</del></a>"));
+    assert!(html.contains("first <ins class=\"diff-inline\">after</ins></a>"));
+    check_document(&html);
+}
+
+#[test]
+fn decorated_link_labels_keep_note_ownership_and_url_admission() {
+    let old = "# Target\n\n[Read before[^n] now](#target)\n\n[^n]: Note body.";
+    let new = "# Target\n\n[Read after[^n] now](#target)\n\n[^n]: Note body.";
+    let html = compare(old, new);
+    for side in ["old", "new"] {
+        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 1);
+        assert!(html.contains(&format!(
+            "<sup class=\"footnote-ref\" id=\"diff-{side}-fnref-1\">1</sup> now</a>"
+        )));
+        assert_eq!(html.matches(&format!("id=\"diff-{side}-fn-n\"")).count(), 1);
+    }
+    check_document(&html);
+
+    let html = compare(
+        "Use [the old guide](javascript:alert(1) \"x\\\" onmouseover=\\\"bad\") now.",
+        "Use [the new guide](javascript:alert(1) \"x\\\" onmouseover=\\\"bad\") now.",
+    );
+    assert!(html.contains("<del class=\"diff-inline\">old</del>"));
+    assert!(html.contains("<ins class=\"diff-inline\">new</ins>"));
+    assert!(!html.contains("href=\"javascript:"));
+    check_document(&html);
+}
+
+#[test]
+fn unchanged_html_scopes_keep_word_styles_and_changed_tags_use_the_atomic_path() {
+    let html = compare(
+        "Lead <em>the old words</em> tail.",
+        "Lead <em>the new words</em> tail.",
+    );
+    assert!(html.contains("<em>the <del class=\"diff-inline\">old</del> words</em>"));
+    assert!(html.contains("<em>the <ins class=\"diff-inline\">new</ins> words</em>"));
+    check_document(&html);
+
+    for (old, new) in [
+        ("Lead <em>old words</em> tail.", "Lead <strong>new words</strong> tail."),
+        (
+            "# Target\n\n[<em>old words</em>](#target)",
+            "# Target\n\n[<strong>new words</strong>](#target)",
+        ),
+        ("Lead old words tail.", "Lead <strong>new words</strong> tail."),
+    ] {
+        let html = compare(old, new);
+        assert!(html.contains("old words") && html.contains("new words"));
+        // The independent HTML parser checks the entire tag stack, so an
+        // ins/del boundary cannot cut across an open sanitizer container.
+        check_document(&html);
+    }
+}
+
+
+#[test]
+fn edited_raw_anchor_text_keeps_revision_target_and_note_ownership() {
+    let old = "# Target\n\nLead <a href=\"#target\" title=\"Source &amp; title\">the old words[^n]</a> tail.\n\n[^n]: Note body.";
+    let new = "# Target\n\nLead <a href=\"#target\" title=\"Source &amp; title\">the new words[^n]</a> tail.\n\n[^n]: Note body.";
+    let html = compare(old, new);
+    for (side, change, word) in [("old", "del", "old"), ("new", "ins", "new")] {
+        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 1);
+        assert!(html.contains(&format!(
+            "<a href=\"#diff-{side}-target\" title=\"Source &amp; title\">the <{change} class=\"diff-inline\">{word}</{change}> words"
+        )));
+        assert!(html.contains(&format!(
+            "<sup class=\"footnote-ref\" id=\"diff-{side}-fnref-1\">1</sup></a>"
+        )));
+    }
+    assert!(!html.contains("href=\"#target\""));
     check_document(&html);
 }

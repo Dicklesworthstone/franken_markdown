@@ -1576,11 +1576,14 @@ function fmdWorkspaceDiagramAssets(doc) {
             throw Error('Preview changed — try the current result again.');
           // Native slugs are opaque identities, never selectors or URLs. Resolve
           // only a location inside the current sandboxed preview, not the app DOM.
-          const target = snapshot.kind === 'search' && heading.slug === '' ? frame.contentDocument?.body
+          const documentStart = snapshot.kind === 'search' && heading.slug === '';
+          const target = documentStart ? frame.contentDocument?.body
             : frame.contentDocument?.getElementById(heading.slug);
           if (!target || (heading.level !== undefined && target.tagName !== 'H' + heading.level))
             throw Error('This location is not available in the current preview.');
-          target.setAttribute('tabindex', '-1'); target.scrollIntoView({block: 'center'}); target.focus({preventScroll: true});
+          target.setAttribute('tabindex', '-1');
+          target.scrollIntoView({block: documentStart ? 'start' : 'center'});
+          target.focus({preventScroll: true});
           status.textContent = (snapshot.kind === 'search' ? 'Preview location: ' : 'Preview heading: ') + heading.text.slice(0, 200);
         } catch (error) {
           if (latest === snapshot && navigation === navigationRevision) status.textContent = String(error?.message ?? error).slice(0, 2048);

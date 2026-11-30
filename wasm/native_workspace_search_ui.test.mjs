@@ -61,7 +61,7 @@ class Element extends EventTarget {
     return `<${this.tagName}${attributes}>${text}${this.children.map(child => child.outerHTML).join('')}</${this.tagName}>`;
   }
   focus() { this.ownerDocument.activeElement = this; }
-  scrollIntoView() { this.scrolled = (this.scrolled ?? 0) + 1; }
+  scrollIntoView(options) { this.scrolled = (this.scrolled ?? 0) + 1; this.scrollOptions = options; }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
 }
 function descendants(node) { return node.children.flatMap(child => [child, ...descendants(child)]); }
@@ -169,7 +169,7 @@ test('index and excerpts are plain text, visible matches are bounded, and downlo
   assert.equal(JSON.parse(new TextDecoder().decode(h.env.downloads[0][0])).entries.length, 215);
 });
 
-test('navigation resolves note, heading, app-ID collision and preamble targets only inside the preview', async () => {
+test('navigation centers native note/heading targets and aligns document start to the preview top', async () => {
   const h = harness({entries: [
     {kind: 'heading', level: 3, anchor: 'constructor', text: 'heading'},
     {kind: 'paragraph', anchor: 'fn-note', text: 'note'},
@@ -180,10 +180,12 @@ test('navigation resolves note, heading, app-ID collision and preamble targets o
   for (const [query, id] of [['heading', 'constructor'], ['note', 'fn-note'], ['collision', 'btn-export-pdf']]) {
     await h.find(query); h.rows()[0].children[0].click(); await flush();
     assert.equal(h.frameDocument.activeElement.id, id);
+    assert.deepEqual(h.frameDocument.activeElement.scrollOptions, {block: 'center'});
     assert.equal(h.get('btn-export-pdf').scrolled, undefined);
   }
   await h.find('preamble'); h.rows()[0].children[0].click(); await flush();
   assert.equal(h.frameDocument.activeElement, h.frameDocument.body);
+  assert.deepEqual(h.frameDocument.body.scrollOptions, {block: 'start'});
   await h.find('unsafe'); h.rows()[0].children[0].click(); await flush();
   assert.match(h.get('fmd-lab-status').textContent, /not available/);
   assert.equal(h.env.downloads.length, 0);

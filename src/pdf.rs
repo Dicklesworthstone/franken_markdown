@@ -2086,6 +2086,15 @@ impl PageGeom {
         self.height - self.top
     }
 
+    /// Grid alignment and ink reserves can leave fewer usable points than
+    /// the minimum raw body height. Retain historical sizing off the grid.
+    fn body_capacity(self) -> f32 {
+        self.grid.map_or_else(
+            || (self.top_y() - self.bottom).max(MIN_CONTENT_DIM),
+            |grid| grid.capacity_above(self.bottom).to_points_f32(),
+        )
+    }
+
     fn right_x(self) -> f32 {
         self.width - self.right
     }
@@ -4438,7 +4447,7 @@ fn layout_pdf_page_notes(defs: &[(&str, &[Block])], out: &mut Vec<Line>, cx: &mu
     }
 
     let note_page = baseline_grid::page_for_lines(cx.page, out);
-    let capacity = (note_page.top_y() - note_page.bottom).max(MIN_CONTENT_DIM);
+    let capacity = note_page.body_capacity();
     let body_scale = cx.type_scale;
     cx.type_scale.body *= PAGE_NOTE_SIZE_SCALE;
     cx.type_scale.code *= PAGE_NOTE_SIZE_SCALE;
@@ -32227,7 +32236,7 @@ fn legacy_optimal_page_breaks(lines: &[Line], page: PageGeom) -> PageBreakPlan {
             continuation: None,
         };
     }
-    let full_capacity = (page.top_y() - page.bottom).max(MIN_CONTENT_DIM);
+    let full_capacity = page.body_capacity();
     // Precompute break penalties once (they depend only on the index).
     let penalties: Vec<f32> = (0..=n).map(|j| break_penalty(lines, j)).collect();
     let inf = f32::INFINITY;

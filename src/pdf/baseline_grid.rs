@@ -25,6 +25,13 @@ impl PageGrid {
         }
     }
 
+    /// Keep both ends in the same fixed-point space. Reconstructing the top
+    /// from raw f32 margins can lose a milli-point from a full grid page.
+    pub fn capacity_above(self, bottom: f32) -> LayoutUnit {
+        let capacity = (self.origin - milli(bottom)).clamp(0, i64::from(i32::MAX));
+        LayoutUnit::from_milli_points(capacity as i32)
+    }
+
     pub fn spacing(self) -> f32 {
         points(self.pitch)
     }
@@ -489,9 +496,11 @@ pub(super) fn validate_layout(
 ) -> Result<()> {
     let Some(grid) = page.grid else { return Ok(()) };
     let effective = page_for_lines(page, lines);
-    if effective.top_y() - effective.bottom < MIN_CONTENT_DIM {
+    // Raw geometry has already passed admission. Even one remaining grid
+    // row is useful on a short page; validate its actual painted ink below.
+    if !lines.is_empty() && grid.capacity_above(effective.bottom) == LayoutUnit::ZERO {
         return Err(invalid(
-            "grid pitch and ink clearance leave too little printable body height",
+            "grid pitch and ink clearance leave no printable body baseline",
         ));
     }
     let notes = PageNotes::scan(lines);
@@ -551,6 +560,21 @@ pub(super) fn validate_layout(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod alternative_tests {
     use super::*;
+
+    #[test]
+    fn exact_planner_keeps_the_last_milli_point_of_a_full_grid_page() {
+        let mut theme = Theme::default();
+        theme.page.size.height_pt = 419.29;
+        theme.page.margins.top_pt = 37.533_51;
+        theme.page.margins.bottom_pt = 36.0;
+        theme.page.baseline_grid = Some(BaselineGrid::from_points(10.151).unwrap());
+        let page = page_for_lines(PageGeom::from_theme(&theme), &[]);
+        // Rounded origin 381.757pt, final grid edge 36.623pt: 34 pitches.
+        assert_eq!(
+            joint_pagination::options(page).page_capacity,
+            LayoutUnit::from_milli_points(34 * 10_151)
+        );
+    }
 
     fn row() -> Line {
         Line {

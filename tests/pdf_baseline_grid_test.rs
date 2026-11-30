@@ -1415,6 +1415,24 @@ fn strict_grid_preserves_painted_paragraph_minima_and_heading_keeps() {
 }
 
 #[test]
+fn short_pages_use_their_last_printable_grid_row() {
+    let mut opts = options(39.0);
+    opts.theme.page.size.height_pt = 144.0;
+    opts.theme.page.margins.top_pt = 36.0;
+    opts.theme.page.margins.bottom_pt = 36.0;
+    // A 72pt body with a 39pt pitch has exactly one printable baseline.
+    let pages = painted_pages(&render_pdf("FIRST\n\nSECOND", &opts).unwrap());
+    assert_eq!(pages.len(), 2);
+    assert_eq!(body_text(&pages), "FIRSTSECOND");
+    check_grid(&pages, &opts, 39.0).unwrap();
+    check_separate_rows(&pages).unwrap();
+
+    opts.theme.page.baseline_grid = Some(BaselineGrid::from_points(100.0).unwrap());
+    let error = render_pdf("FIRST", &opts).unwrap_err().to_string();
+    assert!(error.contains("pdf_baseline_grid"), "{error}");
+}
+
+#[test]
 fn invalid_grids_and_incompatible_layout_constraints_fail_explicitly() {
     for pitch in [0.0, -1.0, 0.5, 145.0, f64::NAN, f64::INFINITY] {
         assert!(

@@ -283,7 +283,10 @@ pub(super) fn block_policy(lines: &[Line], start: usize) -> BlockPolicy {
 
 pub(super) fn options(page: PageGeom) -> HeightPaginationOptions {
     HeightPaginationOptions {
-        page_capacity: lu_from_points_f32((page.top_y() - page.bottom).max(MIN_CONTENT_DIM)),
+        page_capacity: page.grid.map_or_else(
+            || lu_from_points_f32(page.body_capacity()),
+            |grid| grid.capacity_above(page.bottom),
+        ),
         page_cost: PAGE_COUNT_DEMERITS.round() as u64,
         unused_height_cost: 10_000,
         penalize_last_page: false,

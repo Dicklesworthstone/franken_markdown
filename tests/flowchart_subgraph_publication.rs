@@ -203,11 +203,13 @@ fn flow_retains_group_labels_vector_routes_and_exact_accessible_source_at_narrow
 }
 
 #[test]
-fn local_directions_reach_shared_vector_publications_and_accessible_flow() {
+fn local_directions_and_group_endpoints_reach_shared_vector_publications_and_accessible_flow() {
     let code = concat!(
         "flowchart TD\nsubgraph Pipeline[Local directions]\ndirection LR\n",
         "A[Author] -->|draft| B[Publish]\n",
-        "subgraph Review[Review]\ndirection BT\nC[Check] --> D[Approve]\nend\nend\n",
+        "subgraph Review[Review]\ndirection BT\nC[Check] --> D[Approve]\nend\n",
+        "B -->|review| Review\nReview -. rework .-> Review\nend\n",
+        "Start[Receive] --> Pipeline --> Complete[Archive]\n",
     );
     let source = markdown(code);
     let diagram = render_diagram_svg(code, "mermaid").unwrap();
@@ -282,7 +284,15 @@ fn local_directions_reach_shared_vector_publications_and_accessible_flow() {
         };
         assert!(text("Author").bounds.x < text("Publish").bounds.x);
         assert!(text("Check").bounds.y > text("Approve").bounds.y);
-        for label in ["Local directions", "Review", "draft"] {
+        for label in [
+            "Local directions",
+            "Review",
+            "draft",
+            "review",
+            "rework",
+            "Receive",
+            "Archive",
+        ] {
             assert!(!text(label).text.is_empty());
         }
         assert!(session.pending_assets().is_empty());
@@ -290,11 +300,11 @@ fn local_directions_reach_shared_vector_publications_and_accessible_flow() {
 }
 
 #[test]
-fn unsupported_group_directions_and_endpoints_keep_the_entire_source_everywhere() {
+fn unsupported_group_directions_and_conflicting_nodes_keep_the_entire_source_everywhere() {
     let fonts = BundledFlowFonts::new(FontFamily::Sans).unwrap();
     for code in [
         "flowchart TD\nsubgraph KeepMe\ndirection SIDEWAYS\nBefore --> After\nend\n",
-        "flowchart TD\nsubgraph KeepMe\nBefore --> After\nend\nKeepMe --> Tail\n",
+        "flowchart TD\nsubgraph KeepMe\nBefore --> After\nend\nKeepMe[Conflicting node] --> Tail\n",
     ] {
         let source = markdown(code);
         let html = render_html(&source, &HtmlOptions::default()).unwrap();

@@ -48,14 +48,15 @@ fn grouped_architecture_keeps_titles_and_native_figures_in_single_and_book_epubs
 }
 
 #[test]
-fn local_group_directions_survive_single_document_and_book_epubs() {
+fn local_group_directions_and_group_endpoints_survive_single_document_and_book_epubs() {
     use franken_markdown::BookInput;
     use franken_markdown::book::BookRenderer;
 
     let code = concat!(
         "flowchart TD\nsubgraph Pipeline[Local directions]\ndirection LR\n",
         "A[Author] --> B[Publish]\n",
-        "subgraph Review\ndirection BT\nC[Check] --> D[Approve]\nend\nend\n",
+        "subgraph Review\ndirection BT\nC[Check] --> D[Approve]\nend\n",
+        "B -->|review| Review\nend\nStart --> Pipeline --> Finish\n",
     );
     let source = format!("# Workflow\n\n```mermaid\n{code}```\n");
     let diagram = franken_markdown::render_diagram_svg(code, "mermaid").unwrap();

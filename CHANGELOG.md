@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Mermaid flowchart relationships can terminate on subgraph boundaries, including
+  nested group-to-group, group-to-node, ancestor and self relationships. Local
+  directions remain independent when links stop at a group's boundary; explicit
+  node/group ID conflicts retain the full source instead of inventing nodes.
+
 - Native Mermaid Gantt charts render calendar-day schedules with sections,
   explicit dates, day/week durations, forward and multiple `after` dependencies,
   `until` endpoints, task states and milestones. HTML, PDF, SVG, EPUB and Flow

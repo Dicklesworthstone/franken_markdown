@@ -95,6 +95,15 @@ independent groups can retain their own directions. Ordinary node-to-node links 
 between groups, and across several nesting levels, including self-links,
 feedback, parallel links, labels, dotted lines and thick lines.
 
+Group IDs are also relationship endpoints: `Start --> Services --> Finish`
+connects to the Services box, and `Frontend --> Backend` connects two boxes.
+These links preserve the endpoint group's own local direction; its boundary
+ports follow the surrounding layout. A connection into an individual node
+inside the group still follows the inheritance rule above. Group endpoints
+support forward references, mixed node/group chains, `&` expansion, labeled
+parallel links, feedback and self-links. Nested group endpoints and relationships
+between a group and its descendants use the same reserved routing channels.
+
 The layout measures nested groups before placing their parents. Sibling groups
 remain disjoint, and unrelated nodes stay outside their boxes. Titles have a
 reserved band. Connections cross the necessary group boundaries through
@@ -106,12 +115,16 @@ Node identifiers remain global. An inner group claims its members before its
 parent; when later groups reference a node already owned by an earlier closed
 group, that ownership stays unchanged. A node first referenced outside any
 group can subsequently be included in one. Later explicit node labels still
-update that node. Group IDs must be unique and distinct from node IDs.
+update that node. Group IDs must be unique. Bare endpoint references resolve
+after all declarations, so a forward group reference never creates an extra
+node. An explicitly shaped or labeled node cannot share a group ID; that
+conflict retains the entire source block.
 
 This subset admits at most 64 groups and 16 nesting levels. Each group must
 contain a node or a populated child group. Invalid or root-level `direction`
-statements, links to a group ID itself, repeated group declarations, unnamed multiword group
-headings, collapsed groups and group styling retain the entire source block.
+statements, conflicting node/group IDs, repeated group declarations, unnamed
+multiword group headings, collapsed groups and group styling retain the entire
+source block.
 Grouped layouts additionally stop at a canvas dimension of 1,000,000 units or
 4 MiB of generated SVG. These limits prevent deeply expanded routing from
 producing unbounded output. Graphs without subgraphs retain their existing

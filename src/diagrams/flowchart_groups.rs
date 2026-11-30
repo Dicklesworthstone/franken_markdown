@@ -104,9 +104,12 @@ struct Scene {
     nodes: Vec<FlowNode>,
     edges: Vec<FlowEdge>,
     groups: Vec<Subgraph>,
+    // Endpoint indexes identify real nodes first, then group boundaries.
+    endpoint_children: Vec<Child>,
     owners: Vec<usize>,
     parents: Vec<usize>,
-    // For each container, the direct child containing a given node.
+    // For each container, the direct child containing an endpoint. A group's
+    // own boundary belongs to its parent, not to the group's internal content.
     children_of: Vec<Vec<Option<Child>>>,
     endpoints: Vec<(usize, usize)>,
     containers: Vec<Container>,
@@ -157,11 +160,17 @@ impl Scene {
             .iter()
             .map(|id| graph.nodes.get(id).cloned())
             .collect::<Option<Vec<_>>>()?;
-        let indices: BTreeMap<_, _> = ids
+        let mut indices: BTreeMap<_, _> = ids
             .iter()
             .enumerate()
             .map(|(index, id)| (id.as_str(), index))
             .collect();
+        indices.extend(
+            subgraphs
+                .iter()
+                .enumerate()
+                .map(|(index, group)| (group.id.as_str(), nodes.len() + index)),
+        );
         let endpoints = graph
             .edges
             .iter()
@@ -173,7 +182,7 @@ impl Scene {
             })
             .collect::<Option<Vec<_>>>()?;
         let root = subgraphs.len();
-        let owners: Vec<_> = ids
+        let mut owners: Vec<_> = ids
             .iter()
             .map(|id| owners.get(id).copied().unwrap_or(root))
             .collect();
@@ -181,7 +190,11 @@ impl Scene {
             .iter()
             .map(|group| group.parent.unwrap_or(root))
             .collect();
-        let mut children_of = vec![vec![None; nodes.len()]; root + 1];
+        let endpoint_children: Vec<_> = (0..nodes.len())
+            .map(Child::Node)
+            .chain((0..root).map(Child::Group))
+            .collect();
+        let mut children_of = vec![vec![None; endpoint_children.len()]; root + 1];
         let mut children = vec![Vec::new(); root + 1];
         let mut first_node = vec![usize::MAX; root];
         for (node, &owner) in owners.iter().enumerate() {
@@ -200,18 +213,30 @@ impl Scene {
         }
         for (group, &parent) in parents.iter().enumerate() {
             children[parent].push(Child::Group(group));
+            let endpoint = nodes.len() + group;
+            let mut container = parent;
+            let mut child = Child::Group(group);
+            loop {
+                children_of[container][endpoint] = Some(child);
+                if container == root {
+                    break;
+                }
+                child = Child::Group(container);
+                container = parents[container];
+            }
         }
+        owners.extend(parents.iter().copied());
         for list in &mut children {
             list.sort_by_key(|child| match child {
                 Child::Node(index) => *index,
                 Child::Group(index) => first_node[*index],
             });
         }
-        // Mermaid inherits the parent's direction when a group's nodes link
-        // outside that group. Resolve from actual descendant membership, not
-        // the statement containing an edge: a root statement may join two
-        // nodes in the same nested group. Parents precede children, so this
-        // also propagates an inherited direction through every crossed box.
+        // Mermaid inherits the parent's direction when a group's content links
+        // outside. An edge terminating on the group boundary does not enter its
+        // content and preserves its local direction. Resolve from final
+        // membership, not the statement containing an edge. Parents precede
+        // children, propagating inheritance through every crossed box.
         let mut directions = vec![graph.dir; root + 1];
         for (container, group) in subgraphs.iter().enumerate() {
             let inherited = directions[parents[container]];
@@ -232,6 +257,7 @@ impl Scene {
                 directions[container],
                 &children[container],
                 &children_of[container],
+                &endpoint_children,
                 &nodes,
                 &graph.edges,
                 &endpoints,
@@ -277,6 +303,7 @@ impl Scene {
             nodes,
             edges: graph.edges,
             groups: subgraphs,
+            endpoint_children,
             owners,
             parents,
             children_of,
@@ -299,21 +326,25 @@ impl Scene {
 
     fn branch(
         &self,
-        node: usize,
+        endpoint: usize,
         edge: usize,
         ancestor: usize,
         outgoing: bool,
     ) -> Option<(Vec<(f32, f32)>, Child)> {
-        let direction = self.containers[self.owners[node]].direction;
+        let direction = self.containers[self.owners[endpoint]].direction;
         let is_horizontal = horizontal(direction);
         let end = forward(direction) == outgoing;
-        let mut points = vec![self.node_bounds[node].port(is_horizontal, end)];
-        let mut container = self.owners[node];
-        let mut child = Child::Node(node);
+        let mut child = self.endpoint_children[endpoint];
+        let bounds = match child {
+            Child::Node(node) => self.node_bounds[node],
+            Child::Group(group) => self.containers[group].bounds,
+        };
+        let mut points = vec![bounds.port(is_horizontal, end)];
+        let mut container = self.owners[endpoint];
         while container != ancestor {
             let layout = &self.containers[container];
-            // Every boundary crossed by this node edge inherits its parent's
-            // direction. Isolated local directions never enter this path.
+            // Every crossed boundary inherits its parent's direction. The
+            // endpoint's own group has already ended this branch at its box.
             debug_assert_eq!(layout.direction, direction);
             let rail = layout.slots.get(&edge)?.rail?;
             let gap = self.gap(container, child, edge, outgoing)?;
@@ -378,6 +409,7 @@ fn layout_container(
     dir: FlowDirection,
     children: &[Child],
     children_of: &[Option<Child>],
+    endpoint_children: &[Child],
     nodes: &[FlowNode],
     edges: &[FlowEdge],
     endpoints: &[(usize, usize)],
@@ -430,9 +462,14 @@ fn layout_container(
                     arrow: true,
                 });
             }
-            (Some(Child::Node(_)), Some(Child::Node(_))) | (Some(_), None) | (None, Some(_)) => {
+            (Some(a), Some(b))
+                if a == b && (endpoint_children[from] == a || endpoint_children[to] == b) =>
+            {
+                // A self-loop or a group-to-descendant edge belongs here.
+                // Edges wholly inside the same child group belong below.
                 relevant.push(edge)
             }
+            (Some(_), None) | (None, Some(_)) => relevant.push(edge),
             _ => {}
         }
     }

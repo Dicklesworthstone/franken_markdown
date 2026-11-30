@@ -65,7 +65,11 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
     {
         return None;
     }
-    let mut parser = Parser { source, pos: 0 };
+    let mut parser = Parser {
+        source,
+        pos: 0,
+        explicit_nodes: BTreeSet::new(),
+    };
     let mut graph = Graph {
         dir: FlowDirection::TopToBottom,
         nodes: BTreeMap::new(),
@@ -182,12 +186,24 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
         }
         parser.separators()?;
     }
-    if graph.nodes.is_empty()
-        || !stack.is_empty()
-        // A group ID used as a node or relationship endpoint would need a
-        // different routing contract. Reject even forward references.
-        || subgraphs.iter().any(|group| graph.nodes.contains_key(&group.id))
+    if !stack.is_empty()
+        // A bare identifier can refer to a group declared later. A shaped or
+        // labeled node is an explicit declaration and cannot share its ID.
+        || group_ids
+            .iter()
+            .any(|id| parser.explicit_nodes.contains(id))
     {
+        return None;
+    }
+    // Resolve the namespace only after all declarations and memberships are
+    // known. Group endpoints never create phantom nodes or claim membership
+    // in the group containing the relationship statement.
+    for id in &group_ids {
+        graph.nodes.remove(id);
+        owners.remove(id);
+    }
+    graph.order.retain(|id| !group_ids.contains(id));
+    if graph.nodes.is_empty() || graph.nodes.len() > MAX_NODES {
         return None;
     }
     let mut populated = vec![false; subgraphs.len()];
@@ -212,6 +228,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
 struct Parser<'a> {
     source: &'a str,
     pos: usize,
+    explicit_nodes: BTreeSet<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -417,8 +434,13 @@ impl<'a> Parser<'a> {
         } else {
             (NodeShape::Rectangle, id.to_owned())
         };
+        if explicit {
+            self.explicit_nodes.insert(id.to_owned());
+        }
         if !graph.nodes.contains_key(id) {
-            if graph.nodes.len() >= MAX_NODES {
+            // Up to one bare forward reference per group can temporarily
+            // occupy this map. Enforce the real node limit after resolution.
+            if graph.nodes.len() >= MAX_NODES + MAX_SUBGRAPHS {
                 return None;
             }
             graph.order.push(id.to_owned());

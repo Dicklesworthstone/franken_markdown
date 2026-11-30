@@ -739,9 +739,54 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
   // split() adds an empty element after the final newline. It is a source
   // boundary, not another blank code line; retain its identity through lists.
   const terminalEmptyLine = new WeakMap();
-  // Container parsing measures indentation in columns. Keep the literal view
-  // for tabbed lines so copying a fenced example retains complete source tabs.
+  // Block recognition uses physical tab columns before any container strips
+  // its markers. Literal consumers retain each line's exact, unconsumed source
+  // separately; normalized indentation must never rewrite copyable examples.
   const literalViews = new WeakMap();
+  function keepLiteralView(lines, index, view) {
+    let views = literalViews.get(lines);
+    if (!views) { allocate(); literalViews.set(lines, views = new Map()); }
+    allocate(); views.set(index, view);
+  }
+  function structuralPrefixEnd(line) {
+    let index = 0;
+    while (index < line.length) {
+      while (line[index] === ' ' || line[index] === '\t') { charge(); index++; }
+      const ch = line[index];
+      if (ch === '>') { charge(); index++; continue; }
+      let end = index;
+      if (ch === '-' || ch === '+' || ch === '*') end++;
+      else if (ch >= '0' && ch <= '9') {
+        while (end - index < 10 && line[end] >= '0' && line[end] <= '9') { charge(); end++; }
+        if (end - index > 9 || line[end] !== '.' && line[end] !== ')') return index;
+        end++;
+      } else return index;
+      if (end < line.length && line[end] !== ' ' && line[end] !== '\t') return index;
+      charge(end - index); index = end;
+    }
+    return index;
+  }
+  function expandStructuralTabs(lines) {
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (!line.includes('\t')) continue;
+      const end = structuralPrefixEnd(line);
+      const view = literalViews.get(lines)?.get(index);
+      let column = view?.column ?? 0, copied = 0, expanded = '';
+      for (let pos = 0; pos < end; pos++) {
+        charge();
+        if (line[pos] === '\t') {
+          const width = 4 - column % 4;
+          expanded = append(expanded, line.slice(copied, pos) + ' '.repeat(width));
+          copied = pos + 1; column += width;
+        } else column++;
+      }
+      if (copied) {
+        if (!view) keepLiteralView(lines, index, {text: line, column: 0});
+        lines[index] = append(expanded, line.slice(copied));
+      }
+    }
+  }
   function cutLiteralIndent(text, column, width) {
     const stop = column + width;
     let end = 0;
@@ -753,34 +798,62 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     return {text: ' '.repeat(Math.max(0, column - stop)) + text.slice(end),
       column: Math.min(column, stop)};
   }
-  function literalCodeLine(lines, index, indent, indentedBlock = false) {
+  function cutLiteralPrefix(view, columns, task = 0) {
+    let {text, column} = view;
+    const stop = column + columns;
+    let end = 0;
+    // The caller has already recognized this ASCII list/quote prefix. Unlike
+    // ordinary indentation, its known width includes the container marker.
+    while (column < stop && end < text.length) {
+      charge();
+      column += text[end++] === '\t' ? 4 - column % 4 : 1;
+    }
+    text = ' '.repeat(Math.max(0, column - stop)) + text.slice(end);
+    column = Math.min(column, stop);
+    // A task marker consumes one separator character, including a whole tab.
+    // It must not regrow the unused columns of that already-consumed token.
+    for (let index = 0; index < task; index++) {
+      charge();
+      column += text[index] === '\t' ? 4 - column % 4 : 1;
+    }
+    // The task token ends the structural prefix. Tabs exposed after it begin
+    // a new body, just as the native task splitter measures them from zero.
+    return {text: text.slice(task), column: task ? 0 : column};
+  }
+  function literalCodeLine(lines, index, indent) {
     const view = literalViews.get(lines)?.get(index);
     const text = view?.text ?? lines[index];
-    // Indented code is admitted by measuring its structural line from zero.
-    // If that line still has the original tabs (e.g. a plain quote), remove
-    // the same four columns. Expanded list padding needs its physical view.
-    const column = indentedBlock && text === lines[index] ? 0 : view?.column ?? 0;
-    return indent ? cutLiteralIndent(text, column, indent).text : text;
+    return indent ? cutLiteralIndent(text, view?.column ?? 0, indent).text : text;
+  }
+  function literalBlock(lines, start, end) {
+    return lines.slice(start, end).map((_, index) => literalCodeLine(lines, start + index, 0)).join('\n');
   }
   function pushSourceLine(target, line, sourceLines, index, lazy = false, cut = 0) {
-    const inherited = literalViews.get(sourceLines)?.get(index);
-    if (!lazy && (inherited || cut && sourceLines[index].includes('\t'))) {
-      let view = inherited;
-      if (cut) {
-        let text = inherited?.text ?? sourceLines[index], column = inherited?.column ?? 0;
+    const view = literalViews.get(sourceLines)?.get(index);
+    if (lazy && view) {
+      // Lazy collection may trim indentation or add protective padding. Keep
+      // that structural prefix, but recover the exact non-leading suffix;
+      // marker-shaped text inside an inline literal still owns its tabs.
+      const structural = indentation(line);
+      const original = indentation(view.text, view.column);
+      const phase = (view.column + original.width - structural.width) % 4;
+      charge(structural.width + 1);
+      keepLiteralView(target, target.length, {
+        text: append(' '.repeat(structural.width), view.text.slice(original.end)),
+        column: (phase + 4) % 4
+      });
+    } else if (!lazy) {
+      if (view || cut && sourceLines[index].includes('\t')) {
+        let current = view ?? {text: sourceLines[index], column: 0};
         if (cut === 'quote') {
-          // Consume the authored marker, then at most one padding column. Its
-          // physical column matters when that padding is the start of a tab.
-          const prefix = indentation(text, column);
-          column += prefix.width + 1;
-          text = text.slice(prefix.end + 1);
-          cut = 1;
-        }
-        view = cutLiteralIndent(text, column, cut);
+          const prefix = indentation(current.text, current.column);
+          current = cutLiteralPrefix(current, prefix.width + 1);
+          current = cutLiteralIndent(current.text, current.column, 1);
+        } else if (typeof cut === 'object') {
+          current = cutLiteralPrefix(current, cut.columns, cut.task);
+        } else if (cut) current = cutLiteralIndent(current.text, current.column, cut);
+        keepLiteralView(target, target.length, current);
       }
-      let views = literalViews.get(target);
-      if (!views) { allocate(); literalViews.set(target, views = new Map()); }
-      allocate(); views.set(target.length, view);
     }
     if (terminalEmptyLine.get(sourceLines) === index) {
       allocate(); terminalEmptyLine.set(target, target.length);
@@ -792,39 +865,10 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     target.push(line);
   }
-  // List classification expands a marker's padding in columns. Retain the
-  // physical view of a tabbed opening line, just as for later item lines.
-  function rememberItemStart(item, marker, checked, sourceLines, index) {
-    const parent = literalViews.get(sourceLines)?.get(index);
-    if (!parent && !sourceLines[index].includes('\t')) return;
-    const source = parent?.text ?? sourceLines[index], column = parent?.column ?? 0;
-    const indent = indentation(source, column);
-    const end = indent.end + marker.marker.length;
-    const afterMarker = column + indent.width + marker.marker.length;
-    let view = cutLiteralIndent(source.slice(end), afterMarker, marker.width - marker.indent - marker.marker.length);
-    if (checked !== null) {
-      const task = taskBody(view.text);
-      if (task.checked === null) return;
-      const afterCheckbox = view.column + 3;
-      const separator = view.text[3];
-      view = {text: task.text, column: afterCheckbox + (separator === '\t' ? 4 - afterCheckbox % 4 : separator === ' ' ? 1 : 0)};
-    }
-    allocate(2); literalViews.set(item, new Map([[0, view]]));
-  }
-  function literalBlockSource(lines, start, end) {
-    const body = lines.slice(start, end), views = literalViews.get(lines);
-    if (views) {
-      for (let i = 0; i < body.length; i++) {
-        charge(); body[i] = views.get(start + i)?.text ?? body[i];
-      }
-    }
-    return body.join('\n');
-  }
   function paragraphSource(lines) {
     const padded = lazyPadding.get(lines);
-    const views = literalViews.get(lines);
-    const text = lines.map((line, index) => {
-      line = views?.get(index)?.text ?? line;
+    const text = lines.map((_, index) => {
+      const line = literalCodeLine(lines, index, 0);
       charge(line.length + 1);
       return index === 0 || padded?.has(index) ? line.replace(/^[ \t]+/, '') : line;
     }).join('\n');
@@ -2121,26 +2165,26 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
   // cursor reads only this candidate, never joins the remaining document. All
   // speculative scans debit the same invocation-wide work budget.
   function referenceDefinition(lines, start, inParagraph = false) {
-    let line = start, column = 0;
-    // More leading definitions can use hanging paragraph indentation. At a
-    // genuine block boundary, four columns still belong to indented code.
-    if (inParagraph) column = indentation(lines[line]).end;
-    else while (lines[line][column] === ' ' && column < 3) column++;
-    if (lines[line][column] !== '[') return null;
+    // Admit the definition using structural columns, then read labels and
+    // titles from the retained source so container tabs remain literal data.
+    if (!inParagraph && indentation(lines[start]).width > 3) return null;
+    const sourceLine = index => literalCodeLine(lines, index, 0);
+    let line = start, column = indentation(sourceLine(start)).end;
+    if (sourceLine(line)[column] !== '[') return null;
     // A hanging footnote-shaped line is visible paragraph content, not an
     // ordinary link definition. Removing it would hide the line and grant the
     // following source permission to define phantom links. Genuine footnotes
     // are collected by parseBlocks before this reference-only recognizer.
-    if (footnoteMarker(lines[line].slice(column))) return null;
+    if (footnoteMarker(sourceLine(line).slice(column))) return null;
     column++;
     let label = '', characters = 0;
     while (line < lines.length) {
       charge();
-      const text = lines[line], ch = text[column];
+      const text = sourceLine(line), ch = text[column];
       if (ch === undefined) {
         if (line + 1 >= lines.length) return null;
-        charge(lines[line + 1].length + 1);
-        if (blankLine(lines[line + 1])) return null;
+        charge(sourceLine(line + 1).length + 1);
+        if (blankLine(sourceLine(line + 1))) return null;
         label += '\n'; characters++; line++; column = 0;
       } else if (ch === ']') {
         column++;
@@ -2159,16 +2203,16 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     function spaces() {
       const begin = column;
-      while (lines[line][column] === ' ' || lines[line][column] === '\t') { charge(); column++; }
+      while (sourceLine(line)[column] === ' ' || sourceLine(line)[column] === '\t') { charge(); column++; }
       return column - begin;
     }
     spaces();
-    if (column === lines[line].length) {
+    if (column === sourceLine(line).length) {
       if (line + 1 >= lines.length) return null;
       line++; column = 0; spaces();
-      if (column === lines[line].length) return null; // no blank line before a destination
+      if (column === sourceLine(line).length) return null; // no blank line before a destination
     }
-    const text = lines[line];
+    const text = sourceLine(line);
     let url;
     if (text[column] === '<') {
       const begin = ++column;
@@ -2199,17 +2243,17 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     const destinationLine = line, gap = spaces();
     function titleAt(row, col) {
-      const open = lines[row][col], close = open === '(' ? ')' : open;
+      const open = sourceLine(row)[col], close = open === '(' ? ')' : open;
       if (open !== '"' && open !== "'" && open !== '(') return null;
       col++;
       let title = '';
       while (row < lines.length) {
         charge();
-        const text = lines[row], ch = text[col];
+        const text = sourceLine(row), ch = text[col];
         if (ch === undefined) {
           if (row + 1 >= lines.length) return null;
-          charge(lines[row + 1].length + 1);
-          if (blankLine(lines[row + 1])) return null;
+          charge(sourceLine(row + 1).length + 1);
+          if (blankLine(sourceLine(row + 1))) return null;
           title += '\n'; row++; col = 0; continue;
         }
         if (ch === close) {
@@ -2224,7 +2268,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       }
       return null;
     }
-    if (column < lines[line].length) {
+    if (column < sourceLine(line).length) {
       if (!gap) return null;
       const result = titleAt(line, column);
       return result ? {label, url, title: result.title, consumed: result.end - start + 1} : null;
@@ -2437,10 +2481,11 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
   // after stripping definitions, which can change list/heading/table structure.
   function parseBlocks(lines, depth = 0) {
     for (const line of lines) charge(line.length + 1);
+    expandStructuralTabs(lines);
     const out = [];
     const push = node => { allocate(); out.push(node); };
     if (depth > MAX_DEPTH) {
-      push({kind: 'fallback', text: lines.join('\n')});
+      push({kind: 'fallback', text: literalBlock(lines, 0, lines.length)});
       return out;
     }
     let i = 0, paddingFallback = false, afterDefinition = false;
@@ -2499,11 +2544,11 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         }
         // Keep delimiters, TeX escapes and blank lines visible. Only the native
         // engine typesets mathematics; fallback never reparses formula source.
-        push({kind: 'math', text: literalBlockSource(lines, start, i)}); continue;
+        push({kind: 'math', text: literalBlock(lines, start, i)}); continue;
       }
       if (!referenceContinuation && indentation(line).width >= 4) {
         const code = [];
-        while (i < lines.length && (indentation(lines[i]).width >= 4 || blankLine(lines[i]))) code.push(literalCodeLine(lines, i++, 4, true));
+        while (i < lines.length && (indentation(lines[i]).width >= 4 || blankLine(lines[i]))) code.push(literalCodeLine(lines, i++, 4));
         while (code.length && blankLine(code.at(-1))) code.pop();
         push({kind: 'code', lang: '', text: code.join('\n') + '\n'}); continue;
       }
@@ -2516,7 +2561,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
           let ended = htmlBlockEnded(htmlKind, line);
           while (i < lines.length && !ended) ended = htmlBlockEnded(htmlKind, lines[i++]);
         }
-        const text = literalBlockSource(lines, start, i);
+        const text = literalBlock(lines, start, i);
         // Promote only a complete parser-owned comment block. Inline HTML,
         // surrounding raw HTML, code, tables and mathematics remain opaque.
         push(extensions && /^ {0,3}<!-- pagebreak -->[ \t]*$/.test(text)
@@ -2598,8 +2643,9 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
           if (rule(lines[i])) break;
           const next = listMarker(lines[i]);
           if (!next || next.ordered !== marker.ordered || next.marker.at(-1) !== marker.marker.at(-1)) break;
-          const body = taskBody(next.text), item = [body.text], tail = containerTail(depth);
-          rememberItemStart(item, next, body.checked, lines, i);
+          const body = taskBody(next.text), item = [], tail = containerTail(depth);
+          pushSourceLine(item, body.text, lines, i, false,
+            {columns: next.width, task: next.text.length - body.text.length});
           i++; let blank = false;
           tail.observe(body.text);
           while (i < lines.length) {

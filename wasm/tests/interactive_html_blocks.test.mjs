@@ -172,7 +172,9 @@ test('literal blanks and ordered-list-looking content survive inside list HTML',
     const source = '- ' + opening + '\n  2. literal\n   \t\n  3. still literal\n  ' + closing + '\noutside';
     const html = render(source);
     assert.doesNotMatch(html, /<ol|<h[1-6]/);
-    assert.match(html, /2\. literal\n  \n3\. still literal/);
+    // The list consumes two spaces; the remaining space and complete tab
+    // belong to the literal HTML body.
+    assert.match(html, /2\. literal\n \t\n3\. still literal/);
     assert.ok(html.indexOf('</ul>') < html.indexOf('<p>outside</p>'), source);
   }
 });

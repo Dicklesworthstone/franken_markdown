@@ -13,8 +13,17 @@ const render = source => context.parseMarkdownClient(source);
 test('four-column code admission accepts mixed spaces and tabs without converting content tabs', () => {
   for (const indent of ['    ', '\t', ' \t', '  \t', '   \t']) {
     assert.equal(render(indent + 'alpha\tβ'), '<pre><code>alpha\tβ\n</code></pre>\n', indent);
-    assert.equal(render('> ' + indent + 'alpha\tβ'),
-      '<blockquote>\n<pre><code>alpha\tβ\n</code></pre>\n</blockquote>\n', indent);
+  }
+  // The quote marker shifts the physical tab stop: two leftover columns are
+  // prose, while six leftover columns open code with two literal spaces.
+  for (const [indent, body] of [
+    ['    ', '<pre><code>alpha\tβ\n</code></pre>\n'],
+    ['\t', '<p>alpha\tβ</p>\n'],
+    [' \t', '<p>alpha\tβ</p>\n'],
+    ['  \t', '<pre><code>  alpha\tβ\n</code></pre>\n'],
+    ['   \t', '<pre><code>  alpha\tβ\n</code></pre>\n'],
+  ]) {
+    assert.equal(render('> ' + indent + 'alpha\tβ'), '<blockquote>\n' + body + '</blockquote>\n', indent);
   }
   for (const [source, content] of [
     ['\t\talpha', '\talpha\n'],
@@ -58,7 +67,9 @@ test('unterminated fences have no phantom EOF line and retain every authored bla
       ['', ''], ['\n', ''], ['\nalpha', 'alpha\n'], ['\nalpha\n', 'alpha\n'],
       ['\nalpha\n\n', 'alpha\n\n'], ['\nalpha\n\n\n', 'alpha\n\n\n'],
       ['\nalpha\n  ', fence.startsWith(' ') ? 'alpha\n\n' : 'alpha\n  \n'],
-      ['\nalpha\n\t', 'alpha\n\t\n'],
+      // Fence indentation consumes columns; a tab crossing its two-column
+      // boundary leaves two spaces, while an unindented fence keeps the tab.
+      ['\nalpha\n\t', fence.startsWith(' ') ? 'alpha\n  \n' : 'alpha\n\t\n'],
     ]) {
       assert.equal(render(fence + tail), '<pre><code' + attr + '>' + expected + '</code></pre>\n', fence + JSON.stringify(tail));
     }

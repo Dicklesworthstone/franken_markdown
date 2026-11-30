@@ -38,17 +38,24 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     ), {code: 'UNSUPPORTED_WASM_PACKAGE'});
     return render;
   }
-  const analyses = {stats: 'documentStats', accessibility: 'accessibilityAudit', layout: 'verifyPdfConfigured'};
+  const analyses = {stats: 'documentStats', accessibility: 'accessibilityAudit', layout: 'verifyPdfConfigured',
+    search: 'searchIndexFull'};
   const analysisFormats = Object.freeze(Object.keys(analyses)
     .filter(kind => typeof bindings[analyses[kind]] === 'function'
-      && (kind !== 'layout' || bindings.verifyPdfConfigured.length >= 38)));
+      && (kind !== 'layout' || bindings.verifyPdfConfigured.length >= 38)
+      && (kind !== 'search' || bindings.searchIndexFull.length >= 2)));
   function analyze(kind, markdown) {
     if (!Object.hasOwn(analyses, kind) || !analysisFormats.includes(kind)) {
       throw Object.assign(new Error('Document analysis requires matching native WASM bindings'),
         {code: 'UNSUPPORTED_WASM_PACKAGE'});
     }
     let json;
-    if (kind === 'layout') {
+    if (kind === 'search') {
+      // Full search has its own bounded native contract. Do not silently fall
+      // back to the older heading/paragraph index or a different grammar.
+      settingsText(markdown, 4 * 1024 * 1024, 'search source');
+      json = bindings.searchIndexFull(source(markdown), options.profile);
+    } else if (kind === 'layout') {
       const running = runningArguments(options.running);
       const appearance = options.appearance;
       const verify = appearance === undefined ? bindings.verifyPdfConfigured : bindings.verifyPdfConfiguredAppearance;
@@ -73,6 +80,15 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     }
     if (typeof json !== 'string' || !json.length) throw new TypeError('Invalid native analysis report');
     settingsText(json, 8 * 1024 * 1024, 'analysis report');
+    if (kind === 'search') {
+      const report = JSON.parse(json);
+      if (!report || typeof report !== 'object' || Array.isArray(report)
+          || report.schema !== 'fmd-search-index-v1' || report.fullContent !== true
+          || report.profile !== options.profile) {
+        throw Object.assign(new Error('Full-content search requires matching coverage and authoring-profile WASM bindings'),
+          {code: 'UNSUPPORTED_WASM_PACKAGE'});
+      }
+    }
     if (kind === 'layout' && options.appearance !== undefined) {
       const report = JSON.parse(json);
       if (!report || typeof report !== 'object' || Array.isArray(report)
@@ -1206,8 +1222,8 @@ export function bootNativeWorkspace(factory, createPreview) {
       if (!renderer) throw failure ?? exportError('ANALYSIS_NOT_READY', 'Native renderer is loading');
       if (!background) throw exportError('UNSUPPORTED_WASM_PACKAGE', 'Document analysis requires the matching worker runtime');
       if (suspended) throw exportError('ANALYSIS_SUSPENDED', 'Document analysis is suspended');
-      if (!['stats', 'accessibility', 'layout'].includes(kind) || typeof isCurrent !== 'function') {
-        throw exportError('ANALYSIS_OPTIONS', 'Choose document stats, accessibility or PDF layout analysis');
+      if (!['stats', 'accessibility', 'layout', 'search'].includes(kind) || typeof isCurrent !== 'function') {
+        throw exportError('ANALYSIS_OPTIONS', 'Choose document stats, accessibility, PDF layout or full-content search');
       }
       if (!renderer.analysisFormats?.includes(kind)) {
         throw exportError('UNSUPPORTED_WASM_PACKAGE', 'This embedded engine does not support the requested document analysis');

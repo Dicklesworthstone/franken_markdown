@@ -111,6 +111,18 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
         || !(bytes.buffer instanceof ArrayBuffer)) invalid();
     const report = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
     const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (kind === 'search') {
+      if (!object(report) || report.schema !== 'fmd-search-index-v1' || report.fullContent !== true
+          || report.profile !== profile || !Array.isArray(report.entries)
+          || report.entries.length > 8 * 1024 * 1024 / 32) invalid();
+      for (const entry of report.entries) {
+        if (!object(entry) || !['heading', 'paragraph'].includes(entry.kind)
+            || typeof entry.text !== 'string' || typeof entry.anchor !== 'string'
+            || (entry.kind === 'heading' && (!Number.isInteger(entry.level) || entry.level < 1 || entry.level > 6))
+            || (entry.kind !== 'heading' && entry.level !== undefined)) invalid();
+      }
+      return report;
+    }
     if (!object(report) || !Array.isArray(report.findings) || report.findings.length > 16384) invalid();
     for (const finding of report.findings) {
       if (!object(finding) || typeof finding.code !== 'string'
@@ -201,7 +213,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
             new Error('Workspace renderer did not retain the requested appearance'), {code: 'UNSUPPORTED_WASM_PACKAGE'});
           const palette = appearance === undefined ? {} : {appearance};
           if (request.type === 'analyze') {
-            if (!['stats', 'accessibility', 'layout'].includes(request.kind)) throw new Error('Unsupported analysis kind');
+            if (!['stats', 'accessibility', 'layout', 'search'].includes(request.kind)) throw new Error('Unsupported analysis kind');
             if (typeof renderer.analyze !== 'function') throw Object.assign(
               new Error('Document analysis requires the matching native workspace runtime'), {code: 'UNSUPPORTED_WASM_PACKAGE'});
             const json = renderer.analyze(request.kind, request.markdown);
@@ -210,6 +222,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
             validateReport(bytes, request.kind, undefined, data.options.profile, appearance);
             self.postMessage({type: 'result', id, kind: request.kind, bytes,
               ...(request.kind === 'layout' ? {profile: data.options.profile, ...palette} : {}),
+              ...(request.kind === 'search' ? {profile: data.options.profile, fullContent: true} : {}),
               mimeType: 'application/json'}, [bytes.buffer]);
           } else if (request.type === 'export') {
             const format = request.format;
@@ -366,6 +379,7 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
           if (result.kind !== job.kind || result.mimeType !== 'application/json'
               || (job.kind === 'layout' && result.profile !== job.options.profile)
               || (job.kind === 'layout' && result.appearance !== job.options.appearance)
+              || (job.kind === 'search' && (result.profile !== job.options.profile || result.fullContent !== true))
               || !(result.bytes instanceof Uint8Array) || !(result.bytes.buffer instanceof ArrayBuffer)
               || result.bytes.byteOffset !== 0 || result.bytes.byteLength !== result.bytes.buffer.byteLength) {
             throw error('ANALYSIS_PROTOCOL', 'Invalid background analysis result');
@@ -374,6 +388,8 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
           try { report = validateReport(result.bytes, job.kind, job.sourceLength, job.options.profile, job.options.appearance); }
           catch { throw error('ANALYSIS_PROTOCOL', 'Invalid background analysis report'); }
           settle(job, {kind: job.kind, mimeType: 'application/json', bytes: result.bytes, report,
+            ...(job.kind === 'search' ? {fullContent: true,
+              ...(job.options.profile === undefined ? {} : {profile: job.options.profile})} : {}),
             ...(job.kind !== 'layout' || result.appearance === undefined ? {} : {appearance: result.appearance})});
           dispatch(); return;
         }
@@ -489,10 +505,10 @@ export function createWorkspacePreviewWorker(factory, payload, configuration = {
       return new Promise((resolve, reject) => {
         try {
           if (closed) throw error('ANALYSIS_CLOSED', 'Background analysis is closed');
-          if (!['stats', 'accessibility', 'layout'].includes(kind) || !state?.options || !Array.isArray(state.images)) {
+          if (!['stats', 'accessibility', 'layout', 'search'].includes(kind) || !state?.options || !Array.isArray(state.images)) {
             throw error('ANALYSIS_OPTIONS', 'Invalid document analysis options');
           }
-          const sourceLength = text(markdown, 32 * MiB, 'Workspace source');
+          const sourceLength = text(markdown, (kind === 'search' ? 4 : 32) * MiB, 'Workspace source');
           if (active || queued) throw error('ANALYSIS_BUSY', 'A document operation is already running');
           queued = {id: ++sequence, kind, markdown, sourceLength, options: captureOptions(state.options), images: state.images,
             resolve, reject, settled: false};

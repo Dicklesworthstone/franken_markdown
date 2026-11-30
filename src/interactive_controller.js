@@ -1386,13 +1386,14 @@ function fmdWorkspaceDiagramAssets(doc) {
       const stats = action('btn-lab-stats', 'Analyze document');
       const audit = action('btn-lab-audit', 'Audit accessibility');
       const layout = action('btn-lab-layout', 'Verify PDF layout');
+      const search = action('btn-lab-search', 'Search document');
       const save = action('btn-lab-download', 'Download report JSON');
       const cancel = action('btn-lab-cancel', 'Cancel analysis');
       const close = action('btn-lab-close', 'Close');
       const status = make('p', 'Choose an analysis. Readability scores are estimates, not language-independent measurements.', panel);
       status.id = 'fmd-lab-status'; status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
       const output = make('div', undefined, panel); output.id = 'fmd-lab-output';
-      let pending = null, latest = null, revision = 0;
+      let pending = null, latest = null, revision = 0, navigationRevision = 0;
       const current = snapshot => snapshot && snapshot.revision === revision
         && snapshot.source === currentSource() && snapshot.settings === native.settings
         && (snapshot.kind !== 'layout' || snapshot.documentRevision === native.documentRevision)
@@ -1403,7 +1404,8 @@ function fmdWorkspaceDiagramAssets(doc) {
         stats.hidden = !native.analysisFormats.includes('stats');
         audit.hidden = !native.analysisFormats.includes('accessibility');
         layout.hidden = !native.analysisFormats.includes('layout');
-        stats.disabled = audit.disabled = layout.disabled = busy || paused;
+        search.hidden = !native.analysisFormats.includes('search');
+        stats.disabled = audit.disabled = layout.disabled = search.disabled = busy || paused;
         save.disabled = busy || !current(latest);
         cancel.hidden = pending === null;
         panel.setAttribute('aria-busy', String(pending !== null));
@@ -1419,13 +1421,84 @@ function fmdWorkspaceDiagramAssets(doc) {
         release(operation); status.textContent = message; refresh();
       }
       function invalidate(message = 'Source changed — run analysis again.') {
-        revision++; latest = null;
+        revision++; navigationRevision++; latest = null;
         cancelPending(message); output.replaceChildren();
         status.textContent = message; refresh();
+      }
+      function showSearch(report, snapshot, content) {
+        make('h3', 'Search document content', content);
+        make('p', 'Search headings, prose, code, tables, definitions, math and referenced notes. Matches use literal, case-insensitive text. Buttons jump to the native preview location, not an inferred source line.', content);
+        const label = make('label', 'Find text: ', content);
+        const query = make('input', undefined, label);
+        query.id = 'fmd-lab-search-query'; query.type = 'search'; query.maxLength = 256;
+        query.setAttribute('aria-controls', 'fmd-lab-search-results');
+        const find = make('button', 'Find', content); find.type = 'button'; find.className = 'fmd-btn';
+        find.id = 'btn-lab-search-find';
+        const summary = make('p', report.entries.length + ' content entries indexed. Enter text and choose Find.', content);
+        summary.id = 'fmd-lab-search-status'; summary.setAttribute('role', 'status'); summary.setAttribute('aria-live', 'polite');
+        const results = make('ol', undefined, content); results.id = 'fmd-lab-search-results';
+        const headings = new Map(report.entries.filter(entry => entry.kind === 'heading')
+          .map(entry => [entry.anchor, entry.text]));
+        let queryRevision = 0, composing = false;
+        const clear = () => {
+          queryRevision++; navigationRevision++; results.replaceChildren();
+          summary.textContent = 'Search text changed. Choose Find to search this index.';
+        };
+        function filter() {
+          if (composing) return;
+          if (latest !== snapshot || !current(snapshot)) {
+            invalidate('Source or settings changed — search the document again.'); return;
+          }
+          clear();
+          const wanted = query.value, capturedRevision = queryRevision;
+          if (!wanted.trim()) { summary.textContent = 'Enter text to search the document.'; return; }
+          if (wanted.length > 256 || Array.from(wanted).some(char => {
+            const scalar = char.codePointAt(0); return scalar >= 0xd800 && scalar <= 0xdfff;
+          })) {
+            summary.textContent = 'Search accepts at most 256 characters of valid text.'; return;
+          }
+          // Escape every metacharacter: queries are literal text, never a
+          // regular-expression language or a selector supplied by the document.
+          const pattern = new RegExp(wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+          let matches = 0;
+          for (const entry of report.entries) {
+            const match = pattern.exec(entry.text);
+            if (!match) continue;
+            matches++;
+            if (matches > 200) continue;
+            const row = make('li', undefined, results);
+            const title = entry.kind === 'heading' ? 'H' + entry.level + ' ' + entry.text
+              : entry.anchor ? 'Content in ' + (headings.get(entry.anchor) ?? 'this location') : 'Document start';
+            const link = make('button', title.length > 240 ? title.slice(0, 240) + '…' : title, row);
+            link.type = 'button'; link.className = 'fmd-btn';
+            let start = Math.max(0, match.index - 80), end = Math.min(entry.text.length, match.index + match[0].length + 160);
+            // Keep snippet boundaries on Unicode scalar boundaries. These are
+            // display excerpts only; the index has no original-source spans.
+            if (start && /[\uDC00-\uDFFF]/.test(entry.text[start])) start--;
+            if (end < entry.text.length && /[\uDC00-\uDFFF]/.test(entry.text[end])) end++;
+            const excerpt = make('p', (start ? '…' : '') + entry.text.slice(start, end) + (end < entry.text.length ? '…' : ''), row);
+            excerpt.style.whiteSpace = 'pre-wrap';
+            link.addEventListener('click', () => navigate({slug: entry.anchor, text: entry.text,
+              ...(entry.kind === 'heading' ? {level: entry.level} : {})}, snapshot,
+              () => queryRevision === capturedRevision && query.value === wanted && !composing));
+          }
+          summary.textContent = matches + ' matching content ' + (matches === 1 ? 'entry' : 'entries')
+            + (matches > 200 ? '; showing the first 200. Refine the search to see other matches.' : '.');
+        }
+        find.addEventListener('click', filter);
+        query.addEventListener('input', clear);
+        query.addEventListener('compositionstart', () => { composing = true; clear(); });
+        query.addEventListener('compositionend', () => { composing = false; clear(); });
+        query.addEventListener('keydown', event => {
+          if (event.key === 'Enter' && !event.isComposing && !composing) { event.preventDefault(); filter(); }
+        });
       }
       function show(result, snapshot) {
         const report = result.report;
         const content = document.createDocumentFragment();
+        if (result.kind === 'search') {
+          showSearch(report, snapshot, content); output.replaceChildren(content); return;
+        }
         const short = text => text.length > 1200 ? text.slice(0, 1200) + '…' : text;
         make('h3', result.kind === 'stats' ? 'Document intelligence'
           : result.kind === 'layout' ? 'Configured PDF layout' : 'Accessibility — engine defaults', content);
@@ -1475,12 +1548,14 @@ function fmdWorkspaceDiagramAssets(doc) {
         if (result.kind !== 'layout') make('p', 'Findings have no source spans in this native contract; no line numbers are inferred. Long display text is abbreviated; JSON retains the full report.', content);
         output.replaceChildren(content);
       }
-      async function navigate(heading, snapshot) {
+      async function navigate(heading, snapshot, valid = () => true) {
+        const navigation = ++navigationRevision;
         try {
-          if (latest !== snapshot || !current(snapshot)) throw Error('Source or settings changed — analyze again before navigating.');
+          if (latest !== snapshot || !current(snapshot) || !valid()) throw Error('Source, settings or search changed — run analysis again before navigating.');
           status.textContent = 'Preparing the current preview…';
           const committed = await Promise.resolve(renderCurrent());
-          if (committed === false || latest !== snapshot || !current(snapshot) || lastRenderedSource !== snapshot.source) {
+          if (committed === false || latest !== snapshot || !current(snapshot) || !valid()
+              || navigation !== navigationRevision || lastRenderedSource !== snapshot.source) {
             throw Error('Preview or source changed — analyze again.');
           }
           const frame = preview.querySelector(':scope > iframe');
@@ -1497,15 +1572,18 @@ function fmdWorkspaceDiagramAssets(doc) {
             });
           }
           if (latest !== snapshot || !current(snapshot) || frame !== preview.querySelector(':scope > iframe')
-              || lastRenderedSource !== snapshot.source) throw Error('Preview changed — try the current outline again.');
+              || !valid() || navigation !== navigationRevision || lastRenderedSource !== snapshot.source)
+            throw Error('Preview changed — try the current result again.');
           // Native slugs are opaque identities, never selectors or URLs. Resolve
-          // only a heading inside the current sandboxed preview, not the app DOM.
-          const target = frame.contentDocument?.getElementById(heading.slug);
-          if (!target || target.tagName !== 'H' + heading.level) throw Error('This heading is not available in the current preview.');
+          // only a location inside the current sandboxed preview, not the app DOM.
+          const target = snapshot.kind === 'search' && heading.slug === '' ? frame.contentDocument?.body
+            : frame.contentDocument?.getElementById(heading.slug);
+          if (!target || (heading.level !== undefined && target.tagName !== 'H' + heading.level))
+            throw Error('This location is not available in the current preview.');
           target.setAttribute('tabindex', '-1'); target.scrollIntoView({block: 'center'}); target.focus({preventScroll: true});
-          status.textContent = 'Preview heading: ' + heading.text.slice(0, 200);
+          status.textContent = (snapshot.kind === 'search' ? 'Preview location: ' : 'Preview heading: ') + heading.text.slice(0, 200);
         } catch (error) {
-          if (latest === snapshot) status.textContent = String(error?.message ?? error).slice(0, 2048);
+          if (latest === snapshot && navigation === navigationRevision) status.textContent = String(error?.message ?? error).slice(0, 2048);
           refresh();
         }
       }
@@ -1522,7 +1600,8 @@ function fmdWorkspaceDiagramAssets(doc) {
           if (node) { operation.buttons.push([node, node.disabled]); node.disabled = true; }
         }
         status.textContent = kind === 'stats' ? 'Analyzing document in background…'
-          : kind === 'layout' ? 'Verifying the configured PDF layout…' : 'Auditing accessibility in background with engine-default PDF options…';
+          : kind === 'layout' ? 'Verifying the configured PDF layout…' : kind === 'search' ? 'Indexing document content in background…'
+            : 'Auditing accessibility in background with engine-default PDF options…';
         refresh();
         Promise.resolve().then(() => {
           if (pending !== operation || !current(operation)) throw Object.assign(Error('Document changed'), {code: 'ANALYSIS_CANCELLED'});
@@ -1530,7 +1609,10 @@ function fmdWorkspaceDiagramAssets(doc) {
         }).then(result => {
           if (pending !== operation || !current(operation)) throw Object.assign(Error('Document changed'), {code: 'ANALYSIS_CANCELLED'});
           if (result?.kind !== kind || result.mimeType !== 'application/json' || !(result.bytes instanceof Uint8Array)
-              || !result.report || !Array.isArray(result.report.findings)) throw Error('Invalid native analysis result');
+              || !result.report || (kind === 'search'
+                ? result.report.schema !== 'fmd-search-index-v1' || result.report.fullContent !== true
+                  || result.report.profile !== operation.settings.profile || !Array.isArray(result.report.entries)
+                : !Array.isArray(result.report.findings))) throw Error('Invalid native analysis result');
           latest = {...operation, result};
           show(result, latest);
           status.textContent = 'Analysis complete for the captured source. Download JSON to keep the report.';
@@ -1545,14 +1627,16 @@ function fmdWorkspaceDiagramAssets(doc) {
       }
       button.addEventListener('click', () => {
         panel.hidden = !panel.hidden; button.setAttribute('aria-expanded', String(!panel.hidden));
-        if (panel.hidden) cancelPending('Analysis cancelled: Document Lab closed.');
-        else { refresh(); [stats, audit, layout].find(action => !action.hidden)?.focus(); }
+        if (panel.hidden) { navigationRevision++; cancelPending('Analysis cancelled: Document Lab closed.'); }
+        else { refresh(); [stats, audit, layout, search].find(action => !action.hidden)?.focus(); }
       });
       stats.addEventListener('click', () => run('stats'));
       audit.addEventListener('click', () => run('accessibility'));
       layout.addEventListener('click', () => run('layout'));
+      search.addEventListener('click', () => run('search'));
       cancel.addEventListener('click', () => cancelPending('Analysis cancelled — source and resources are unchanged.'));
       close.addEventListener('click', () => {
+        navigationRevision++;
         cancelPending('Analysis cancelled: Document Lab closed.');
         panel.hidden = true; button.setAttribute('aria-expanded', 'false'); button.focus();
       });

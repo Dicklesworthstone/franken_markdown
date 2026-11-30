@@ -268,6 +268,11 @@ export interface BookSession {
    * requested index and chapter count. HTML is not sanitized for host insertion.
    */
   renderChapterPreview(selected?: number): BookChapterPreviewOutput;
+  /** Full reader-visible index of the current expanded AST. Includes code,
+   * tables, mathematics and referenced notes, with real HTML destinations.
+   * No pages/assets are rendered or loaded. Synchronous; use worker search-index
+   * for cancellation. Old WASM fails with UNSUPPORTED_BOOK_SEARCH_INDEX. */
+  searchIndex(): BookSearchIndexOutput;
   /** Check local HTML navigation on the retained AST without rendering pages. */
   validateLinks(): BookLinksOutput;
   /** Retained parser warnings for the exact expanded/rebased chapter text.
@@ -389,6 +394,48 @@ export interface BookLinkReport {
     findings: number;
   }>;
 }
+export interface BookSearchIndex {
+  readonly schema: "fmd-book-search-index-v1";
+  readonly chapters: readonly {
+    readonly source: string;
+    readonly page: string;
+    readonly title: string;
+    readonly index: {
+      readonly schema: "fmd-search-index-v1";
+      readonly entries: readonly {
+        readonly kind: "heading" | "paragraph" | "code" | "table" | "definition" | "math";
+        readonly level?: number;
+        readonly anchor: string;
+        readonly text: string;
+      }[];
+    };
+  }[];
+}
+export interface BookSearchIndexOutput {
+  readonly format: "book-search-index";
+  readonly mimeType: "application/json";
+  readonly extension: "json";
+  readonly sourceLength: number;
+  readonly profile?: BookOptions["profile"];
+  /** Complete UTF-8 JSON, bounded to 32 MiB and 250,000 entries including titles. */
+  readonly bytes: Uint8Array;
+  blob(): Blob;
+  filename(baseName?: string): string;
+}
+/** Expand selected sources and index with guaranteed disposal. Only profile,
+ * includeSources and expandIncludes are read; assets/settings are not loaded.
+ * An unsupported native package fails explicitly without rendering the site. */
+export function buildBookSearchIndex(
+  files: readonly BookFile[],
+  options?: BookOptions,
+): Promise<BookSearchIndexOutput>;
+/** Admit and freeze the complete native index, optionally binding chapter order
+ * to the host's captured source paths. No Markdown parser or navigation. */
+export function parseBookSearchIndex(
+  bytes: Uint8Array,
+  expectedPaths?: readonly string[],
+): BookSearchIndex;
+
 export interface BookLinksOutput {
   readonly format: "book-links";
   readonly mimeType: "application/json";

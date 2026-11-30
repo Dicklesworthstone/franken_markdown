@@ -22,6 +22,7 @@ export function createBookPreviewControls({
   debounceMs = 600,
   frameTimeoutMs = 10000,
   externalLink,
+  onSearchRequest,
 }) {
   if (
     !Number.isInteger(debounceMs) ||
@@ -157,10 +158,18 @@ export function createBookPreviewControls({
   function build() {
     return renderSelection();
   }
-  async function renderSelection(requestedSource, fragment = "") {
+  function checkedSearchSelection(expected) {
+    if (!expected) return;
+    alive();
+    if (expected.checkpoint !== controls.checkpoint())
+      throw failure("STALE_SOURCE", "This search result belongs to an earlier book.");
+    expected.assertCurrent();
+  }
+  async function renderSelection(requestedSource, fragment = "", expected) {
     let ticket = null;
     try {
       alive();
+      checkedSearchSelection(expected);
       if (composing || controls.sourceBusy)
         throw failure("BOOK_BUSY", "Finish importing or composing text before rebuilding the preview.");
       retire(true);
@@ -168,6 +177,7 @@ export function createBookPreviewControls({
       try { controls.captureProject(); } finally { capturing = false; }
       alive();
       const input = captureBook(), captured = controls.checkpoint();
+      checkedSearchSelection(expected);
       // Preserve the current chapter across reorder/source edits. If it was
       // removed, an explicit rebuild chooses the nearest remaining chapter;
       // navigation to a removed source instead fails rather than opening another.
@@ -186,6 +196,7 @@ export function createBookPreviewControls({
       const result = await input.render(format, chapterPreview ? { selectedChapter: index } : undefined);
       if (disposed || suspended || ticket !== generation || captured !== controls.checkpoint())
         throw failure("STALE_SOURCE", "The book changed while its preview was rendering.");
+      checkedSearchSelection(expected);
       if (result.format !== `book-${format}`)
         throw failure("INVALID_BOOK_PREVIEW", "The worker returned a different output format.");
       if (chapterPreview && (result.selectedChapter !== index
@@ -205,6 +216,9 @@ export function createBookPreviewControls({
           "The generated chapter map does not match the captured book.",
         );
       }
+      if (expected && decoded.pages[index].path !== expected.path)
+        throw failure("INVALID_BOOK_PREVIEW", "The search destination does not match this chapter output.");
+      checkedSearchSelection(expected);
       preview = decoded;
       previewMode = chapterPreview ? result.previewMode : null;
       stamp = captured;
@@ -217,6 +231,7 @@ export function createBookPreviewControls({
           return option;
         }),
       );
+      checkedSearchSelection(expected);
       show(index, fragment);
       return preview;
     } catch (error) {
@@ -336,6 +351,11 @@ export function createBookPreviewControls({
           `Reviewing ${preview.pages[selected].source} (${selected + 1}/${preview.pages.length}). HTML-site preview, not PDF pagination. External resources and active content are disabled.${previewMode === "site-fallback" ? " This older renderer uses the whole-site fallback." : ""}`;
       } else if (message.kind === "link") {
         external?.clear();
+        if (message.href === "./~fmd-search.html" || message.href === "~fmd-search.html") {
+          if (typeof onSearchRequest === "function") onSearchRequest();
+          else el["preview-status"].textContent = "Rendered-book search is unavailable in this host.";
+          return;
+        }
         const destination = resolveBookPreviewLink(
           preview,
           preview.pages[selected].path,
@@ -377,6 +397,17 @@ export function createBookPreviewControls({
   buttons();
   return Object.freeze({
     build,
+    /** Open only an engine-supplied search destination for the caller's exact
+     * current checkpoint. Recheck query/selection ownership after async render.
+     * The rendered chapter map, never a guessed filename, verifies the path. */
+    openDestination({ source, path, fragment = "" }, checkpoint, assertCurrent = () => {}) {
+      if (typeof source !== "string" || !source || source.length > 4096
+          || typeof path !== "string" || path.length > 255 || !/^[a-zA-Z0-9_~.-]+\.html$/.test(path)
+          || typeof fragment !== "string" || fragment.length > 4096 || /[\u0000-\u001f\u007f]/u.test(fragment)
+          || typeof checkpoint !== "string" || typeof assertCurrent !== "function")
+        return Promise.reject(failure("INVALID_SELECTION", "Choose a current indexed chapter result."));
+      return renderSelection(source, fragment, { path, checkpoint, assertCurrent });
+    },
     suspend() {
       if (disposed) return;
       suspended = true;

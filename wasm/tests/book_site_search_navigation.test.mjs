@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-const script = readFileSync(new URL("../../src/book/site_search.js", import.meta.url), "utf8");
+const script = readFileSync(new URL("../book_search_engine.mjs", import.meta.url), "utf8").replace(/^export /, "")
+  + readFileSync(new URL("../../src/book/site_search.js", import.meta.url), "utf8");
 const entry = (text, anchor) => ({ text, anchor, kind: "paragraph" });
 const index = (entries = [entry("alpha", "a"), entry("beta", "b"), entry("中文", "c")]) => ({
   schema: "fmd-book-search-index-v1", chapters: [{ title: "Guide", source: "guide/a.md", page: "a.html",

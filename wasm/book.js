@@ -18,9 +18,11 @@ export const renderBookSite = bindings.renderBookSite;
 export const renderBookChapterPreview = bindings.renderBookChapterPreview;
 export const checkBookLinks = bindings.checkBookLinks;
 export const checkBookSourceDiagnostics = bindings.checkBookSourceDiagnostics;
+export const buildBookSearchIndex = bindings.buildBookSearchIndex;
 export const renameBookSource = createBookSourceRename(async () => {
   await init();
   return engine.renameBookSource;
 });
 export { parseBookLinkReport, parseBookChapterPreview, parseBookSourceDiagnosticsReport } from "./book_session.mjs";
 export { parseBookPdfVerificationReport } from "./book_pdf_verification.mjs";
+export { parseBookSearchIndex } from "./book_search_index.mjs";

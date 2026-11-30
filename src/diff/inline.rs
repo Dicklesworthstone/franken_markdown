@@ -153,7 +153,13 @@ impl<'a> Tokenizer<'a> {
         self.push(out, context, Piece::Text(&text[start..]))
     }
 
-    fn walk(&mut self, inlines: &'a [Inline], context: usize, out: &mut Vec<Token<'a>>, split_text: bool) -> Option<()> {
+    fn walk(
+        &mut self,
+        inlines: &'a [Inline],
+        context: usize,
+        out: &mut Vec<Token<'a>>,
+        split_text: bool,
+    ) -> Option<()> {
         for inline in inlines {
             self.nodes_left = self.nodes_left.checked_sub(1)?;
             self.bytes_left = self.bytes_left.checked_sub(node_bytes(inline))?;
@@ -192,9 +198,9 @@ fn node_bytes(inline: &Inline) -> usize {
             .len()
             .saturating_add(title.as_ref().map_or(0, String::len))
             .saturating_add(alt.len()),
-        Inline::Link { dest, title, .. } => {
-            dest.len().saturating_add(title.as_ref().map_or(0, String::len))
-        }
+        Inline::Link { dest, title, .. } => dest
+            .len()
+            .saturating_add(title.as_ref().map_or(0, String::len)),
         Inline::FootnoteRef { id } => id.len(),
         _ => 0,
     }
@@ -254,7 +260,11 @@ impl<'a, 'b> Output<'a, 'b> {
         if kind != Kind::Unchanged && matches!(token.piece, Piece::Atom(Inline::Html(_))) {
             return None;
         }
-        if self.run.as_ref().is_none_or(|run| run.kind != kind || run.context != token.context) {
+        if self
+            .run
+            .as_ref()
+            .is_none_or(|run| run.kind != kind || run.context != token.context)
+        {
             self.flush()?;
             self.run = Some(Run {
                 kind,
@@ -290,7 +300,8 @@ impl<'a, 'b> Output<'a, 'b> {
             return Some(());
         };
         if run.context == 0 {
-            self.changes.extend(run.leaves.into_iter().map(|leaf| run.kind.wrap(leaf)));
+            self.changes
+                .extend(run.leaves.into_iter().map(|leaf| run.kind.wrap(leaf)));
             return Some(());
         }
         let context = &self.contexts[run.context];
@@ -376,7 +387,11 @@ fn words<'a>(
         let key = (token.context, content_key(token.piece)?);
         let next = symbols.len();
         let symbol = *symbols.entry(key).or_insert(next);
-        out.push(Word { position, token, symbol });
+        out.push(Word {
+            position,
+            token,
+            symbol,
+        });
     }
     Some(out)
 }
@@ -384,11 +399,7 @@ fn words<'a>(
 /// Whitespace belongs to the gap between matched words/objects. Retain equal
 /// edges, then emit both exact unmatched middles. This is linear and cannot
 /// let a row of spaces win alignment over matching authored words.
-fn gap<'a>(
-    output: &mut Output<'a, '_>,
-    old: &[Token<'a>],
-    new: &[Token<'a>],
-) -> Option<()> {
+fn gap<'a>(output: &mut Output<'a, '_>, old: &[Token<'a>], new: &[Token<'a>]) -> Option<()> {
     let mut start = 0;
     while start < old.len()
         && start < new.len()
@@ -458,7 +469,11 @@ pub(super) fn compare(
             RawDiffItem::Deleted(_) => {}
         }
     }
-    gap(&mut output, &old_tokens[old_start..], &new_tokens[new_start..])?;
+    gap(
+        &mut output,
+        &old_tokens[old_start..],
+        &new_tokens[new_start..],
+    )?;
     output.flush()?;
     // No partial statistics escape when token/output admission refuses.
     for change in &output.changes {
@@ -470,7 +485,6 @@ pub(super) fn compare(
     }
     Some(output.changes)
 }
-
 
 /// Decorations for the original tree, never a replacement AST. Text boundaries
 /// are byte offsets in that exact leaf; opaque objects carry just one marker.

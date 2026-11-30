@@ -1,6 +1,6 @@
-import type { BookChapterPreviewOutput, BookFile, BookLinkReport, BookLinksOutput, BookOptions, BookOutput, BookPdfVerificationOutput, BookPdfVerificationReport, BookSourceDiagnosticsOutput, BookSourceRenameOptions, BookSourceRenameOutput } from "./book.js";
+import type { BookChapterPreviewOutput, BookFile, BookLinkReport, BookLinksOutput, BookOptions, BookOutput, BookPdfVerificationOutput, BookPdfVerificationReport, BookSourceDiagnosticsOutput, BookSourceRenameOptions, BookSourceRenameOutput, BookSearchIndex, BookSearchIndexOutput } from "./book.js";
 export type BookFormat = "pdf" | "epub" | "site";
-export type BookWorkerFormat = BookFormat | "preview" | "chapter-preview" | "inspection" | "links" | "diagnostics" | "pdf-verification";
+export type BookWorkerFormat = BookFormat | "preview" | "chapter-preview" | "inspection" | "links" | "diagnostics" | "search-index" | "pdf-verification";
 /** A transport capture revision is local to this worker client, not a native
  * source revision. Present only when the worker negotiated source deltas. */
 export interface BookWorkerCapture {
@@ -39,6 +39,11 @@ export interface BookRetainedLinksOutput extends Omit<BookLinksOutput, "filename
  * order and captured source size. PDF/A settings describe emission policy,
  * never independent conformance certification. */
 export interface BookPdfVerificationWorkerOutput extends Omit<BookPdfVerificationOutput, "filename">, BookWorkerCapture {}
+export interface BookSearchIndexWorkerOutput extends Omit<BookSearchIndexOutput, "filename"> {
+  /** Parsed once at the receiving boundary; immutable and checked against the
+   * requested chapter order and exact source-byte count. */
+  readonly index: BookSearchIndex;
+}
 export interface BookInspectionOutput {
   readonly format: "book-inspection";
   /** Verified source dialect; absent when the legacy default was requested. */
@@ -131,6 +136,15 @@ export interface BookWorker {
     options?: BookOptions,
     request?: { signal?: AbortSignal },
   ): Promise<Omit<BookLinksOutput, "filename">>;
+  /** Reader-visible full-book index from expanded ASTs. Source-only and one-shot;
+   * no image/font transfer or whole-site render. Cancellation terminates native
+   * work, and late/foreign chapter replies cannot replace the captured index. */
+  render(
+    files: readonly BookFile[],
+    format: "search-index",
+    options?: BookOptions,
+    request?: { signal?: AbortSignal },
+  ): Promise<BookSearchIndexWorkerOutput>;
   /** Parser diagnostics use the captured authoring profile and include policy.
    * No image/font/presentation authority is read or transferred. One-shot only. */
   render(

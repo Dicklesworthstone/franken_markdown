@@ -11,6 +11,7 @@ pub(crate) const PAGE_NAME: &str = "~fmd-search.html";
 const MAX_INDEX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 250_000;
+const ENGINE: &str = include_str!("../../wasm/book_search_engine.mjs");
 const SCRIPT: &str = include_str!("site_search.js");
 const NAV_START: &str = "<nav class=\"fmd-book-nav\" aria-label=\"Book contents\">\n";
 
@@ -134,10 +135,18 @@ pub(crate) fn page(index: &str, title: &str, lang: Option<&str>) -> Result<Strin
     }
     let tail = "</script><script>";
     let end = "</script></body></html>\n";
-    if SCRIPT.len() + tail.len() + end.len() > MAX_PAGE_BYTES.saturating_sub(html.len()) {
+    // The same callable engine serves browser previews and standalone sites.
+    // Remove only its fixed module keyword; source data never becomes code.
+    let engine = ENGINE
+        .strip_prefix("export ")
+        .ok_or_else(|| invalid("invalid embedded search module"))?;
+    if engine.len() + SCRIPT.len() + tail.len() + end.len()
+        > MAX_PAGE_BYTES.saturating_sub(html.len())
+    {
         return Err(invalid("search page exceeds the 128 MiB limit"));
     }
     html.push_str(tail);
+    html.push_str(engine);
     html.push_str(SCRIPT);
     html.push_str(end);
     Ok(html)

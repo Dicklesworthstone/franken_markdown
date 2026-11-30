@@ -251,7 +251,12 @@ impl<'a> FragmentRenderer<'a> {
     }
 
     pub(crate) fn inline_fragment(&mut self, inline: &Inline, out: &mut String) {
-        render_inlines_body(std::slice::from_ref(inline), out, self.opts, &mut self.state);
+        render_inlines_body(
+            std::slice::from_ref(inline),
+            out,
+            self.opts,
+            &mut self.state,
+        );
     }
 
     pub(crate) fn text(&self, text: &str, out: &mut String) {

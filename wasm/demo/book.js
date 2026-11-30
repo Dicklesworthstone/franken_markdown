@@ -15,6 +15,7 @@ import { createBookLibraryControls } from "./book_library_controls.mjs";
 import { createBookPdfControls, createBookPdfPanel, createBookPublicationControls } from "./book_pdf_controls.mjs";
 import { createBookPreviewControls } from "./book_preview_controls.mjs";
 import { createBookSearchControls } from "./book_search_controls.mjs";
+import { createBookReaderSearchControls } from "./book_reader_search_controls.mjs";
 import { createBookSourceHistoryControls } from "./book_source_history.mjs";
 import { createBookSourceFormattingControls } from "./book_source_formatting.mjs";
 import { createBookSourceRenameControls } from "./book_source_rename.mjs";
@@ -32,6 +33,7 @@ let library = null,
   fontControls = null,
   imageControls = null,
   search = null,
+  readerSearch = null,
   sourceHistory = null,
   sourceFormatting = null,
   sourceRename = null,
@@ -158,6 +160,10 @@ try {
     collection,
     window,
     worker: previewWorker,
+    onSearchRequest: () => {
+      if (!readerSearch) throw new Error("Rendered-book search is unavailable. Use a matching renderer package.");
+      readerSearch.focus();
+    },
     externalLink: {
       panel: document.querySelector("#preview-external"),
       destination: document.querySelector("#preview-external-target"),
@@ -169,6 +175,23 @@ try {
   previewWorker?.dispose();
   document.querySelector("#preview-status").textContent =
     "Preview is unavailable. Editing, local saves and publication exports remain available.";
+}
+// Search uses the native expanded text index without rendering any book pages.
+// Its worker and query lifetime are independent of publication and preview.
+let readerSearchWorker = null;
+try {
+  readerSearchWorker = createBookWorker({ maxOutputBytes: 32 * 1024 * 1024 });
+  readerSearch = createBookReaderSearchControls({
+    root: document, controls, collection, worker: readerSearchWorker,
+    onNavigate: (...args) => {
+      if (!preview) throw new Error("Book preview is unavailable. Use a matching renderer package.");
+      return preview.openDestination(...args);
+    },
+  });
+} catch {
+  readerSearchWorker?.dispose();
+  document.querySelector("#reader-search-status").textContent =
+    "Rendered-book search is unavailable. Source search, editing and publication remain available.";
 }
 // Native PDF proofing has a dedicated client: cancelling it cannot retire
 // publication, HTML-site preview, inspection or link checking.
@@ -270,6 +293,7 @@ window.addEventListener("pagehide", (event) => {
     parserDiagnostics?.suspend();
     inspection?.suspend();
     search?.suspend();
+    readerSearch?.suspend();
     preview?.suspend();
     library?.suspend();
     controls.suspend();
@@ -289,6 +313,7 @@ window.addEventListener("pagehide", (event) => {
     parserDiagnostics?.dispose();
     inspection?.dispose();
     search?.dispose();
+    readerSearch?.dispose();
     preview?.dispose();
     library?.dispose();
     controls.dispose();
@@ -310,6 +335,7 @@ window.addEventListener("pageshow", (event) => {
     library?.resume();
     preview?.resume();
     search?.resume();
+    readerSearch?.resume();
     inspection?.resume();
     links?.resume();
     parserDiagnostics?.resume();

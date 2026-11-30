@@ -18,6 +18,11 @@ button:disabled { opacity: .45; cursor: default; }
 #chapters { min-height: 200px; } #library-status, #library-current { overflow-wrap: anywhere; } #status { min-height: 48px; overflow-wrap: anywhere; }
 #preview-frame { width: 100%; height: 65vh; min-height: 360px; border: 1px solid #d0d7de; background: white; }
 #preview-status { min-height: 3em; overflow-wrap: anywhere; }
+#reader-search-results { padding-inline-start: 1.5em; }
+#reader-search-results li { margin: 1em 0; overflow-wrap: anywhere; }
+#reader-search-results p { margin: .25em 0; white-space: pre-wrap; }
+#reader-search-results button { text-align: start; }
+#reader-search-status { min-height: 2em; overflow-wrap: anywhere; }
 #search-query, #search-replacement { height: 90px; }
 #search-results { min-height: 220px; } #search-review { max-height: 400px; overflow: auto; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -89,6 +94,15 @@ a { color: #0550ae; } :focus-visible { outline: 3px solid #bf8700; outline-offse
 <p><button id="preview-previous" type="button" disabled>Previous chapter</button><button id="preview-next" type="button" disabled>Next chapter</button></p>
 <p id="preview-status" role="status">Build a preview after adding chapters. Your source and prepared exports will not be replaced.</p>
 <p id="preview-external" hidden role="group" aria-label="Selected external link" style="overflow-wrap:anywhere">Destination: <bdi id="preview-external-target" dir="ltr"></bdi> <button id="preview-external-open" type="button" disabled aria-describedby="preview-external-target">Open external link</button></p>
+<details id="reader-search-panel"><summary>Search rendered book text</summary>
+<p id="reader-search-help">Find text readers see across all chapters, including expanded shared sources, code, tables, math and referenced footnotes. All words must match within a section or its chapter title. Quote phrases; narrow chapters with <code>path:guide/</code> or <code>title:"User Guide"</code>; exclude sections with <code>-obsolete</code>. Select a result to open its chapter section in the preview.</p>
+<label for="reader-search-query">Words or quoted phrase</label><input id="reader-search-query" type="search" maxlength="512" autocomplete="off" spellcheck="false" aria-describedby="reader-search-help reader-search-status">
+<p><button id="reader-search-run" type="button">Search rendered book</button><button id="reader-search-cancel" type="button" disabled>Cancel and clear search</button></p>
+<p id="reader-search-status" role="status">Search runs locally on demand. Source text and editor selection stay unchanged.</p>
+<ol id="reader-search-results" aria-label="Matching book sections"></ol>
+<p><button id="reader-search-previous" type="button" disabled>Previous 25 results</button><button id="reader-search-next" type="button" disabled>Next 25 results</button></p>
+<p>The best 200 matching sections are shown, 25 at a time. The index uses the publication profile and include settings without rendering pages or loading images and fonts. Editing the book clears old results; repeated searches reuse the current index.</p>
+</details>
 <iframe id="preview-frame" title="Isolated rendered book chapter" sandbox="allow-scripts" referrerpolicy="no-referrer" aria-describedby="preview-status"></iframe>
 <p>Edits and image revocation clear stale previews. Known book links navigate within the reader. Absolute HTTP(S), email and telephone links first show their destination and a separate Open button; external resources, scripts, redirects, forms and active content remain restricted. Authorize images locally to include them. The workbench accepts 128 chapters. Selected previews allow 8 MiB of HTML and 64 MiB of navigation/message JSON, without the old whole-site total. Older renderer packages retain the 32 MiB expanded-site limit. These are logical limits, not a bound on total browser memory. <a href="../PREVIEW.md">Preview details and verification limits</a>.</p>
 </section>

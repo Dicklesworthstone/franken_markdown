@@ -1,7 +1,9 @@
 //! Long revision histories retain unchanged content without quadratic fallbacks.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use franken_markdown::diff::{ChangeKind, DiffBlock, DiffInline, DocumentDiff, compute_diff, diff_documents};
+use franken_markdown::diff::{
+    ChangeKind, DiffBlock, DiffInline, DocumentDiff, compute_diff, diff_documents,
+};
 use franken_markdown::{Align, Block, Document, Inline, Table, parse_markdown};
 
 fn paragraph(text: impl Into<String>) -> Block {
@@ -130,9 +132,10 @@ fn large_code_math_and_inline_edits_count_only_changed_words() {
         6_001, // 3,000 whole code atoms plus all 3,001 original boundary/interior spaces.
     );
     assert_eq!(
-        inline_diff.iter().filter(|change| matches!(
-            change, DiffInline::Unchanged(Inline::Code(_))
-        )).count(),
+        inline_diff
+            .iter()
+            .filter(|change| matches!(change, DiffInline::Unchanged(Inline::Code(_))))
+            .count(),
         3_000,
     );
     assert_revisions(&diff, &old, &new);
@@ -164,11 +167,14 @@ fn disjoint_large_revisions_keep_every_change_after_search_budget_exhaustion() {
         let DiffBlock::Modified { inline_diff, .. } = block else {
             panic!("expected the paired paragraph edit");
         };
-        assert_eq!(inline_diff, &[
-            DiffInline::Deleted(Inline::Text("Before".into())),
-            DiffInline::Inserted(Inline::Text("After".into())),
-            DiffInline::Unchanged(Inline::Text(format!(" {index}."))),
-        ]);
+        assert_eq!(
+            inline_diff,
+            &[
+                DiffInline::Deleted(Inline::Text("Before".into())),
+                DiffInline::Inserted(Inline::Text("After".into())),
+                DiffInline::Unchanged(Inline::Text(format!(" {index}."))),
+            ]
+        );
     }
     assert_revisions(&diff, &old, &new);
 

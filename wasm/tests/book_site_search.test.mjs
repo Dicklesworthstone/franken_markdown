@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-const script = readFileSync(new URL("../../src/book/site_search.js", import.meta.url), "utf8");
+const script = readFileSync(new URL("../book_search_engine.mjs", import.meta.url), "utf8").replace(/^export /, "")
+  + readFileSync(new URL("../../src/book/site_search.js", import.meta.url), "utf8");
 const context = { module: { exports: {} }, setTimeout, clearTimeout, URL };
 vm.runInNewContext(script, context);
 const { prepare, parseQuery, search, excerpt, mount, LIMITS } = context.module.exports;

@@ -262,8 +262,8 @@ impl FmdBook {
     /// Invalid names leave the entire retained book unchanged.
     #[wasm_bindgen(js_name = setAppearance)]
     pub fn set_appearance(&mut self, appearance: &str) -> Result<(), JsValue> {
-        let appearance = crate::wasm_abi::parse_appearance(Some(appearance))
-            .map_err(JsValue::from_str)?;
+        let appearance =
+            crate::wasm_abi::parse_appearance(Some(appearance)).map_err(JsValue::from_str)?;
         crate::wasm_abi::apply_appearance(self.renderer.options_mut(), appearance);
         Ok(())
     }
@@ -520,6 +520,16 @@ impl FmdBook {
         let index =
             chapter_preview_index(selected, self.chapter_count()).map_err(JsValue::from_str)?;
         self.renderer.render_chapter_preview(index).map_err(to_js)
+    }
+
+    /// Full reader-visible index of the retained, expanded book, with the same
+    /// chapter and fragment destinations as its HTML-site export.
+    ///
+    /// # Errors
+    /// Rejects invalid books and the native search entry/byte budgets.
+    #[wasm_bindgen(js_name = searchIndex)]
+    pub fn search_index(&self) -> Result<String, JsValue> {
+        self.renderer.search_index_json().map_err(to_js)
     }
 
     /// Check local HTML navigation on the retained, expanded book. Returns

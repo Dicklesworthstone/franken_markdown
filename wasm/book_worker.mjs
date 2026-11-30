@@ -6,13 +6,14 @@ import { BOOK_SOURCE_DIAGNOSTICS_MAX_BYTES } from "./book_source_diagnostics.mjs
 import { bookInspectionOptions } from "./book_inspection.mjs";
 import { BOOK_SOURCE_RENAME_MAX_BYTES, prepareBookSourceRename, parseBookSourceRename } from "./book_source_rename.mjs";
 import { BOOK_PDF_VERIFICATION_MAX_BYTES, parseBookPdfVerificationReport } from "./book_pdf_verification.mjs";
+import { BOOK_SEARCH_INDEX_MAX_BYTES, parseBookSearchIndex } from "./book_search_index.mjs";
 export { createRetainedBook } from "./book_retained.mjs";
 
 const LIMIT = 128 * 1024 * 1024;
 const FONT_COLLECTION_LIMIT = 32 * 1024 * 1024;
 const FONT_COLLECTION_FORMAT = "font-collection";
 const retainedFormats = new Set(["pdf", "epub", "site", "preview", "chapter-preview", "pdf-verification"]);
-const sourceFormats = new Set(["links", "diagnostics", "source-rename"]);
+const sourceFormats = new Set(["links", "diagnostics", "source-rename", "search-index"]);
 const fontFormats = new Set(["epub", "site", "preview", "chapter-preview"]);
 const formats = Object.freeze({
   pdf: ["renderBookPdf", "application/pdf", "pdf"],
@@ -23,6 +24,7 @@ const formats = Object.freeze({
   inspection: ["inspectBook", "application/json", "json"],
   links: ["checkBookLinks", "application/json", "json"],
   diagnostics: ["checkBookSourceDiagnostics", "application/json", "json"],
+  "search-index": ["buildBookSearchIndex", "application/json", "json"],
   "pdf-verification": ["verifyBookPdf", "application/json", "json"],
   "source-rename": ["renameBookSource", "application/json", "json"],
   [FONT_COLLECTION_FORMAT]: ["extractFontCollectionFace", "font/sfnt", "sfnt"],
@@ -30,7 +32,7 @@ const formats = Object.freeze({
 export const bookError = (code, message) => Object.assign(new Error(message), { code });
 function formatInfo(format) {
   if (!Object.hasOwn(formats, format))
-    throw bookError("INVALID_FORMAT", "Choose pdf, epub, site, preview, chapter-preview, inspection, links, diagnostics or pdf-verification.");
+    throw bookError("INVALID_FORMAT", "Choose pdf, epub, site, preview, chapter-preview, inspection, links, diagnostics, search-index or pdf-verification.");
   return formats[format];
 }
 
@@ -43,6 +45,7 @@ function renameSelection(format, value) {
   return { oldPath: data.oldPath, newPath: data.newPath };
 }
 function sourceOutputLimit(format, maximum) {
+  if (format === "search-index") return Math.min(maximum, BOOK_SEARCH_INDEX_MAX_BYTES);
   if (format === "pdf-verification") return Math.min(maximum, BOOK_PDF_VERIFICATION_MAX_BYTES);
   if (!sourceFormats.has(format)) return maximum;
   return Math.min(maximum, format === "source-rename" ? BOOK_SOURCE_RENAME_MAX_BYTES
@@ -57,6 +60,11 @@ function pdfVerificationCapture(files, includes) {
     paths: files.map(file => file.path),
     sourceLength: [...files, ...includes].reduce((size, file) => size + bookTextBytes(file.source), 0),
   };
+}
+function checkedSearchIndex(result, expected) {
+  if (result.sourceLength !== expected.sourceLength)
+    throw bookError("WORKER_PROTOCOL_ERROR", "Book search replied for a different source size.");
+  return parseBookSearchIndex(result.bytes, expected.paths);
 }
 function checkedPdfVerification(result, expected) {
   if (result.sourceLength !== expected.sourceLength)
@@ -425,6 +433,7 @@ export function createBookWorkerClient({
         collectionIndex = null,
         collectionBytes = null,
         verificationCapture = null,
+        searchCapture = null,
         renameCapture = null,
         renameSourceLength = null;
       const onAbort = () =>
@@ -527,12 +536,13 @@ export function createBookWorkerClient({
           const paletteReceipt = bookAppearanceReceipt(data,
             retainedFormats.has(format) ? appearance : undefined);
           const profileReceipt = bookAuthoringProfileReceipt(data,
-            retainedFormats.has(format) || format === "inspection" ? authoringProfile : undefined);
+            retainedFormats.has(format) || format === "inspection" || format === "search-index" ? authoringProfile : undefined);
           const fontReceipt = bookFontEmbeddingReceipt(data,
             fontFormats.has(format) && fontEmbedding === "full" ? "full" : "subset");
           checkedOutput(data.bytes, data.sourceLength, sourceOutputLimit(format, maxOutputBytes));
           checkedLinkAllowance(data.bytes, format);
           if (verificationCapture) checkedPdfVerification(data, verificationCapture);
+          const searchIndex = searchCapture ? checkedSearchIndex(data, searchCapture) : null;
           const renameReport = renameCapture ? parseBookSourceRename(data.bytes, renameCapture) : null;
           if (renameCapture && data.sourceLength !== renameSourceLength)
             throw bookError("WORKER_PROTOCOL_ERROR", "Source rename replied for a different input size.");
@@ -549,6 +559,7 @@ export function createBookWorkerClient({
               format: `book-${format}`,
               bytes,
               sourceLength: data.sourceLength,
+              ...(searchIndex ? { index: searchIndex } : {}),
               ...(["pdf", "pdf-verification"].includes(format) && archive ? archive : {}),
               ...fontReceipt, ...profileReceipt, ...paletteReceipt, ...renderReceipt,
               ...(renameReport ? { report: renameReport } : {}),
@@ -638,6 +649,8 @@ export function createBookWorkerClient({
         if (!sourceOnly && !extractingFont) authoringProfile = input.options.profile;
         if (!sourceOnly && !extractingFont) appearance = input.options.appearance;
         if (!sourceOnly && retaining) sources = captureSources(input);
+        if (format === "search-index")
+          searchCapture = pdfVerificationCapture(input.files, input.options.includeSources);
         if (format === "pdf-verification") {
           const captured = sourceOnly ? sources : { files: input.files, includeSources: input.options.includeSources };
           verificationCapture = pdfVerificationCapture(captured.files, captured.includeSources);
@@ -836,18 +849,23 @@ export function installBookWorker(scope, engine) {
         throw bookError("UNSUPPORTED_BOOK_SOURCE_RENAME", "Rebuild the matching book worker and renderer for source renaming.");
       if (data.format === "pdf-verification" && typeof engine[method] !== "function")
         throw bookError("UNSUPPORTED_BOOK_PDF_VERIFICATION", "Rebuild the matching book worker and renderer for assembled PDF verification.");
+      if (data.format === "search-index" && typeof engine[method] !== "function")
+        throw bookError("UNSUPPORTED_BOOK_SEARCH_INDEX", "Rebuild the matching book worker and renderer for rendered book search.");
+      const searchCapture = data.format === "search-index"
+        ? pdfVerificationCapture(input.files, input.options.includeSources) : null;
       const verificationCapture = data.format === "pdf-verification"
         ? pdfVerificationCapture(input.files, input.options.includeSources) : null;
       const result = await engine[method](...args);
       const paletteReceipt = bookAppearanceReceipt(result,
         retainedFormats.has(data.format) ? appearance : undefined);
       const profileReceipt = bookAuthoringProfileReceipt(result,
-        retainedFormats.has(data.format) || data.format === "inspection" ? authoringProfile : undefined);
+        retainedFormats.has(data.format) || data.format === "inspection" || data.format === "search-index" ? authoringProfile : undefined);
       const fontReceipt = bookFontEmbeddingReceipt(result,
         fontFormats.has(data.format) && fontEmbedding === "full" ? "full" : "subset");
       checkedOutput(result.bytes, result.sourceLength, sourceOutputLimit(data.format, data.maxOutputBytes));
       checkedLinkAllowance(result.bytes, data.format);
       if (verificationCapture) checkedPdfVerification(result, verificationCapture);
+      if (searchCapture) checkedSearchIndex(result, searchCapture);
       if (rename) parseBookSourceRename(result.bytes, input);
       const renderReceipt = bookRenderDiagnosticsReceipt(result, data.format);
       if (["pdf", "pdf-verification"].includes(data.format)) {

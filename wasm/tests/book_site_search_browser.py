@@ -21,7 +21,8 @@ def main():
     if not args.browser or not Path(args.browser).is_file():
         parser.error("Pass --browser with an existing Chromium executable.")
     source = Path(__file__).resolve().parents[2] / "src/book/site_search.js"
-    script = source.read_text(encoding="utf-8")
+    engine = source.parents[1].parent / "wasm/book_search_engine.mjs"
+    script = engine.read_text(encoding="utf-8").removeprefix("export ") + source.read_text(encoding="utf-8")
     entries = [
         {"kind": "paragraph", "text": "needle current", "anchor": f"s{i}"}
         for i in range(60)

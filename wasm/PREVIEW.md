@@ -31,6 +31,53 @@ conformance proof. Active content, unsupported elements and external resources
 are removed or blocked for isolation; inspect the exported artifact for its final
 format. Images and fonts must be explicitly authorized before rendering.
 
+## Search the rendered book
+
+Open **Search rendered book text**, enter words or a quoted phrase and choose
+**Search rendered book** or press Enter. The generated chapter's **Search this
+book** link opens this panel too. This searches the native expanded reader text
+across chapters, including code, tables, math, safe HTML text and referenced
+footnotes. It excludes Markdown syntax, hidden frontmatter fields, unused note definitions and
+raw link destinations. The separate source find/replace panel continues to search
+literal editor files.
+
+All words must match within one emitted section or its chapter title. Use
+`path:guide/`, `title:"User Guide"`, `-obsolete` and `-"old API"` to narrow the
+results. Phrases stay within individual text entries. Unicode folding, ranking,
+section grouping and bounded snippets use the same engine as exported offline
+book search. The best 200 matching sections are retained, with 25 shown per page;
+the status reports the full matching-section count.
+
+Result buttons open the native chapter and emitted fragment through the existing
+isolated preview. Their source path and portable page path must both match the
+current chapter map. Search never changes editor text or selection. Each result
+belongs to the exact captured book, settings, resource revision and query.
+Edits, imports, resource revocation, composing, cancel and suspension clear old
+results. A delayed chapter render rechecks that ownership before showing content.
+
+The first query builds a source-only index in a separate cancellable worker. It
+uses the publication profile and include settings without reading images/fonts or
+rendering any pages. Repeated queries reuse the current immutable index. Index
+row preparation and text scanning yield cooperatively; cancellation can terminate
+the native worker. Limits are 4096 native chapters, 250,000 entries including
+chapter-title rows, 32 MiB of UTF-8 index JSON, 512 query characters and eight query
+parts. The workbench's existing source limits still apply. Exhausting an index
+limit fails explicitly instead of searching a silently truncated book.
+
+For embedders, `BookSession.searchIndex()` and `buildBookSearchIndex(files,
+options)` expose source-only `book-search-index` bytes from the same native
+expanded ASTs. `parseBookSearchIndex(bytes, expectedPaths)` validates those bytes
+and optionally the exact ordered chapter paths. `worker.render(files,
+"search-index", options)` additionally returns a deeply immutable `index` after
+both worker endpoints validate source identity, source byte count and the applied
+profile. Only source/profile/include options are consumed. This is a one-shot
+worker operation; the workbench reuses its admitted index, not a retained native
+book. Rebuild the matching WASM/package to expose `FmdBook.searchIndex`; an older
+ABI returns `UNSUPPORTED_BOOK_SEARCH_INDEX` without a whole-site export fallback.
+The tracked iOS renderer is a separately verified bundle: `ios/sync-renderer.sh`
+rebuilds and copies the complete package and manifest. Browser source changes do
+not update that binary snapshot or establish iOS/WebKit/device qualification.
+
 ## Editing, capture and cancellation
 
 Preview is manual by default. **Update preview after edits** opts into a 600 ms
@@ -170,6 +217,8 @@ compressed fallback/legacy previews, not native selected-chapter rendering.
 ## Verification
 
 ```sh
+cargo test --no-default-features --test book_search_index_test
+node --test wasm/tests/book_search_index.test.mjs wasm/tests/book_search_worker.test.mjs wasm/tests/book_reader_search_controls.test.mjs
 node --test wasm/tests/book_chapter_controls.test.mjs \
   wasm/tests/book_preview_controls.test.mjs \
   wasm/tests/book_retained_controls.test.mjs

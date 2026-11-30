@@ -171,14 +171,18 @@ fn comparison_reuses_safe_urls_css_and_attribute_escaping() {
     check_document(&html);
 }
 
-
 #[test]
 fn word_highlights_keep_one_authored_link_and_all_nested_styles() {
     let old = "# Target\n\nRead [the **installation** guide](#target \"A \\\"quoted\\\" & safe title\") today.";
-    let new = "# Target\n\nRead [the **setup** guide](#target \"A \\\"quoted\\\" & safe title\") today.";
+    let new =
+        "# Target\n\nRead [the **setup** guide](#target \"A \\\"quoted\\\" & safe title\") today.";
     let html = compare(old, new);
     for side in ["old", "new"] {
-        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 1);
+        assert_eq!(
+            html.matches(&format!("href=\"#diff-{side}-target\""))
+                .count(),
+            1
+        );
     }
     assert!(html.contains(
         "<a href=\"#diff-old-target\" title=\"A &quot;quoted&quot; &amp; safe title\">the <strong><del class=\"diff-inline\">installation</del></strong> guide</a>"
@@ -196,7 +200,11 @@ fn adjacent_equal_links_keep_their_separate_original_boundaries() {
     let new = "# Target\n\n[first after](#target)[second stable](#target)";
     let html = compare(old, new);
     for side in ["old", "new"] {
-        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 2);
+        assert_eq!(
+            html.matches(&format!("href=\"#diff-{side}-target\""))
+                .count(),
+            2
+        );
         assert!(html.contains(&format!(
             "</a><a href=\"#diff-{side}-target\">second stable</a>"
         )));
@@ -212,7 +220,11 @@ fn decorated_link_labels_keep_note_ownership_and_url_admission() {
     let new = "# Target\n\n[Read after[^n] now](#target)\n\n[^n]: Note body.";
     let html = compare(old, new);
     for side in ["old", "new"] {
-        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 1);
+        assert_eq!(
+            html.matches(&format!("href=\"#diff-{side}-target\""))
+                .count(),
+            1
+        );
         assert!(html.contains(&format!(
             "<sup class=\"footnote-ref\" id=\"diff-{side}-fnref-1\">1</sup> now</a>"
         )));
@@ -241,12 +253,18 @@ fn unchanged_html_scopes_keep_word_styles_and_changed_tags_use_the_atomic_path()
     check_document(&html);
 
     for (old, new) in [
-        ("Lead <em>old words</em> tail.", "Lead <strong>new words</strong> tail."),
+        (
+            "Lead <em>old words</em> tail.",
+            "Lead <strong>new words</strong> tail.",
+        ),
         (
             "# Target\n\n[<em>old words</em>](#target)",
             "# Target\n\n[<strong>new words</strong>](#target)",
         ),
-        ("Lead old words tail.", "Lead <strong>new words</strong> tail."),
+        (
+            "Lead old words tail.",
+            "Lead <strong>new words</strong> tail.",
+        ),
     ] {
         let html = compare(old, new);
         assert!(html.contains("old words") && html.contains("new words"));
@@ -256,14 +274,17 @@ fn unchanged_html_scopes_keep_word_styles_and_changed_tags_use_the_atomic_path()
     }
 }
 
-
 #[test]
 fn edited_raw_anchor_text_keeps_revision_target_and_note_ownership() {
     let old = "# Target\n\nLead <a href=\"#target\" title=\"Source &amp; title\">the old words[^n]</a> tail.\n\n[^n]: Note body.";
     let new = "# Target\n\nLead <a href=\"#target\" title=\"Source &amp; title\">the new words[^n]</a> tail.\n\n[^n]: Note body.";
     let html = compare(old, new);
     for (side, change, word) in [("old", "del", "old"), ("new", "ins", "new")] {
-        assert_eq!(html.matches(&format!("href=\"#diff-{side}-target\"")).count(), 1);
+        assert_eq!(
+            html.matches(&format!("href=\"#diff-{side}-target\""))
+                .count(),
+            1
+        );
         assert!(html.contains(&format!(
             "<a href=\"#diff-{side}-target\" title=\"Source &amp; title\">the <{change} class=\"diff-inline\">{word}</{change}> words"
         )));

@@ -308,8 +308,8 @@ fn diff_uses_one_grammar_for_both_revisions_and_page_break_transforms() {
         let html = content(&result);
         assert_eq!(html.contains("<dl>"), profile == "gfm-plus");
         if profile == "commonmark-gfm" {
-            assert!(html.contains("<em>Term\n: old value</em>"));
-            assert!(html.contains("<em>Term\n: new value</em>"));
+            assert!(html.contains("<em>Term\n: <del class=\"diff-inline\">old</del> value</em>"));
+            assert!(html.contains("<em>Term\n: <ins class=\"diff-inline\">new</ins> value</em>"));
         }
     }
     let old = "<!-- pagebreak -->\n";

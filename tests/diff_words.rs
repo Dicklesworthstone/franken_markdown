@@ -5,7 +5,12 @@ use franken_markdown::diff::{DiffBlock, DiffInline, DocumentDiff, compute_diff};
 use franken_markdown::{Block, Document, Inline, parse_markdown};
 
 fn compare(old: &str, new: &str) -> DocumentDiff {
-    compute_diff(&parse_markdown(old), &parse_markdown(new), "before", "after")
+    compute_diff(
+        &parse_markdown(old),
+        &parse_markdown(new),
+        "before",
+        "after",
+    )
 }
 
 fn text_document(text: String) -> Document {
@@ -47,9 +52,11 @@ fn reading(inlines: &[Inline]) -> Vec<(String, String)> {
                 Inline::Emphasis(inner) => Some(("em".to_owned(), inner)),
                 Inline::Strong(inner) => Some(("strong".to_owned(), inner)),
                 Inline::Strikethrough(inner) => Some(("strike".to_owned(), inner)),
-                Inline::Link { dest, title, content } => {
-                    Some((format!("link({dest:?},{title:?})"), content))
-                }
+                Inline::Link {
+                    dest,
+                    title,
+                    content,
+                } => Some((format!("link({dest:?},{title:?})"), content)),
                 _ => None,
             };
             if let Some((label, children)) = child
@@ -76,9 +83,20 @@ fn reading(inlines: &[Inline]) -> Vec<(String, String)> {
 }
 
 fn assert_revisions(diff: &DocumentDiff, old: &Document, new: &Document) {
-    assert_eq!(reading(&revision(diff, false)), reading(inlines(&old.blocks[0])));
-    assert_eq!(reading(&revision(diff, true)), reading(inlines(&new.blocks[0])));
-    if let DiffBlock::Modified { old: before, new: after, .. } = &diff.blocks[0] {
+    assert_eq!(
+        reading(&revision(diff, false)),
+        reading(inlines(&old.blocks[0]))
+    );
+    assert_eq!(
+        reading(&revision(diff, true)),
+        reading(inlines(&new.blocks[0]))
+    );
+    if let DiffBlock::Modified {
+        old: before,
+        new: after,
+        ..
+    } = &diff.blocks[0]
+    {
         assert_eq!(before.as_ref(), &old.blocks[0]);
         assert_eq!(after.as_ref(), &new.blocks[0]);
     }
@@ -90,34 +108,56 @@ fn one_word_edits_keep_sentence_and_heading_context() {
         let old = format!("{prefix}The quick brown fox jumps over the lazy dog.");
         let new = format!("{prefix}The quick red fox jumps over the lazy dog.");
         let diff = compare(&old, &new);
-        assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (1, 1));
+        assert_eq!(
+            (diff.stats.words_deleted, diff.stats.words_inserted),
+            (1, 1)
+        );
         let DiffBlock::Modified { inline_diff, .. } = &diff.blocks[0] else {
             panic!("expected a modification");
         };
-        assert_eq!(inline_diff, &[
-            DiffInline::Unchanged(Inline::Text("The quick ".into())),
-            DiffInline::Deleted(Inline::Text("brown".into())),
-            DiffInline::Inserted(Inline::Text("red".into())),
-            DiffInline::Unchanged(Inline::Text(" fox jumps over the lazy dog.".into())),
-        ]);
+        assert_eq!(
+            inline_diff,
+            &[
+                DiffInline::Unchanged(Inline::Text("The quick ".into())),
+                DiffInline::Deleted(Inline::Text("brown".into())),
+                DiffInline::Inserted(Inline::Text("red".into())),
+                DiffInline::Unchanged(Inline::Text(" fox jumps over the lazy dog.".into())),
+            ]
+        );
         assert_revisions(&diff, &parse_markdown(&old), &parse_markdown(&new));
-        assert!(diff.to_json().contains("\"words_inserted\":1,\"words_deleted\":1"));
+        assert!(
+            diff.to_json()
+                .contains("\"words_inserted\":1,\"words_deleted\":1")
+        );
     }
 }
 
 #[test]
 fn nested_styles_and_link_labels_refine_only_the_changed_word() {
     for (old, new) in [
-        ("The **_quick brown fox_** sleeps.", "The **_quick red fox_** sleeps."),
-        ("The ~~quick brown fox~~ sleeps.", "The ~~quick red fox~~ sleeps."),
+        (
+            "The **_quick brown fox_** sleeps.",
+            "The **_quick red fox_** sleeps.",
+        ),
+        (
+            "The ~~quick brown fox~~ sleeps.",
+            "The ~~quick red fox~~ sleeps.",
+        ),
         (
             "See [the **installation** guide](manual.md \"Owner's \\\"guide\\\"\") before starting.",
             "See [the **setup** guide](manual.md \"Owner's \\\"guide\\\"\") before starting.",
         ),
-        ("We review this change today.", "We review **this** change today."),
+        (
+            "We review this change today.",
+            "We review **this** change today.",
+        ),
     ] {
         let diff = compare(old, new);
-        assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (1, 1), "{old}");
+        assert_eq!(
+            (diff.stats.words_deleted, diff.stats.words_inserted),
+            (1, 1),
+            "{old}"
+        );
         assert_revisions(&diff, &parse_markdown(old), &parse_markdown(new));
     }
 }
@@ -126,20 +166,38 @@ fn nested_styles_and_link_labels_refine_only_the_changed_word() {
 fn matching_words_cannot_hide_changed_formats_urls_or_titles() {
     for (old, new) in [
         ("Use *the guide* today.", "Use **the guide** today."),
-        ("Use [the guide](/old) today.", "Use [the guide](/new) today."),
-        ("Use [the guide](/same \"old\") today.", "Use [the guide](/same \"new\") today."),
-        ("Use **[the guide](/old)** today.", "Use **[the guide](/new)** today."),
+        (
+            "Use [the guide](/old) today.",
+            "Use [the guide](/new) today.",
+        ),
+        (
+            "Use [the guide](/same \"old\") today.",
+            "Use [the guide](/same \"new\") today.",
+        ),
+        (
+            "Use **[the guide](/old)** today.",
+            "Use **[the guide](/new)** today.",
+        ),
     ] {
         let diff = compare(old, new);
-        assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (2, 2), "{old}");
+        assert_eq!(
+            (diff.stats.words_deleted, diff.stats.words_inserted),
+            (2, 2),
+            "{old}"
+        );
         assert_revisions(&diff, &parse_markdown(old), &parse_markdown(new));
         let DiffBlock::Modified { inline_diff, .. } = &diff.blocks[0] else {
             panic!("expected a modification");
         };
-        assert!(inline_diff.iter().filter_map(|change| match change {
-            DiffInline::Unchanged(inline) => Some(inline),
-            _ => None,
-        }).all(|inline| matches!(inline, Inline::Text(_))));
+        assert!(
+            inline_diff
+                .iter()
+                .filter_map(|change| match change {
+                    DiffInline::Unchanged(inline) => Some(inline),
+                    _ => None,
+                })
+                .all(|inline| matches!(inline, Inline::Text(_)))
+        );
     }
 }
 
@@ -148,20 +206,29 @@ fn whitespace_unicode_and_breaks_replay_without_normalization() {
     let old = text_document("cafe\u{301}\tα 👩‍👩‍👧‍👦\u{a0}before\r\n尾".into());
     let new = text_document("cafe\u{301}\tα 👩‍👩‍👧‍👦\u{a0}after\r\n尾".into());
     let diff = compute_diff(&old, &new, "old", "new");
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (1, 1));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (1, 1)
+    );
     assert_revisions(&diff, &old, &new);
 
     let old = text_document("same\twords\r\nand\u{a0}spaces".into());
     let new = text_document("same  words\nand\u{2003}spaces".into());
     let diff = compute_diff(&old, &new, "old", "new");
     assert_eq!(diff.stats.modified_blocks, 1);
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (0, 0));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (0, 0)
+    );
     assert_revisions(&diff, &old, &new);
 
     let old = "Same  \nbefore\nfinish.";
     let new = "Same  \nafter\nfinish.";
     let diff = compare(old, new);
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (1, 1));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (1, 1)
+    );
     assert_revisions(&diff, &parse_markdown(old), &parse_markdown(new));
     assert!(revision(&diff, false).contains(&Inline::HardBreak));
     assert!(revision(&diff, false).contains(&Inline::SoftBreak));
@@ -175,19 +242,28 @@ fn opaque_objects_are_never_split_into_prose_tokens() {
         Inline::DisplayMath(r"\text{display math}".into()),
         Inline::Html("<span>".into()),
         Inline::Html("</span>".into()),
-        Inline::Image { dest: "figure.svg".into(), title: Some("figure title".into()), alt: "Figure alt".into() },
+        Inline::Image {
+            dest: "figure.svg".into(),
+            title: Some("figure title".into()),
+            alt: "Figure alt".into(),
+        },
         Inline::FootnoteRef { id: "note".into() },
     ];
     let document = |word: &str| {
         let mut nodes = vec![Inline::Text(format!("Shared {word} "))];
         nodes.extend(objects.iter().cloned());
         nodes.push(Inline::Text(" unchanged ending.".into()));
-        Document { blocks: vec![Block::Paragraph(nodes)] }
+        Document {
+            blocks: vec![Block::Paragraph(nodes)],
+        }
     };
     let old = document("before");
     let new = document("after");
     let diff = compute_diff(&old, &new, "old", "new");
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (1, 1));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (1, 1)
+    );
     assert_revisions(&diff, &old, &new);
     let DiffBlock::Modified { inline_diff, .. } = &diff.blocks[0] else {
         panic!("expected a modification");
@@ -257,7 +333,10 @@ fn long_lightly_edited_prose_keeps_the_unchanged_middle() {
     let old = text_document(format!("old {middle}before"));
     let new = text_document(format!("new {middle}after"));
     let diff = compute_diff(&old, &new, "old", "new");
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (2, 2));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (2, 2)
+    );
     assert_revisions(&diff, &old, &new);
     assert_eq!(compute_diff(&old, &new, "old", "new"), diff);
 }
@@ -268,7 +347,10 @@ fn token_depth_and_attribute_expansion_limits_keep_the_complete_original_compari
     let old = text_document(format!("{shared}before"));
     let new = text_document(format!("{shared}after"));
     let diff = compute_diff(&old, &new, "old", "new");
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (40_001, 40_001));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (40_001, 40_001)
+    );
     assert_revisions(&diff, &old, &new);
 
     let nested = |word: &str| {
@@ -276,12 +358,17 @@ fn token_depth_and_attribute_expansion_limits_keep_the_complete_original_compari
         for _ in 0..140 {
             node = Inline::Strong(vec![node]);
         }
-        Document { blocks: vec![Block::Paragraph(vec![node])] }
+        Document {
+            blocks: vec![Block::Paragraph(vec![node])],
+        }
     };
     let old = nested("before");
     let new = nested("after");
     let diff = compute_diff(&old, &new, "old", "new");
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (1, 1));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (1, 1)
+    );
     assert_revisions(&diff, &old, &new);
     let DiffBlock::Modified { inline_diff, .. } = &diff.blocks[0] else {
         panic!("expected a modification");
@@ -301,7 +388,10 @@ fn token_depth_and_attribute_expansion_limits_keep_the_complete_original_compari
     let old = linked("one old two old three old four");
     let new = linked("one new two new three new four");
     let diff = compute_diff(&old, &new, "old", "new");
-    assert_eq!((diff.stats.words_deleted, diff.stats.words_inserted), (7, 7));
+    assert_eq!(
+        (diff.stats.words_deleted, diff.stats.words_inserted),
+        (7, 7)
+    );
     assert_eq!(revision(&diff, false), inlines(&old.blocks[0]));
     assert_eq!(revision(&diff, true), inlines(&new.blocks[0]));
 }

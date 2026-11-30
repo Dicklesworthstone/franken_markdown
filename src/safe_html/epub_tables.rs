@@ -108,7 +108,11 @@ impl<'a> Tree<'a> {
         self.open
             .get(floor..)?
             .iter()
-            .rposition(|&node| self.nodes[node].name().is_some_and(|name| names.contains(&name)))
+            .rposition(|&node| {
+                self.nodes[node]
+                    .name()
+                    .is_some_and(|name| names.contains(&name))
+            })
             .map(|position| floor + position)
     }
 
@@ -175,7 +179,8 @@ impl<'a> Tree<'a> {
             tag.name.as_str(),
             "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
         ) && table.is_some_and(|table| {
-            self.position(table + 1, &["pre", "code", "kbd", "samp", "tt"]).is_some()
+            self.position(table + 1, &["pre", "code", "kbd", "samp", "tt"])
+                .is_some()
         }) {
             // Literal-looking structure in code must never consume a later
             // table boundary. The complete island keeps the native fallback.
@@ -227,11 +232,7 @@ impl<'a> Tree<'a> {
                 } else {
                     let row = self.row(table)?;
                     self.open.truncate(row + 1);
-                    self.element(
-                        if tag.name == "th" { "th" } else { "td" },
-                        Some(tag),
-                        false,
-                    )?;
+                    self.element(if tag.name == "th" { "th" } else { "td" }, Some(tag), false)?;
                 }
             }
             "caption" => {
@@ -257,8 +258,19 @@ impl<'a> Tree<'a> {
                     // blocks, not balanced but incorrectly nested XHTML.
                     if matches!(
                         name,
-                        "p" | "div" | "blockquote" | "dl" | "ol" | "ul" | "pre"
-                            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "hr"
+                        "p" | "div"
+                            | "blockquote"
+                            | "dl"
+                            | "ol"
+                            | "ul"
+                            | "pre"
+                            | "h1"
+                            | "h2"
+                            | "h3"
+                            | "h4"
+                            | "h5"
+                            | "h6"
+                            | "hr"
                     ) {
                         self.close(content + 1, &["p"]);
                     }
@@ -280,7 +292,11 @@ impl<'a> Tree<'a> {
     }
 
     fn validate_tables(&self) -> Option<()> {
-        for table in self.nodes.iter().filter(|node| node.name() == Some("table")) {
+        for table in self
+            .nodes
+            .iter()
+            .filter(|node| node.name() == Some("table"))
+        {
             let mut seen_caption = false;
             let mut seen_head = false;
             let mut seen_foot = false;

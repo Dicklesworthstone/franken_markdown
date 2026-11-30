@@ -177,7 +177,7 @@ test("publisher bootstrap opts in exactly the independent publication and proof 
     createBookCollection: () => ({}),
     createBookWorker(options = {}) { const worker = { options, dispose() { this.disposed = true; } }; workers.push(worker); return worker; },
   };
-  for (const name of ["Controls", "ImageControls", "FontControls", "InspectionControls", "LinkControls", "LibraryControls", "PdfControls", "PreviewControls", "SearchControls", "SourceDiagnosticsControls", "SourceRenameControls"]) {
+  for (const name of ["Controls", "ImageControls", "FontControls", "InspectionControls", "LinkControls", "LibraryControls", "PdfControls", "PreviewControls", "SearchControls", "ReaderSearchControls", "SourceDiagnosticsControls", "SourceRenameControls"]) {
     sandbox[`createBook${name}`] = options => {
       const instance = { options, suspended: 0, resumed: 0, disposed: 0,
         suspend() { this.suspended++; }, resume() { this.resumed++; }, dispose() { this.disposed++; } };
@@ -187,8 +187,8 @@ test("publisher bootstrap opts in exactly the independent publication and proof 
   for (const name of ["Image", "Font", "Inspection", "Link", "Pdf", "SourceDiagnostics"]) sandbox[`createBook${name}Panel`] = () => {};
   vm.runInNewContext(source, sandbox);
   // One client per worker-owning component: publication, source rename, preview,
-  // PDF proof, fonts, inspection, links and parser diagnostics. None falls back.
-  assert.equal(workers.length, 8);
+  // rendered search, PDF proof, fonts, inspection, links and parser diagnostics. None falls back.
+  assert.equal(workers.length, 9);
   assert(workers.every(w => !w.disposed));
   assert.equal(workers.filter(w => w.options.retainBook === true).length, 2);
   assert.equal(workers.filter(w => w.options.retainPreview === true).length, 1);
@@ -197,7 +197,7 @@ test("publisher bootstrap opts in exactly the independent publication and proof 
   assert.equal(instances.get("PreviewControls").options.worker.options.retainPreview, true);
   assert.notEqual(instances.get("Controls").options.worker, instances.get("PdfControls").options.worker);
   assert.equal(instances.get("FontControls").options.worker.options.retainBook, undefined);
-  for (const name of ["SourceRenameControls", "SourceDiagnosticsControls"]) {
+  for (const name of ["SourceRenameControls", "SourceDiagnosticsControls", "ReaderSearchControls"]) {
     const { options } = instances.get(name).options.worker;
     assert.equal(options.retainBook, undefined); assert.equal(options.retainPreview, undefined);
   }

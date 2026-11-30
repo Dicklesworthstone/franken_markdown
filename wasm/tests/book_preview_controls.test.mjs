@@ -49,7 +49,7 @@ const output = (value = pages) => ({
   format: "book-preview",
   bytes: new TextEncoder().encode(JSON.stringify({ schema: "fmd-book-preview-v1", pages: value })),
 });
-function setup(t, { sourceHost = false, external = false } = {}) {
+function setup(t, { sourceHost = false, external = false, onSearchRequest } = {}) {
   const el = Object.fromEntries(required.map((id) => [id, new Element()]));
   const root = { querySelector: (query) => el[query.slice(1)], createElement: () => new Element() },
     host = new EventTarget();
@@ -106,6 +106,7 @@ function setup(t, { sourceHost = false, external = false } = {}) {
     collection,
     worker,
     window: host,
+    onSearchRequest,
     externalLink: external ? { panel: el["preview-external"], destination: el["preview-external-target"],
       button: el["preview-external-open"], openWindow: (...args) => { opened.push(args); return null; } } : undefined,
     crypto: {
@@ -435,4 +436,63 @@ test("dispose fences late replies and removes subscriptions and event handlers",
   assert.equal(h.timers.size, 0);
   h.el["preview-build"].click();
   assert.equal(h.jobs.length, 1);
+});
+
+test("generated Search this book link activates only the current reader-owned search panel", async (t) => {
+  let requests = 0;
+  const h = setup(t, { external: true, onSearchRequest: () => requests++ }); await built(h);
+  const previous = h.el["preview-frame"].srcdoc.match(/nonce="([a-f0-9]+)"/)[1];
+  for (const options of [{ origin: "https://example.com" }, { source: {} }, { channel: "f".repeat(32) }])
+    h.message({ kind: "link", href: "./~fmd-search.html" }, options);
+  assert.equal(requests, 0);
+  h.message({ kind: "link", href: "https://example.com" });
+  h.message({ kind: "link", href: "./~fmd-search.html" });
+  assert.equal(requests, 1); assert.equal(h.el["preview-external"].hidden, true);
+  assert.equal(h.jobs.length, 1);
+  h.message({ kind: "link", href: "two.html#two" });
+  h.message({ kind: "link", href: "~fmd-search.html" }, { channel: previous });
+  assert.equal(requests, 1);
+  h.message({ kind: "link", href: "~fmd-search.html" }); assert.equal(requests, 2);
+  h.el["chapter-source"].value = "unsent edit";
+  h.message({ kind: "link", href: "./~fmd-search.html" }); assert.equal(requests, 2);
+});
+test("search navigation verifies the exact current source and native page before opening its fragment", async (t) => {
+  const h = setup(t); const original = structuredClone(h.files), checkpoint = h.controls.checkpoint();
+  let checks = 0;
+  const work = h.view.openDestination({ source: "two.md", path: "two.html", fragment: "two" },
+    checkpoint, () => { checks++; });
+  assert.equal(h.jobs.length, 1);
+  h.jobs[0].resolve(output()); await work;
+  assert.equal(h.el["preview-pages"].value, "1");
+  assert.match(h.el["preview-frame"].srcdoc, /two/);
+  assert(checks >= 4); assert.deepEqual(h.files, original);
+});
+test("search navigation refuses stale books before work, foreign pages and revoked query selections after work", async (t) => {
+  for (const mode of ["stale-before", "foreign-page", "query-after", "source-after"]) {
+    const h = setup(t), checkpoint = h.controls.checkpoint();
+    let active = true;
+    if (mode === "stale-before") h.el["chapter-source"].value = "unsent";
+    const work = h.view.openDestination({ source: "two.md",
+      path: mode === "foreign-page" ? "foreign.html" : "two.html", fragment: "two" },
+      checkpoint, () => { if (!active) throw Object.assign(new Error("Old query"), { code: "STALE_SEARCH" }); });
+    const rejected = assert.rejects(work, error => ["STALE_SOURCE", "STALE_SEARCH", "INVALID_BOOK_PREVIEW"].includes(error.code));
+    if (mode === "stale-before") assert.equal(h.jobs.length, 0);
+    else {
+      if (mode === "query-after") active = false;
+      if (mode === "source-after") h.el["chapter-source"].value = "newer";
+      h.jobs[0].resolve(output());
+    }
+    await rejected;
+    assert.match(h.el["preview-frame"].srcdoc, /Build a preview/);
+  }
+});
+test("search navigation preserves a newer preview when an older selection finishes late", async (t) => {
+  const h = setup(t), checkpoint = h.controls.checkpoint();
+  const old = h.view.openDestination({ source: "guide/one.md", path: "one.html", fragment: "one" }, checkpoint);
+  const rejected = assert.rejects(old, error => error.code === "STALE_SOURCE");
+  const next = h.view.openDestination({ source: "two.md", path: "two.html", fragment: "two" }, checkpoint);
+  h.jobs[1].resolve(output()); await next;
+  const frame = h.el["preview-frame"].srcdoc;
+  h.jobs[0].resolve(output()); await rejected;
+  assert.equal(h.el["preview-frame"].srcdoc, frame); assert.equal(h.el["preview-pages"].value, "1");
 });

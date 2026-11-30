@@ -1,9 +1,7 @@
 //! Real tables in single-document and book EPUBs, through decoded archives.
 use super::*;
 use franken_markdown::book::BookRenderer;
-use franken_markdown::{
-    Block, BookInput, PdfImageAsset, render_html_document, safe_html,
-};
+use franken_markdown::{Block, BookInput, PdfImageAsset, render_html_document, safe_html};
 
 const RESULTS: &str = "<table><caption>Annual <em>results</em></caption><thead>\
     <tr><th rowspan=2 scope=col>Region<th colspan=2 scope=colgroup>2026\
@@ -13,13 +11,36 @@ const RESULTS: &str = "<table><caption>Annual <em>results</em></caption><thead>\
 
 fn assert_table(body: &str) {
     assert_well_formed_xml(body);
-    assert!(body.contains("<caption>Annual <em>results</em></caption>"), "{body}");
-    assert!(body.contains("<th rowspan=\"2\" scope=\"col\">Region</th>"), "{body}");
-    assert!(body.contains("<th colspan=\"2\" scope=\"colgroup\">2026</th>"), "{body}");
-    assert!(body.contains("<th rowspan=\"0\" scope=\"rowgroup\">East</th>"), "{body}");
-    assert!(body.contains("<tr><td>$150</td><td><a href=\"https://example.com/profit\">$30</a></td></tr>"), "{body}");
-    assert_eq!(body.matches("<td>").count(), 4, "covered slots must not become invented cells");
-    for value in ["Region", "2026", "Sales", "Profit", "East", "$100", "$20", "$150", "$30"] {
+    assert!(
+        body.contains("<caption>Annual <em>results</em></caption>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<th rowspan=\"2\" scope=\"col\">Region</th>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<th colspan=\"2\" scope=\"colgroup\">2026</th>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<th rowspan=\"0\" scope=\"rowgroup\">East</th>"),
+        "{body}"
+    );
+    assert!(
+        body.contains(
+            "<tr><td>$150</td><td><a href=\"https://example.com/profit\">$30</a></td></tr>"
+        ),
+        "{body}"
+    );
+    assert_eq!(
+        body.matches("<td>").count(),
+        4,
+        "covered slots must not become invented cells"
+    );
+    for value in [
+        "Region", "2026", "Sales", "Profit", "East", "$100", "$20", "$150", "$30",
+    ] {
         assert_eq!(body.matches(value).count(), 1, "source cell {value}");
     }
 }
@@ -36,7 +57,8 @@ fn single_document_and_book_epubs_preserve_spanning_table_structure() {
     let renderer = BookRenderer::new(&[BookInput {
         path: "reports/results.md".into(),
         source: RESULTS.into(),
-    }]).unwrap();
+    }])
+    .unwrap();
     let book = renderer.render_epub().unwrap();
     assert_table(&entry_text(&book, "OEBPS/chapter-1.xhtml"));
     assert_eq!(book, renderer.render_epub().unwrap());
@@ -66,7 +88,8 @@ fn table_islands_share_exact_heading_rewrites_with_epub_navigation() {
     let renderer = BookRenderer::new(&[BookInput {
         path: "chapter.md".into(),
         source: source.into(),
-    }]).unwrap();
+    }])
+    .unwrap();
     for archive in [single, renderer.render_epub().unwrap()] {
         let body = entry_text(&archive, "OEBPS/chapter-1.xhtml");
         let nav = entry_text(&archive, "OEBPS/nav.xhtml");
@@ -74,9 +97,15 @@ fn table_islands_share_exact_heading_rewrites_with_epub_navigation() {
         assert_well_formed_xml(&nav);
         assert!(body.contains("<h1 id=\"repeat\">Repeat</h1>"), "{body}");
         assert!(body.contains("<h1 id=\"repeat-2\">Repeat</h1>"), "{body}");
-        assert!(body.contains("<caption><h2>Repeat</h2></caption>"), "{body}");
+        assert!(
+            body.contains("<caption><h2>Repeat</h2></caption>"),
+            "{body}"
+        );
         assert!(body.contains("<a href=\"#repeat-2\">Heading</a>"), "{body}");
-        assert!(body.contains("<a href=\"#repeat-2\">Cell target</a>"), "{body}");
+        assert!(
+            body.contains("<a href=\"#repeat-2\">Cell target</a>"),
+            "{body}"
+        );
         assert!(nav.contains("chapter-1.xhtml#repeat-2"), "{nav}");
         assert!(nav.contains("chapter-1.xhtml#after"), "{nav}");
         assert!(!nav.contains("chapter-1.xhtml#repeat-3"), "{nav}");
@@ -100,25 +129,44 @@ fn rich_cell_assets_and_links_use_the_same_book_resource_authority() {
             path: "target.md".into(),
             source: "# PART 0 — Details\n\nActual target.\n".into(),
         },
-    ]).unwrap();
-    renderer.set_image("assets/chart.svg", image.to_vec()).unwrap();
+    ])
+    .unwrap();
+    renderer
+        .set_image("assets/chart.svg", image.to_vec())
+        .unwrap();
     let archive = renderer.render_epub().unwrap();
     let body = entry_text(&archive, "OEBPS/chapter-1.xhtml");
     assert_well_formed_xml(&body);
-    assert!(body.contains("href=\"chapter-2.xhtml#part-0-details\""), "{body}");
+    assert!(
+        body.contains("href=\"chapter-2.xhtml#part-0-details\""),
+        "{body}"
+    );
     assert!(body.contains("<img src=\"assets/"), "{body}");
     assert!(body.contains("width=\"42\""), "{body}");
-    assert!(body.contains("<ul><li>First</li><li>Second</li></ul>"), "{body}");
-    assert!(body.contains("<table><tbody><tr><td colspan=\"2\">Nested</td></tr></tbody></table>"), "{body}");
+    assert!(
+        body.contains("<ul><li>First</li><li>Second</li></ul>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<table><tbody><tr><td colspan=\"2\">Nested</td></tr></tbody></table>"),
+        "{body}"
+    );
     assert!(body.contains("H<sub>n</sub> x<sup>β</sup>"), "{body}");
-    assert!(body.contains("[Image unavailable: Missing illustration]"), "{body}");
+    assert!(
+        body.contains("[Image unavailable: Missing illustration]"),
+        "{body}"
+    );
     assert!(!body.contains("src=\"missing.svg\""));
     assert!(!body.contains("onerror"));
     let resources: Vec<_> = parse_central_directory(&archive)
         .into_iter()
         .filter(|entry| entry.name.starts_with("OEBPS/assets/"))
         .collect();
-    assert_eq!(resources.len(), 1, "only the explicitly supplied image is packaged");
+    assert_eq!(
+        resources.len(),
+        1,
+        "only the explicitly supplied image is packaged"
+    );
     assert_eq!(entry_text(&archive, &resources[0].name).as_bytes(), image);
     assert_eq!(archive, renderer.render_epub().unwrap());
 }
@@ -137,7 +185,8 @@ fn omitted_end_tags_entities_duplicate_attributes_and_voids_make_valid_xhtml() {
             image_assets: vec![PdfImageAsset::new("asset", image.to_vec())],
             ..HtmlOptions::default()
         },
-    ).unwrap();
+    )
+    .unwrap();
     let body = entry_text(&archive, "OEBPS/chapter-1.xhtml");
     assert_well_formed_xml(&body);
     assert!(body.contains("<table title=\"A &amp; B\">"), "{body}");
@@ -148,7 +197,10 @@ fn omitted_end_tags_entities_duplicate_attributes_and_voids_make_valid_xhtml() {
     for tag in ["<br/>", "<hr/>", "<wbr/>"] {
         assert!(body.contains(tag), "{tag}: {body}");
     }
-    assert!(body.contains("alt=\"A &gt; B &quot;quoted&quot;\""), "{body}");
+    assert!(
+        body.contains("alt=\"A &gt; B &quot;quoted&quot;\""),
+        "{body}"
+    );
     assert!(body.find("<thead>").unwrap() < body.find("<tbody>").unwrap());
     assert!(body.find("</tbody>").unwrap() < body.find("<tfoot>").unwrap());
 }
@@ -163,7 +215,10 @@ fn tables_inside_quotes_lists_and_notes_retain_publication_structure() {
     let body = entry_text(&archive, "OEBPS/chapter-1.xhtml");
     assert_well_formed_xml(&body);
     assert!(body.contains("<blockquote>\n<table>"), "{body}");
-    assert!(body.contains("<li>\n<table>") || body.contains("<li><table>"), "{body}");
+    assert!(
+        body.contains("<li>\n<table>") || body.contains("<li><table>"),
+        "{body}"
+    );
     assert_eq!(body.matches("colspan=\"2\"").count(), 3, "{body}");
     for text in ["Quote table", "List table", "Note table"] {
         assert_eq!(body.matches(text).count(), 1, "{body}");
@@ -180,17 +235,36 @@ fn unsupported_tables_and_unsafe_content_keep_readable_complete_output() {
         <table onclick='bad()'><tr><td><script>bad()</script>\
         <a href='javascript:bad()' href='https://example.com/other'>Inert</a>\
         <img src='missing.svg' onerror='bad()' alt='Description'></table>\n";
-    let archive = epub::render_epub(&parse_markdown(source), &HtmlOptions {
-        allow_raw_html: true,
-        ..HtmlOptions::default()
-    }).unwrap();
+    let archive = epub::render_epub(
+        &parse_markdown(source),
+        &HtmlOptions {
+            allow_raw_html: true,
+            ..HtmlOptions::default()
+        },
+    )
+    .unwrap();
     let body = entry_text(&archive, "OEBPS/chapter-1.xhtml");
     assert_well_formed_xml(&body);
-    for text in ["Before", "Crossed", "Header", "Body", "Tail", "After", "Inert", "Description"] {
+    for text in [
+        "Before",
+        "Crossed",
+        "Header",
+        "Body",
+        "Tail",
+        "After",
+        "Inert",
+        "Description",
+    ] {
         assert!(body.contains(text), "{text}: {body}");
     }
-    assert!(!body.contains("rowspan=\"2\""), "cross-group span keeps the native text fallback");
-    assert!(body.contains("&lt;script&gt;bad()&lt;/script&gt;"), "{body}");
+    assert!(
+        !body.contains("rowspan=\"2\""),
+        "cross-group span keeps the native text fallback"
+    );
+    assert!(
+        body.contains("&lt;script&gt;bad()&lt;/script&gt;"),
+        "{body}"
+    );
     assert!(!body.contains("<script"));
     assert!(!body.contains("onclick"));
     assert!(!body.contains("onerror"));

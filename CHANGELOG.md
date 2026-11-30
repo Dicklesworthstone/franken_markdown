@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser book previews search reader-visible text across the whole book using
+  the native index and the same ranked query engine as exported sites. Results
+  retain real chapter/heading destinations, support phrases and path/title
+  filters, and are revoked when their captured book changes. The native and WASM
+  book APIs expose the index without rendering pages or loading assets.
+
 - Gantt working calendars support excluded weekdays, weekends and dates, explicit
   inclusion overrides, and Friday/Saturday weekend definitions. Dependencies use
   the resolved workday boundary while bars avoid trailing excluded gaps; visible

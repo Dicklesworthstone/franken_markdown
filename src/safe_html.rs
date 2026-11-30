@@ -113,9 +113,7 @@ pub(crate) fn lower_with_heading_origins(
 /// EPUB readers retain real HTML table cells rather than the native grid
 /// projection. Everything else follows the same lowering and heading-origin
 /// walk, so navigation preflight and publication cannot disagree about IDs.
-pub(crate) fn lower_for_epub(
-    doc: &Document,
-) -> (Cow<'_, Document>, Option<Vec<Option<usize>>>) {
+pub(crate) fn lower_for_epub(doc: &Document) -> (Cow<'_, Document>, Option<Vec<Option<usize>>>) {
     if !blocks_have_html(&doc.blocks) {
         return (Cow::Borrowed(doc), None);
     }
@@ -285,11 +283,12 @@ fn lower_blocks_with_tables(
                     inlines: trim_inlines(lower_inlines(inlines)),
                 });
             }
-            Block::BlockQuote(inner) => {
-                out.push(Block::BlockQuote(lower_blocks_with_tables(
-                    inner, origins, budget, preserve_tables,
-                )))
-            }
+            Block::BlockQuote(inner) => out.push(Block::BlockQuote(lower_blocks_with_tables(
+                inner,
+                origins,
+                budget,
+                preserve_tables,
+            ))),
             Block::FootnoteDefinition { id, blocks } => out.push(Block::FootnoteDefinition {
                 id: id.clone(),
                 blocks: lower_blocks_with_tables(blocks, origins, budget, preserve_tables),
@@ -304,7 +303,10 @@ fn lower_blocks_with_tables(
                     .map(|item| ListItem {
                         task: item.task,
                         blocks: lower_blocks_with_tables(
-                            &item.blocks, origins, budget, preserve_tables,
+                            &item.blocks,
+                            origins,
+                            budget,
+                            preserve_tables,
                         ),
                     })
                     .collect(),
@@ -2164,10 +2166,13 @@ impl Sanitizer {
                     "left" | "center" | "right" | "justify"
                 ),
                 "title" | "lang" => true,
-                "scope" => name == "th" && matches!(
-                    value.to_ascii_lowercase().as_str(),
-                    "row" | "col" | "rowgroup" | "colgroup"
-                ),
+                "scope" => {
+                    name == "th"
+                        && matches!(
+                            value.to_ascii_lowercase().as_str(),
+                            "row" | "col" | "rowgroup" | "colgroup"
+                        )
+                }
                 "dir" => matches!(value, "ltr" | "rtl" | "auto"),
                 "width" | "height" => name == "img" && is_digits(value, true),
                 "colspan" | "rowspan" => matches!(name, "td" | "th") && is_digits(value, false),

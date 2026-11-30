@@ -150,8 +150,8 @@ fn diff_selects_one_dialect_for_both_revisions_and_its_html_report() {
         let html = text(directory.run(&["diff", "old.md", "new.md", "--profile", profile]));
         assert_eq!(html.contains("<dl>"), profile == "gfm-plus", "{profile}");
         if profile == "commonmark-gfm" {
-            assert!(html.contains("<em>Term\n: old value</em>"));
-            assert!(html.contains("<em>Term\n: new value</em>"));
+            assert!(html.contains("<em>Term\n: <del class=\"diff-inline\">old</del> value</em>"));
+            assert!(html.contains("<em>Term\n: <ins class=\"diff-inline\">new</ins> value</em>"));
         }
         let written = directory.run(&[
             "diff",

@@ -9,6 +9,7 @@ export { parseBookSourceDiagnosticsReport } from "./book_source_diagnostics.mjs"
 import { normalizePdfPage, pdfPageGeometry } from "./pdf_page.mjs";
 import { appearanceReceipt, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
 
+import { BOOK_SEARCH_INDEX_MAX_BYTES, parseBookSearchIndex } from "./book_search_index.mjs";
 const MAX_CHAPTERS = 4096;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 const MAX_ASSET_BYTES = 32 * 1024 * 1024;
@@ -854,6 +855,29 @@ export function createBookBindings(loadBookClass) {
       parseBookChapterPreview(bytes, index, count);
       return output(bytes, "chapterPreview", raw.sourceLength, this.#htmlReceipt);
     }
+    searchIndex() {
+      const raw = this.#live();
+      if (this.#updating) throw updateError("BOOK_BUSY", "A book source update is already being admitted.");
+      if (typeof raw.searchIndex !== "function")
+        throw updateError("UNSUPPORTED_BOOK_SEARCH_INDEX",
+          "this WASM build lacks FmdBook.searchIndex; rebuild the matching package for rendered book search");
+      let json;
+      try { json = raw.searchIndex(); }
+      catch (error) {
+        if (typeof error === "string") throw new Error(error.slice(0, 2048));
+        throw error;
+      }
+      bookTextBytes(json, BOOK_SEARCH_INDEX_MAX_BYTES);
+      const bytes = new TextEncoder().encode(json);
+      const index = parseBookSearchIndex(bytes, this.#chapterPaths);
+      if (index.chapters.length !== raw.chapterCount)
+        throw updateError("INVALID_BOOK_SEARCH_INDEX", "Search index does not match the retained chapter count.");
+      return Object.freeze({ format: "book-search-index", mimeType: "application/json",
+        extension: "json", bytes, sourceLength: raw.sourceLength,
+        ...bookAuthoringProfileReceipt(this.#renderReceipt),
+        blob: () => new Blob([bytes], { type: "application/json" }),
+        filename: (baseName = "book-search-index") => `${String(baseName)}.json` });
+    }
     sourceDiagnostics() {
       const raw = this.#live();
       if (this.#updating) throw updateError("BOOK_BUSY", "A book source update is already being admitted.");
@@ -1029,6 +1053,8 @@ export function createBookBindings(loadBookClass) {
       once(files, bookLinkOptions(options), "validateLinks"),
     checkBookSourceDiagnostics: async (files, options) =>
       once(files, bookLinkOptions(options), "sourceDiagnostics"),
+    buildBookSearchIndex: async (files, options) =>
+      once(files, bookLinkOptions(options), "searchIndex"),
   });
 }
 

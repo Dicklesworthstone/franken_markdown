@@ -59,7 +59,13 @@ fn accepted_attribute_duplicates_become_single_xml_attributes() {
     assert!(table.starts_with("<table title=\"first\">"));
     assert!(table.contains("<th colspan=\"2\" scope=\"colgroup\">Header</th>"));
     assert!(table.contains("<td rowspan=\"0\">A</td>"));
-    for unwanted in ["second", "bogus", "colspan=\"3\"", "rowspan=\"2\"", "scope=\"bad\""] {
+    for unwanted in [
+        "second",
+        "bogus",
+        "colspan=\"3\"",
+        "rowspan=\"2\"",
+        "scope=\"bad\"",
+    ] {
         assert!(!table.contains(unwanted), "{unwanted}: {table}");
     }
     assert_eq!(canonical(&table), table);
@@ -98,8 +104,18 @@ fn tables_keep_native_quote_list_and_note_ownership() {
     let [Block::BlockQuote(quoted), Block::List(list)] = lowered.as_slice() else {
         panic!("containers changed: {lowered:?}");
     };
-    assert!(matches!(quoted.as_slice(), [Block::Paragraph(_), Block::HtmlBlock(_), Block::Paragraph(_)]));
-    assert!(matches!(list.items[0].blocks.as_slice(), [Block::Paragraph(_), Block::HtmlBlock(_)]));
+    assert!(matches!(
+        quoted.as_slice(),
+        [
+            Block::Paragraph(_),
+            Block::HtmlBlock(_),
+            Block::Paragraph(_)
+        ]
+    ));
+    assert!(matches!(
+        list.items[0].blocks.as_slice(),
+        [Block::Paragraph(_), Block::HtmlBlock(_)]
+    ));
 
     let doc = Document {
         blocks: vec![Block::BlockQuote(vec![Block::List(List {
@@ -117,9 +133,15 @@ fn tables_keep_native_quote_list_and_note_ownership() {
     };
     let original = doc.clone();
     let (epub, _) = lower_for_epub(&doc);
-    let Block::BlockQuote(quote) = &epub.blocks[0] else { panic!("quote") };
-    let Block::List(list) = &quote[0] else { panic!("list") };
-    let Block::FootnoteDefinition { blocks, .. } = &list.items[0].blocks[0] else { panic!("note") };
+    let Block::BlockQuote(quote) = &epub.blocks[0] else {
+        panic!("quote")
+    };
+    let Block::List(list) = &quote[0] else {
+        panic!("list")
+    };
+    let Block::FootnoteDefinition { blocks, .. } = &list.items[0].blocks[0] else {
+        panic!("note")
+    };
     assert!(matches!(blocks.as_slice(), [Block::HtmlBlock(table)] if table.contains(">Note</td>")));
     assert_eq!(doc, original);
     assert_ne!(epub.as_ref(), crate::safe_html::lower(&doc).as_ref());
@@ -131,7 +153,8 @@ fn adjacent_raw_and_native_headings_keep_exact_origin_order() {
         blocks: vec![
             Block::HtmlBlock(
                 "<h1>Repeat</h1><table><caption><h2>Caption</h2></caption>\
-                 <tr><td>Value</table><h2>After</h2>".into(),
+                 <tr><td>Value</table><h2>After</h2>"
+                    .into(),
             ),
             Block::Heading {
                 level: 2,
@@ -143,8 +166,12 @@ fn adjacent_raw_and_native_headings_keep_exact_origin_order() {
     assert_eq!(origins, Some(vec![None, None, Some(0)]));
     assert!(matches!(
         lowered.blocks.as_slice(),
-        [Block::Heading { level: 1, .. }, Block::HtmlBlock(_),
-         Block::Heading { level: 2, .. }, Block::Heading { level: 2, .. }]
+        [
+            Block::Heading { level: 1, .. },
+            Block::HtmlBlock(_),
+            Block::Heading { level: 2, .. },
+            Block::Heading { level: 2, .. }
+        ]
     ));
     assert_eq!(lower_for_epub(&lowered).0.as_ref(), lowered.as_ref());
 }
@@ -163,7 +190,10 @@ fn ordinary_html_and_preformatted_table_looking_source_keep_native_behavior() {
     let doc = Document {
         blocks: vec![Block::Paragraph(vec![Inline::Text("Unchanged".into())])],
     };
-    assert!(matches!(lower_for_epub(&doc).0, std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(
+        lower_for_epub(&doc).0,
+        std::borrow::Cow::Borrowed(_)
+    ));
 }
 
 #[test]
@@ -224,7 +254,12 @@ fn unknown_markup_and_surrounding_text_are_retained_without_new_authority() {
         <img src='first.svg' src='other.svg' onerror='bad()' alt='A &amp; B'>\
         </td></tr></table><p>After &lt; safe</p>";
     let blocks = lower(source);
-    let [Block::Paragraph(before), Block::HtmlBlock(table), Block::Paragraph(after)] = blocks.as_slice() else {
+    let [
+        Block::Paragraph(before),
+        Block::HtmlBlock(table),
+        Block::Paragraph(after),
+    ] = blocks.as_slice()
+    else {
         panic!("surrounding content lost: {blocks:?}");
     };
     assert_eq!(before, &[Inline::Text("Before & safe".into())]);

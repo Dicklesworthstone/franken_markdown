@@ -142,6 +142,19 @@ impl BookRenderer {
         self.source_length
     }
 
+    /// Reader-visible full-content search index for the retained expanded book.
+    ///
+    /// Reuses the exact index embedded in HTML-site exports, including code,
+    /// tables, mathematics, referenced notes and actual chapter/fragment IDs.
+    /// No pages are rendered and no image or font resources are inspected.
+    ///
+    /// # Errors
+    /// Rejects invalid chapter paths, more than 250,000 searchable entries,
+    /// or an index larger than 32 MiB. Never returns a truncated index.
+    pub fn search_index_json(&self) -> Result<String> {
+        site_search::index_json(&self.book)
+    }
+
     /// Current shared render options.
     #[must_use]
     pub fn options(&self) -> &WasmRenderOptions {

@@ -151,6 +151,7 @@
     "demo/flow-canvas.html",
     "demo/flow-canvas.js",
     "demo/flow_canvas_navigation.mjs",
+    "demo/external_link.mjs",
     "demo/flow_preview_controller.mjs",
     "flow-assets.js",
     "flow-assets.d.ts",

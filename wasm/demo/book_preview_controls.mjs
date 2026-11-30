@@ -1,3 +1,4 @@
+import { createExternalLinkControls } from "./external_link.mjs";
 import { bookPreviewFrame } from "../book_preview_frame.mjs";
 import { parseBookPreview, resolveBookPreviewLink } from "../book_site_preview.mjs";
 import { parseBookChapterPreview } from "../book_session.mjs";
@@ -20,6 +21,7 @@ export function createBookPreviewControls({
   timers = globalThis,
   debounceMs = 600,
   frameTimeoutMs = 10000,
+  externalLink,
 }) {
   if (
     !Number.isInteger(debounceMs) ||
@@ -61,6 +63,9 @@ export function createBookPreviewControls({
   let selectedSource = null, previewMode = null;
   let resourceRevision = bookCollectionResourceRevision(collection, worker);
   const unlisten = [];
+  const external = externalLink ? createExternalLinkControls({
+    ...externalLink, onError: report,
+  }) : null;
   const alive = () => {
     if (disposed || suspended) throw failure("PREVIEW_CLOSED", "Book preview is not active.");
   };
@@ -79,6 +84,7 @@ export function createBookPreviewControls({
     pending = deadline = null;
   }
   function retire(keepIdle = false) {
+    external?.clear();
     generation++;
     clearTimers();
     if (keepIdle && typeof worker.cancelPending === "function") worker.cancelPending();
@@ -106,6 +112,7 @@ export function createBookPreviewControls({
   }
   function show(index, fragment = "") {
     current();
+    external?.clear();
     if (!Number.isInteger(index) || index < 0 || index >= preview.pages.length)
       throw failure("INVALID_SELECTION", "Choose a preview chapter.");
     if (chapterPreview && index !== preview.selected)
@@ -328,14 +335,25 @@ export function createBookPreviewControls({
         el["preview-status"].textContent =
           `Reviewing ${preview.pages[selected].source} (${selected + 1}/${preview.pages.length}). HTML-site preview, not PDF pagination. External resources and active content are disabled.${previewMode === "site-fallback" ? " This older renderer uses the whole-site fallback." : ""}`;
       } else if (message.kind === "link") {
+        external?.clear();
         const destination = resolveBookPreviewLink(
           preview,
           preview.pages[selected].path,
           message.href,
         );
         if (!destination) {
-          el["preview-status"].textContent =
-            "That link is external, unresolved, or not a book chapter. No navigation was performed.";
+          const owner = { preview, stamp, channel, selected };
+          const offered = external?.offer(message.href, () => {
+            current();
+            if (composing || controls.sourceBusy)
+              throw failure("BOOK_BUSY", "Finish importing or composing text before opening a link.");
+            if (preview !== owner.preview || stamp !== owner.stamp
+                || channel !== owner.channel || selected !== owner.selected)
+              throw failure("STALE_SOURCE", "The selected link belongs to a previous chapter preview.");
+          });
+          el["preview-status"].textContent = offered
+            ? "External link selected. Review its destination, then use the separate Open button."
+            : "That link is external, unresolved, or not a book chapter. No navigation was performed.";
           return;
         }
         navigate(
@@ -379,6 +397,7 @@ export function createBookPreviewControls({
       unsubscribe();
       unsubscribeSource?.();
       for (const remove of unlisten) remove();
+      external?.dispose();
       worker.dispose();
     },
   });

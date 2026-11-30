@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Browser Flow Canvas, semantic reading and book previews can open selected
+  HTTP(S), email and telephone links through an explicit destination display
+  and separate host-owned Open action. Source, frame and chapter ownership is
+  rechecked at activation; stale selections are revoked and existing internal
+  navigation is preserved.
+
 - Mermaid flowchart relationships can terminate on subgraph boundaries, including
   nested group-to-group, group-to-node, ancestor and self relationships. Local
   directions remain independent when links stop at a group's boundary; explicit

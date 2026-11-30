@@ -14,8 +14,17 @@ fragment navigation within the current chapter reuses its generated HTML. An
 explicit rebuild preserves the selected source across edits and reordering. If
 that source was removed, it chooses the nearest remaining chapter. Navigation
 to a source removed during capture fails instead of opening its old numeric slot.
-External, unresolved, query-bearing and unsafe destinations never navigate.
-The editor and its selection are unchanged.
+Unresolved, query-bearing chapter links and unsafe destinations remain inert.
+Absolute HTTP(S), `mailto:` and `tel:` links instead show their complete canonical
+destination outside the isolated frame. Choose the separate **Open website**,
+**Open email app** or **Open phone app** button to activate that destination. Link
+selection itself performs no navigation or resource request. This action uses
+`noopener,noreferrer` and requires the same current chapter, private frame channel
+and exact editor/settings checkpoint; edits, imports, chapter changes, cancel and
+suspension clear it. Relative chapter links retain the native book route. The
+editor and its selection are unchanged. Host integrations opt in with the
+`externalLink` controls and opener described in [READER.md](READER.md); omission
+keeps external destinations inert.
 
 This is a **restricted HTML-site reading preview**, not a PDF-pagination or EPUB
 conformance proof. Active content, unsupported elements and external resources

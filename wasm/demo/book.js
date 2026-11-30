@@ -158,6 +158,12 @@ try {
     collection,
     window,
     worker: previewWorker,
+    externalLink: {
+      panel: document.querySelector("#preview-external"),
+      destination: document.querySelector("#preview-external-target"),
+      button: document.querySelector("#preview-external-open"),
+      openWindow: (...args) => window.open(...args),
+    },
   });
 } catch {
   previewWorker?.dispose();

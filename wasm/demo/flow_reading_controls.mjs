@@ -1,6 +1,7 @@
 // Host UI over engine-owned semantic data. No Markdown parser or implicit URL
 // navigation. getLocation must fence both the shown snapshot and current source.
 import { FlowReaderView, FlowReadingError } from "../flow-reader.js";
+import { createExternalLinkControls } from "./external_link.mjs";
 
 export function createReadingControls({
   root,
@@ -16,6 +17,7 @@ export function createReadingControls({
   sourceEditor,
   getLocation,
   onNavigate = () => {},
+  externalLink,
 }) {
   const view = new FlowReaderView(root, { onLink: activateLink }), listeners = [];
   const empty = () => ({ matches: [], truncated: false });
@@ -38,7 +40,11 @@ export function createReadingControls({
     element.addEventListener(type, guarded);
     listeners.push(() => element.removeEventListener(type, guarded));
   };
+  const external = externalLink ? createExternalLinkControls({
+    ...externalLink, onError: failure => error(failure),
+  }) : null;
   const buttons = () => {
+    if (!enabled) external?.clear();
     previous.disabled = next.disabled = !enabled || pending !== null || !result.matches.length;
     outline.disabled = !enabled || !snapshot?.headings.length;
     sourceButton.disabled = !enabled || active === null;
@@ -61,7 +67,7 @@ export function createReadingControls({
     pending = null;
     if (old) { searched = null; old.controller.abort(); }
   };
-  const reset = () => { cancel(); searched = null; result = empty(); cursor = -1; active = null; };
+  const reset = () => { external?.clear(); cancel(); searched = null; result = empty(); cursor = -1; active = null; };
   const sourceChanged = () => {
     enabled = false;
     previewReady = false;
@@ -142,12 +148,23 @@ export function createReadingControls({
   };
   function activateLink(activation) {
     if (!enabled || !snapshot) return;
+    external?.clear();
     const document = snapshot;
     try {
       locate(activation.location.nodeIndex, document);
       const destination = document.locateFragment(activation.target);
       if (!destination) {
-        status.textContent = "No matching internal destination. External links are not opened by this reader.";
+        const index = activation.location.nodeIndex;
+        const offered = external?.offer(activation.target, () => {
+          locate(index, document);
+          if (!enabled || snapshot !== document || sourceEditor.value !== snapshotSource)
+            throw new FlowReadingError("STALE_REVISION", "the selected link no longer belongs to this reading snapshot");
+        });
+        if (offered) active = index;
+        status.textContent = offered
+          ? "External link selected. Review its destination, then use the separate Open button."
+          : "No matching internal destination. External links are not opened by this reader.";
+        buttons();
         return;
       }
       const index = destination.nodeIndex;
@@ -194,6 +211,7 @@ export function createReadingControls({
   listen(insensitive, "change", search);
   if (wholeWord) listen(wholeWord, "change", search);
   listen(sourceEditor, "input", sourceChanged);
+  listen(sourceEditor, "fmd-document-replaced", sourceChanged);
   listen(query, "keydown", event => {
     if (event.key === "Enter" && !event.isComposing && !composing && !event.repeat
         && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -396,6 +414,7 @@ export function createReadingControls({
       for (const remove of listeners) remove();
       clear();
       view.dispose();
+      external?.dispose();
       buttons();
     },
   });

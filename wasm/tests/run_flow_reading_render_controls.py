@@ -11,7 +11,7 @@ args = parser.parse_args()
 if not args.chromium:
     parser.error("pass --chromium with an installed Chromium path")
 root = Path(__file__).resolve().parents[1]
-names = ["flow_reading.mjs", "flow-reader.js", "demo/flow_reading_controls.mjs",
+names = ["flow_reading.mjs", "flow-reader.js", "demo/external_link.mjs", "demo/flow_reading_controls.mjs",
          "tests/flow_reading_fixtures.mjs", "tests/flow_reading_render_controls.browser.mjs"]
 modules = {name: (root / name).read_text(encoding="utf-8") for name in names}
 with sync_playwright() as p:
@@ -29,7 +29,10 @@ with sync_playwright() as p:
           try {
             const reading = load(modules['flow_reading.mjs']);
             const reader = load(modules['flow-reader.js'].replaceAll('"./flow_reading.mjs"', JSON.stringify(reading)));
-            const controls = load(modules['demo/flow_reading_controls.mjs'].replaceAll('"../flow-reader.js"', JSON.stringify(reader)));
+            const external = load(modules['demo/external_link.mjs']);
+            const controls = load(modules['demo/flow_reading_controls.mjs']
+              .replaceAll('"../flow-reader.js"', JSON.stringify(reader))
+              .replaceAll('"./external_link.mjs"', JSON.stringify(external)));
             const fixtures = load(modules['tests/flow_reading_fixtures.mjs']);
             const suite = load(modules['tests/flow_reading_render_controls.browser.mjs']
               .replaceAll('"../flow-reader.js"', JSON.stringify(reader))

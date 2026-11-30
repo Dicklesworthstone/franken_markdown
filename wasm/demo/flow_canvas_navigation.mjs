@@ -1,12 +1,16 @@
+import { createExternalLinkControls } from "./external_link.mjs";
 // Canvas-to-source/navigation UI over the existing native hit and reading APIs.
 // Never treat fragment-local offsets or display-item indices as Markdown offsets.
 export function createCanvasNavigationControls({
   canvas, viewport, sourceEditor, sourceButton, followButton, status,
-  getOwner, onNavigate = () => {},
+  getOwner, onNavigate = () => {}, externalLink,
 }) {
   let disposed = false, suspended = false, serial = 0, selected = null, pending = null;
   let settled = Promise.resolve();
   const listeners = [];
+  const external = externalLink ? createExternalLinkControls({
+    ...externalLink, onError: report,
+  }) : null;
   const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
   const tokenEqual = (a, b) => a && b && a.revision === b.revision
     && a.layoutRevision === b.layoutRevision;
@@ -15,6 +19,7 @@ export function createCanvasNavigationControls({
     followButton.disabled = sourceButton.disabled || selected?.destination === null;
   };
   const clear = (message) => {
+    external?.clear();
     serial++;
     selected = null;
     buttons();
@@ -129,11 +134,14 @@ export function createCanvasNavigationControls({
       const linked = destination(context, target);
       current(context);
       selected = { context, index, target, destination: linked };
+      const offered = !linked && external?.offer(target, () => location(context, index));
       status.textContent = linked
         ? "Internal link selected. Follow the linked section or show its enclosing Markdown source."
-        : target
-          ? "Source block selected. This link is external, unsupported or unresolved and will not be opened."
-          : "Source block selected. Show enclosing source to select the original Markdown, not fragment offsets.";
+        : offered
+          ? "External link selected. Review its destination, then use the separate Open button."
+          : target
+            ? "Source block selected. This link is external, unsupported or unresolved and will not be opened."
+            : "Source block selected. Show enclosing source to select the original Markdown, not fragment offsets.";
     }).catch(error => {
       // Stale lookups may complete after a newer error, edit, scroll or restart.
       // Never publish that old result or a late error over the current UI.
@@ -214,6 +222,7 @@ export function createCanvasNavigationControls({
       disposed = true;
       clear();
       for (const remove of listeners) remove();
+      external?.dispose();
     },
   });
 }

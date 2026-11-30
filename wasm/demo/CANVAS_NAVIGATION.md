@@ -1,4 +1,4 @@
-# Canvas-to-source and internal-link navigation
+# Canvas-to-source and link navigation
 
 The live `flow-canvas.html` editor can inspect a native Canvas hit, select its
 original enclosing Markdown block, and follow an internal heading link. Click
@@ -20,11 +20,20 @@ guessed cell or phrase. Images can be inspected without text caret metadata.
 The link target is resolved by `FlowReadingDocument.locateFragment`, against
 engine-supplied heading IDs. The controller rechecks the destination before
 scrolling. There is no new slugger, second percent decoder, Markdown parser,
-location.hash write, external URL opening, clipboard write or resource fetch.
-Root-only, external-file, unsafe and missing targets remain inert. Source
+location.hash write, clipboard write or resource fetch.
+Root-only, relative-file, unsafe and missing targets remain inert. Source
 inspection still works for those links when the source envelope is available.
 
-Both actions leave the Markdown value unchanged. Source selection rechecks the
+Selecting an absolute HTTP(S), `mailto:` or `tel:` link shows its complete
+canonical destination and a separate **Open website**, **Open email app** or
+**Open phone app** button. Only that explicit action invokes the host opener,
+using `_blank` with `noopener,noreferrer`. The destination is text, never an
+`href` or auto-loaded resource. The action checks the same frame, snapshot,
+controller, painter and source before opening. Hosts opt in by supplying the
+optional `externalLink` controls and callback described in
+[READER.md](../READER.md); omitted bindings keep external links inert.
+
+All actions leave the Markdown value unchanged. Source selection rechecks the
 snapshot after focusing the textarea, since focus handlers can replace its
 content synchronously. Navigation is disabled without a successfully admitted
 semantic snapshot; a reading-limit failure does not disable Canvas or editing.
@@ -49,12 +58,13 @@ editing and the independent preview controller remain available.
 ## Checks and limitations
 
 ```sh
-node --test wasm/tests/flow_canvas_navigation.test.mjs
+node --test wasm/tests/external_link.test.mjs wasm/tests/flow_canvas_navigation.test.mjs wasm/tests/flow_reading_links.test.mjs
 python3 wasm/tests/run_flow_canvas_navigation.py --chromium /usr/bin/chromium
 ```
 
-The 21 Node regressions execute the production navigation controller with
-explicit DOM/native-hit/preview doubles. Ten Chromium checks execute the actual
+The Node regressions execute production navigation, destination admission,
+semantic reading and action ownership with explicit DOM/native-page/hit/preview
+doubles and an opener spy. The Chromium checks execute the actual
 live-page HTML, entrypoint and navigation module, using native buttons, mouse
 coordinates, keyboard activation, focus, textarea selection and scrolling.
 All browser network requests are blocked. The runner uses an in-memory document

@@ -22,9 +22,10 @@ const emit = (element, type, values = {}) => {
   element.dispatchEvent(event);
   return event;
 };
-function fixture() {
+function fixture({ external = false } = {}) {
   const canvas = new Element(), viewport = new Element(), sourceEditor = new Element();
   const sourceButton = new Element(), followButton = new Element(), status = new Element();
+  const panel = new Element(), destination = new Element(), openButton = new Element(), opened = [];
   // Native source envelope covers "正文", NOT the fragment-local UTF-16 999.
   const source = '# 😀\r\n\r\n正文\n\n## Destination';
   sourceEditor.value = source;
@@ -69,10 +70,13 @@ function fixture() {
   const controls = createCanvasNavigationControls({
     canvas, viewport, sourceEditor, sourceButton, followButton, status,
     getOwner: () => owner, onNavigate: value => navigated.push(value),
+    externalLink: external ? { panel, destination, button: openButton,
+      openWindow: (...args) => { opened.push(args); return null; } } : undefined,
   });
   const click = values => emit(canvas, 'click', { button: 0, clientX: 110, clientY: 70, ...values });
   return { canvas, viewport, sourceEditor, sourceButton, followButton, status, frame, state,
     controller, painter, controls, document, source, sourceRange, span, calls, navigated,
+    panel, destination, openButton, opened,
     click, sourceClick: () => emit(sourceButton, 'click'), followClick: () => emit(followButton, 'click'),
     setResponse(value) { response = value; }, get response() { return response; },
     replaceOwner(value) { owner = value; }, stale() { current = false; },
@@ -82,6 +86,63 @@ async function choose(f, values) {
   f.click(values);
   await f.controls.whenIdle();
 }
+
+test('Canvas web, email and phone selections need a second explicit host action', async () => {
+  for (const [target, href, label] of [
+    ['HTTPS://EXAMPLE.com/a b', 'https://example.com/a%20b', 'Open website'],
+    ['mailto:author@example.com', 'mailto:author@example.com', 'Open email app'],
+    ['tel:+15551234567', 'tel:+15551234567', 'Open phone app'],
+  ]) {
+    const f = fixture({ external: true });
+    f.response.linkTarget = target;
+    await choose(f);
+    assert.equal(f.panel.hidden, false); assert.equal(f.openButton.disabled, false);
+    assert.equal(f.destination.textContent, href); assert.equal(f.openButton.textContent, label);
+    assert.equal(f.followButton.disabled, true); assert.equal(f.sourceButton.disabled, false);
+    assert.deepEqual(f.opened, []); assert.deepEqual(f.navigated, []);
+    emit(f.openButton, 'keydown', { key: 'Enter' });
+    assert.deepEqual(f.opened, [], 'native click owns keyboard activation');
+    emit(f.openButton, 'click', { button: 0, detail: 0 });
+    assert.deepEqual(f.opened, [[href, '_blank', 'noopener,noreferrer']]);
+    f.sourceClick();
+    assert.equal(f.sourceEditor.selectionEnd, f.sourceRange.end);
+    assert.equal(f.sourceEditor.value, f.source);
+    f.controls.dispose();
+  }
+});
+test('Canvas external action rejects unsent source, foreign frames and revoked owners', async () => {
+  for (const revoke of [
+    f => { f.sourceEditor.value += ' unsent'; },
+    f => { f.state.frame = f.painter.frame = { ...f.frame }; },
+    f => f.replaceOwner({ controller: { ...f.controller }, painter: { ...f.painter } }),
+    f => f.stale(),
+    f => emit(f.sourceEditor, 'input'),
+    f => emit(f.sourceEditor, 'fmd-document-replaced'),
+    f => emit(f.viewport, 'scroll'),
+    f => f.controls.suspend(),
+    f => f.controls.dispose(),
+  ]) {
+    const f = fixture({ external: true });
+    f.response.linkTarget = 'https://example.com/current';
+    await choose(f); revoke(f);
+    emit(f.openButton, 'click');
+    assert.equal(f.opened.length, 0); assert.equal(f.openButton.disabled, true);
+    f.controls.dispose();
+  }
+});
+test('Canvas internal, unsafe and unresolved selections revoke a previously offered external action', async () => {
+  for (const target of ['#destination', '#missing', '../guide.md', '//example.com',
+    'javascript:alert(1)', 'data:text/plain,hello', 'file:///private', 'https://example.com/%0a']) {
+    const f = fixture({ external: true });
+    f.response.linkTarget = 'https://example.com'; await choose(f);
+    f.response.linkTarget = target; await choose(f);
+    assert.equal(f.panel.hidden, true); assert.equal(f.openButton.disabled, true);
+    emit(f.openButton, 'click'); f.followClick();
+    assert.equal(f.opened.length, 0); assert.equal(f.navigated.length, target === '#destination' ? 1 : 0);
+    assert.equal(f.sourceEditor.value, f.source);
+    f.controls.dispose();
+  }
+});
 
 test('CSS-scaled clicks use logical viewport coordinates, not DPR or scroll offsets', async () => {
   const f = fixture();

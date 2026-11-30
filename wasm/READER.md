@@ -124,8 +124,34 @@ Modified/middle clicks, repeated Enter, stale source/layout sessions, detached
 links and changed labels do not call the host. No keyboard handler is installed
 outside the link itself, and no browser navigation is implicit. Hosts own callback
 exceptions, async error handling, and authorization at the moment of the action.
-The existing demo does not opt into link navigation; its reader gains formatting
-and cross-style Copy without changing its navigation policy.
+The live demo follows engine-owned heading targets inside its current document.
+For an absolute HTTP(S), `mailto:` or `tel:` destination, selecting the link shows
+its complete canonical URL and a separate **Open website**, **Open email app** or
+**Open phone app** button. Selection never opens a URL or loads a resource. The
+button checks the exact displayed snapshot and current editor source again, then
+calls the host opener with `_blank` and `noopener,noreferrer`. Browser popup or
+external-application policies still apply. The original Markdown stays unchanged.
+
+`createReadingControls`, `createCanvasNavigationControls` and
+`createBookPreviewControls` accept an optional host-owned `externalLink` binding:
+
+```js
+externalLink: {
+  panel: document.querySelector("#external-link-panel"),
+  destination: document.querySelector("#external-link-destination"), // text only
+  button: document.querySelector("#external-link-open"), // native button
+  openWindow: (...args) => window.open(...args),
+}
+```
+
+Omitting this binding retains inert external links. The shared helper never uses
+an ambient opener, assigns `href`, resolves relative URLs or fetches a target.
+Its scheme and size checks reject unsafe schemes, control characters, malformed
+Unicode and encoded controls/backslashes. Source edits, document replacement,
+unavailable previews and disposal revoke the offered action; a new link must be
+selected after revocation. Internal navigation retains its existing resolver.
+Hosts own these controls and the opener callback, including their surrounding
+presentation and any additional navigation policy.
 
 ## Parser-owned lists and continuation blocks
 

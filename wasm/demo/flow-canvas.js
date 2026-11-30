@@ -44,6 +44,12 @@ const canvasNavigation = createCanvasNavigationControls({
   sourceButton: document.querySelector("#canvas-source"),
   followButton: document.querySelector("#canvas-follow"),
   status: link,
+  externalLink: {
+    panel: document.querySelector("#canvas-external"),
+    destination: document.querySelector("#canvas-external-target"),
+    button: document.querySelector("#canvas-external-open"),
+    openWindow: (...args) => window.open(...args),
+  },
   getOwner: () => ({ controller, painter }),
   onNavigate(location) {
     viewport.scrollTop = Math.max(0, location.bounds.y - 16);
@@ -90,6 +96,12 @@ function start() {
     outline: document.querySelector("#outline"),
     sourceButton: document.querySelector("#reading-source"),
     status: document.querySelector("#reading-status"),
+    externalLink: {
+      panel: document.querySelector("#reading-external"),
+      destination: document.querySelector("#reading-external-target"),
+      button: document.querySelector("#reading-external-open"),
+      openWindow: (...args) => window.open(...args),
+    },
     sourceEditor: source,
     getLocation: (index, snapshot) => controller.locateReading(index, snapshot, source.value),
     onNavigate: (location) => {

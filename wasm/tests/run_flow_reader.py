@@ -10,7 +10,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 sources = {name: (root / name).read_text() for name in [
     "flow_reading.mjs", "flow-reader.js", "flow_session.mjs", "demo/flow_preview_controller.mjs",
-    "demo/flow_reading_controls.mjs", "tests/flow_reading_fixtures.mjs", "tests/flow_reader.browser.mjs",
+    "demo/external_link.mjs", "demo/flow_reading_controls.mjs", "tests/flow_reading_fixtures.mjs", "tests/flow_reader.browser.mjs",
     "tests/flow_preview_reading.browser.mjs"
 ]}
 with sync_playwright() as playwright:
@@ -31,7 +31,8 @@ with sync_playwright() as playwright:
             module('flow-reader.js', {'./flow_reading.mjs': 'flow_reading.mjs'});
             module('flow_session.mjs');
             module('demo/flow_preview_controller.mjs', {'../flow_session.mjs': 'flow_session.mjs', '../flow_reading.mjs': 'flow_reading.mjs'});
-            module('demo/flow_reading_controls.mjs', {'../flow-reader.js': 'flow-reader.js'});
+            module('demo/external_link.mjs');
+            module('demo/flow_reading_controls.mjs', {'../flow-reader.js': 'flow-reader.js', './external_link.mjs': 'demo/external_link.mjs'});
             module('tests/flow_reading_fixtures.mjs');
             module('tests/flow_reader.browser.mjs', {'../flow-reader.js': 'flow-reader.js',
               './flow_reading_fixtures.mjs': 'tests/flow_reading_fixtures.mjs'});

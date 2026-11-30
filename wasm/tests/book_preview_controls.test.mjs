@@ -49,7 +49,7 @@ const output = (value = pages) => ({
   format: "book-preview",
   bytes: new TextEncoder().encode(JSON.stringify({ schema: "fmd-book-preview-v1", pages: value })),
 });
-function setup(t, { sourceHost = false } = {}) {
+function setup(t, { sourceHost = false, external = false } = {}) {
   const el = Object.fromEntries(required.map((id) => [id, new Element()]));
   const root = { querySelector: (query) => el[query.slice(1)], createElement: () => new Element() },
     host = new EventTarget();
@@ -99,12 +99,15 @@ function setup(t, { sourceHost = false } = {}) {
     },
   };
   let nonce = 0;
+  const opened = [];
   const view = createBookPreviewControls({
     root,
     controls,
     collection,
     worker,
     window: host,
+    externalLink: external ? { panel: el["preview-external"], destination: el["preview-external-target"],
+      button: el["preview-external-open"], openWindow: (...args) => { opened.push(args); return null; } } : undefined,
     crypto: {
       getRandomValues(bytes) {
         bytes.fill(++nonce);
@@ -146,6 +149,7 @@ function setup(t, { sourceHost = false } = {}) {
   };
   return {
     view,
+    opened,
     controls,
     collection,
     el,
@@ -176,6 +180,64 @@ async function built(h) {
   await pending;
   h.message({ kind: "ready" });
 }
+test("book external links remain in the sandbox until a separate explicit parent action", async (t) => {
+  const h = setup(t, { external: true }); await built(h);
+  const original = h.el["preview-frame"].srcdoc, source = structuredClone(h.files);
+  for (const [href, shown, label] of [
+    ["HTTPS://EXAMPLE.com/guide", "https://example.com/guide", "Open website"],
+    ["mailto:author@example.com", "mailto:author@example.com", "Open email app"],
+    ["tel:+15551234567", "tel:+15551234567", "Open phone app"],
+  ]) {
+    const count = h.opened.length;
+    h.message({ kind: "link", href });
+    assert.equal(h.el["preview-frame"].srcdoc, original);
+    assert.equal(h.el["preview-external"].hidden, false);
+    assert.equal(h.el["preview-external-target"].textContent, shown);
+    assert.equal(h.el["preview-external-open"].textContent, label);
+    assert.equal(h.opened.length, count);
+    h.el["preview-external-open"].click();
+    assert.deepEqual(h.opened.at(-1), [shown, "_blank", "noopener,noreferrer"]);
+  }
+  assert.deepEqual(h.files, source); assert.equal(h.jobs.length, 1);
+});
+test("book external actions belong to the current chapter and exact editor checkpoint", async (t) => {
+  for (const revoke of [
+    h => { h.el["chapter-source"].value = "unsent source"; },
+    h => { h.el["font-scale"].value = "unsent setting"; },
+    h => { h.controls.sourceBusy = true; },
+    h => h.changed(),
+    h => h.el["chapter-source"].dispatchEvent(new Event("compositionstart")),
+    h => h.el["preview-next"].click(),
+    h => h.el["preview-cancel"].click(),
+    h => h.view.suspend(),
+    h => h.view.dispose(),
+  ]) {
+    const h = setup(t, { external: true }); await built(h);
+    h.message({ kind: "link", href: "https://example.com" });
+    revoke(h); h.el["preview-external-open"].click();
+    assert.equal(h.opened.length, 0); assert.equal(h.el["preview-external-open"].disabled, true);
+  }
+});
+test("only the current opaque reader may offer a book link; unsafe replacements revoke it", async (t) => {
+  const h = setup(t, { external: true }); await built(h);
+  const previous = h.el["preview-frame"].srcdoc.match(/nonce="([a-f0-9]+)"/)[1];
+  for (const options of [{ origin: "https://example.com" }, { source: {} }, { channel: "f".repeat(32) }]) {
+    h.message({ kind: "link", href: "https://example.com" }, options);
+    assert.equal(h.el["preview-external"].hidden, true);
+  }
+  for (const href of ["//example.com", "javascript:alert(1)", "data:text/html,a", "file:///private",
+    "blob:https://example.com/id", "https://example.com/%0d", "unknown.html#chapter"]) {
+    h.message({ kind: "link", href: "https://example.com" });
+    h.message({ kind: "link", href }); h.el["preview-external-open"].click();
+    assert.equal(h.el["preview-external"].hidden, true); assert.equal(h.opened.length, 0);
+  }
+  h.message({ kind: "link", href: "https://example.com" });
+  h.message({ kind: "link", href: "two.html#two" });
+  assert.equal(h.el["preview-pages"].value, "1");
+  assert.equal(h.el["preview-external"].hidden, true);
+  h.message({ kind: "link", href: "https://example.com" }, { channel: previous });
+  h.el["preview-external-open"].click(); assert.equal(h.opened.length, 0);
+});
 test("explicit build routes all chapters/assets through preview format and uses an opaque sandbox", async (t) => {
   const h = setup(t);
   assert.equal(h.jobs.length, 0);

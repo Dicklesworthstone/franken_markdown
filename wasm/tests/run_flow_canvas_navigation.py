@@ -77,13 +77,15 @@ export class FlowCanvasRenderer {
 STUBS = {
     "/wasm/demo/flow_preview_controller.mjs": CONTROLLER,
     "/wasm/flow-canvas.js": PAINTER,
-    "/wasm/flow-assets.js": "export class FlowImageAssets {}",
+    "/wasm/flow-assets.js": "export class FlowImageAssets {} export const loadEmbeddedFlowImage = () => {};",
     "/wasm/flow-reader.js": "export const readFlowDocument = () => {};",
     "/wasm/flow-worker.js": "export const createWorkerFlowSession = () => {};",
     "/wasm/demo/flow-source.js": "// Unrelated source/persistence UI explicitly excluded.",
     "/wasm/demo/flow_export_controls.mjs": "export const createExportControls = () => ({update(){},dispose(){},invalidate(){}});",
+    "/wasm/demo/flow_pdf_verification_controls.mjs": "export const createPdfVerificationControls = () => ({update(){},dispose(){},invalidate(){}});",
     "/wasm/demo/flow_reading_controls.mjs": "export const createReadingControls = () => ({update(){},dispose(){}});",
-    "/wasm/demo/flow_render_settings.mjs": "export const createRenderSettingsControls = () => ({settings:{values:{},preview:{}},dispose(){},exportOptions(){return {}}});",
+    "/wasm/demo/flow_render_settings.mjs": "export const getRenderSettingsBinding = () => ({settings:{values:{},preview:{}},subscribe(){return ()=>{}},exportOptions(){return {}}}); export const pdfLayoutVerificationOptions = value => value;",
+    "/wasm/demo/flow_image_state.mjs": "export const getFlowImageState = () => ({current:{sources:{count:0},embedded:false},subscribe(){return ()=>{}},revoke(){},clearSelected(){}});",
     "/wasm/demo/local_image_sources.mjs": "export const createLocalImageSources = () => ({count:0}); export const createDirectoryImageControls = () => ({clear(){},dispose(){},suspend(){},resume(){}});",
 }
 
@@ -107,16 +109,24 @@ def main():
             page.set_content(html)
             modules = dict(STUBS)
             modules["/wasm/demo/flow_canvas_navigation.mjs"] = (ROOT / "wasm/demo/flow_canvas_navigation.mjs").read_text()
+            modules["/wasm/demo/external_link.mjs"] = (ROOT / "wasm/demo/external_link.mjs").read_text()
             entry = (ROOT / "wasm/demo/flow-canvas.js").read_text()
             page.evaluate(r"""async ({modules, entry}) => {
+                window.externalOpens = [];
+                window.open = (...args) => { window.externalOpens.push(args); return null; };
                 const urls = new Map();
-                for (const [path, source] of Object.entries(modules))
-                    urls.set(path, URL.createObjectURL(new Blob([source], {type:'text/javascript'})));
-                const linked = entry.replace(/(from\s+)["']([^"']+)["']/g, (match, prefix, specifier) => {
-                    const path = new URL(specifier, 'http://localhost/wasm/demo/flow-canvas.js').pathname;
-                    if (!urls.has(path)) throw new Error('unmapped module '+path);
-                    return prefix + JSON.stringify(urls.get(path));
+                const link = (source, owner) => source.replace(/(from\s+)["']([^"']+)["']/g, (match, prefix, specifier) => {
+                    const path = new URL(specifier, 'http://localhost'+owner).pathname;
+                    return prefix + JSON.stringify(module(path));
                 });
+                function module(path) {
+                    if (!urls.has(path)) {
+                        if (!Object.hasOwn(modules, path)) throw new Error('unmapped module '+path);
+                        urls.set(path, URL.createObjectURL(new Blob([link(modules[path], path)], {type:'text/javascript'})));
+                    }
+                    return urls.get(path);
+                }
+                const linked = link(entry, '/wasm/demo/flow-canvas.js');
                 const url = URL.createObjectURL(new Blob([linked], {type:'text/javascript'}));
                 try { await import(url); }
                 finally { URL.revokeObjectURL(url); for (const value of urls.values()) URL.revokeObjectURL(value); }
@@ -154,8 +164,20 @@ def main():
             inspect(page)
             assert page.locator('#canvas-follow').is_disabled()
             assert page.locator('script').count() == 2
-            assert 'external' in page.locator('#hit').inner_text()
-        check('external targets stay inert without DOM injection or requests', external)
+            assert page.locator('#canvas-external-target').inner_text() == 'https://example.com/%3Cscript%3E'
+            assert page.evaluate('externalOpens.length') == 0
+            page.locator('#canvas-external-open').focus(); page.keyboard.press('Enter')
+            assert page.evaluate('externalOpens') == [['https://example.com/%3Cscript%3E', '_blank', 'noopener,noreferrer']]
+            assert page.locator('#source').input_value() == page.evaluate('navHarness.source')
+        check('external targets show inert text then use one explicit keyboard host action', external)
+        def stale_external(page):
+            page.evaluate("navHarness.target='mailto:author@example.com'")
+            inspect(page)
+            page.evaluate("document.querySelector('#source').value += ' unsent'")
+            page.locator('#canvas-external-open').click()
+            assert page.evaluate('externalOpens.length') == 0
+            assert page.locator('#canvas-external').is_hidden()
+        check('unsent edits revoke an offered external action before host opening', stale_external)
         def modifiers(page):
             page.locator('#preview').click(position={"x": 30, "y": 25}, modifiers=['Control'])
             page.locator('#preview').click(position={"x": 30, "y": 25}, button='middle')

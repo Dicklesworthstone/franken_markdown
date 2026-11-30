@@ -20,19 +20,23 @@ function spyRender(callback) {
   FlowReaderView.prototype.renderAsync = function (...args) { return callback.call(this, original, ...args); };
   cleanups.push(() => { FlowReaderView.prototype.renderAsync = original; });
 }
-async function fixture() {
+async function fixture({ external = false } = {}) {
   const shell = document.createElement("section"); document.body.append(shell);
   const make = tag => { const el = document.createElement(tag); shell.append(el); return el; };
   const f = { shell, root: make("article"), panel: make("details"), query: make("input"),
     insensitive: make("input"), wholeWord: make("input"), previous: make("button"), next: make("button"),
     outline: make("select"), sourceButton: make("button"), status: make("p"), sourceEditor: make("textarea"),
-    source: "original source", desired: null, state: "ready", navigations: [] };
+    source: "original source", desired: null, state: "ready", navigations: [], opened: [],
+    externalPanel: make("p"), destination: make("bdi"), openButton: make("button") };
   f.sourceEditor.value = f.source;
   f.options = { ...f, getLocation(index, snapshot) {
     if (f.state !== "ready" || snapshot !== f.desired || f.sourceEditor.value !== f.source)
       throw new FlowReadingError("STALE_REVISION", "host preview does not match source");
     return { ...snapshot.locate(index), sourceRange: { start: 0, end: 8 } };
-  }, onNavigate: location => f.navigations.push(location) };
+  }, onNavigate: location => f.navigations.push(location), externalLink: external ? {
+    panel: f.externalPanel, destination: f.destination, button: f.openButton,
+    openWindow: (...args) => { f.opened.push(args); return null; },
+  } : undefined };
   f.controls = createReadingControls(f.options);
   f.ready = snapshot => { f.state = "ready"; f.desired = snapshot;
     f.controls.update({ status: "ready", document: snapshot }); };
@@ -44,6 +48,39 @@ async function fixture() {
   await f.controls.whenIdle(); f.initial = initial;
   return f;
 }
+
+await test("external semantic links show an inert destination before the explicit host action", async () => {
+  const f = await fixture({ external: true });
+  await f.replace([node("paragraph", "Visit", { inlineRuns: [{ startByte: 0, endByte: 5,
+    style: { bold: false, italic: false, code: false, strikethrough: false },
+    link: { target: "https://example.com/guide", activeTarget: "https://example.com/guide" } }] })]);
+  await f.controls.whenIdle();
+  const link = f.root.querySelector("a");
+  assert(!link.hasAttribute("href"));
+  link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+  assert(!f.externalPanel.hidden); equal(f.destination.textContent, "https://example.com/guide");
+  equal(f.opened, []); equal(f.navigations, []);
+  f.openButton.click();
+  equal(f.opened, [["https://example.com/guide", "_blank", "noopener,noreferrer"]]);
+  equal(f.sourceEditor.value, f.source);
+  f.sourceEditor.value += " unsent"; f.openButton.click(); equal(f.opened.length, 1);
+  assert(f.externalPanel.hidden && f.openButton.disabled);
+});
+
+await test("new snapshots and same-text source replacement retire semantic external choices", async () => {
+  const f = await fixture({ external: true });
+  await f.replace([node("paragraph", "Mail", { inlineRuns: [{ startByte: 0, endByte: 4,
+    style: { bold: false, italic: false, code: false, strikethrough: false },
+    link: { target: "mailto:author@example.com", activeTarget: "mailto:author@example.com" } }] })]);
+  await f.controls.whenIdle();
+  const old = f.root.querySelector("a"); old.click(); assert(!f.externalPanel.hidden);
+  f.sourceEditor.dispatchEvent(new Event("fmd-document-replaced"));
+  assert(f.externalPanel.hidden); f.openButton.click(); equal(f.opened, []);
+  await f.replace([node("heading", "Current", { level: 1, anchorId: "current" })]);
+  await f.controls.whenIdle(); old.click(); f.openButton.click(); equal(f.opened, []);
+  f.outline.value = "0"; f.outline.dispatchEvent(new Event("change"));
+  equal(f.navigations.length, 1); equal(f.sourceEditor.value, f.source);
+});
 
 await test("normal preview uses renderAsync, not the blocking compatibility path", async () => {
   let calls = 0; spyRender(function(original, ...args) { calls++; return original.apply(this, args); });

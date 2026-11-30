@@ -201,7 +201,8 @@ fn verification_reports_the_published_layout_warnings_and_page_count() {
 #[test]
 fn resource_budget_failure_is_not_mislabeled_as_infeasibility() {
     let opts = options(10_001.0);
-    let rendered = render_pdf_reported("A", &opts).unwrap();
+    const SOURCE: &str = "A  \nB  \nC";
+    let rendered = render_pdf_reported(SOURCE, &opts).unwrap();
     assert_eq!(
         rendered.pagination.page_breaks.fallback,
         Some(PdfPaginationFailure::Planner(
@@ -210,11 +211,15 @@ fn resource_budget_failure_is_not_mislabeled_as_infeasibility() {
     );
     assert_eq!(
         rendered.pagination.page_breaks.strategy,
-        PdfPaginationStrategy::Legacy
+        PdfPaginationStrategy::Greedy
     );
-    assert_eq!(painted_letters(&rendered.bytes), "A");
+    assert_eq!(painted_letters(&rendered.bytes), "ABC");
+    let mut local = opts.clone();
+    local.optimal_pagination = false;
+    let local_bytes = render_pdf(SOURCE, &local).unwrap();
+    assert_eq!(page_contents(&rendered.bytes), page_contents(&local_bytes));
     assert!(
-        render_warnings(&parse_markdown("A"), &opts)
+        render_warnings(&parse_markdown(SOURCE), &opts)
             .iter()
             .any(|warning| warning.code() == "pagination_budget_exceeded")
     );

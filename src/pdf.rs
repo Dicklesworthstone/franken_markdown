@@ -31781,7 +31781,18 @@ fn page_break_plan_and_report(
                     );
                 }
             }
-            let (plan, strategy) = if notes.is_some() {
+            // Once the bounded search exhausts its budget, use the normal local
+            // page filler instead of starting another document-wide search.
+            // Strict callers return this failure before emitting any pages.
+            let local_fallback = opts.strict_pagination
+                || notes.is_some()
+                || matches!(
+                    reason,
+                    PdfPaginationFailure::Planner(
+                        crate::pagination::height::HeightPaginationError::BudgetExceeded(_)
+                    )
+                );
+            let (plan, strategy) = if local_fallback {
                 (None, PdfPaginationStrategy::Greedy)
             } else {
                 (

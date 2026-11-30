@@ -12,7 +12,7 @@ use std::fmt;
 /// Page-boundary algorithm that produced the emitted PDF.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfPaginationStrategy {
-    /// Local page filling, also used when footnote-aware exact planning fails.
+    /// Local page filling, including exact-planner budget and footnote fallbacks.
     Greedy,
     /// The bounded, fixed-point planner satisfied its hard block constraints.
     ExactHeight,

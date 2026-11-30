@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Native Mermaid Gantt charts render calendar-day schedules with sections,
+  explicit dates, day/week durations, forward and multiple `after` dependencies,
+  `until` endpoints, task states and milestones. HTML, PDF, SVG, EPUB and Flow
+  share deterministic figures; unsupported calendars and malformed or cyclic
+  schedules retain the complete source instead of omitting tasks.
+
+- Mermaid flowchart subgraphs support local `TD`/`TB`, `BT`, `LR` and `RL`
+  directions, including nested groups. Groups crossed by external node edges
+  inherit their parent's direction, preserving complete boxes and edge routes.
+
+- Flow SVG previews support self-contained PNG, JPEG and GIF image data with
+  complete container validation and bounded expansion/decode costs. Animated
+  GIF previews freeze their first frame; exports preserve the original SVG
+  and embedded image bytes.
+
 - Native language-server hover previews show heading sections, reference-link
   destinations and footnote bodies from synchronized open buffers, including
   unsaved target edits. Previews reuse the selected grammar and navigation

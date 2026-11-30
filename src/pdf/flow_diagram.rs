@@ -198,7 +198,8 @@ fn generated_inventory(svg: &str) -> Result<Inventory, &'static str> {
     let preserve = svg.contains("class=\"fmd-diagram fmd-sequence\"")
         || svg.contains("class=\"fmd-diagram fmd-class\"")
         || svg.contains("class=\"fmd-diagram fmd-er\"")
-        || svg.contains("class=\"fmd-diagram fmd-timeline\"");
+        || svg.contains("class=\"fmd-diagram fmd-timeline\"")
+        || svg.contains("class=\"fmd-diagram fmd-gantt\"");
     while let Some(relative) = svg[position..].find('<') {
         let start = position + relative;
         let end = start + svg[start..].find('>').ok_or("incomplete diagram tag")?;
@@ -911,7 +912,7 @@ mod tests {
     #[test]
     fn unsupported_or_excessive_source_is_refused_as_a_complete_figure() {
         for source in [
-            "gantt\ntitle Schedule\nsection Rendering\nCompile :2026-01-01, 1d",
+            "gantt\ntitle Schedule\nexcludes weekends\nsection Rendering\nCompile :2026-01-01, 1d",
             "graph TD\nA-->B\nsubgraph hidden\ndirection SIDEWAYS\nC-->D\nend",
             "%%{init: {}}%%\ngraph TD\nA-->B",
         ] {

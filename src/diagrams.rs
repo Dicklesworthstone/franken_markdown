@@ -1,7 +1,8 @@
 //! Zero-dependency pure-Rust diagram compiler.
 //!
 //! Compiles Mermaid flowcharts, state, class, entity-relationship, and sequence
-//! diagrams, pie charts, timelines, and ASCII art into standalone SVG for the shared renderers.
+//! diagrams, pie charts, timelines, Gantt charts, and ASCII art into standalone
+//! SVG for the shared renderers.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -11,6 +12,7 @@ mod er;
 mod flowchart;
 mod flowchart_groups;
 mod flowchart_layers;
+mod gantt;
 mod pie;
 mod sequence;
 mod state;
@@ -41,6 +43,7 @@ pub fn is_diagram_code(code: &str, lang: &str) -> bool {
             | "sequence"
             | "pie"
             | "timeline"
+            | "gantt"
             | "ditaa"
     ) {
         return true;
@@ -58,6 +61,7 @@ pub fn is_diagram_code(code: &str, lang: &str) -> bool {
         || sequence::is_header(first_directive)
         || pie::is_header(first_directive)
         || timeline::is_header(first_directive)
+        || gantt::is_header(first_directive)
         || (first_directive.starts_with("+---") && trimmed.contains('|'))
 }
 
@@ -106,7 +110,9 @@ fn compile_diagram(code: &str, lang: &str) -> Option<RenderedDiagram> {
         .find(|line| !line.is_empty() && !line.starts_with("%%"))
         .unwrap_or("");
 
-    if lower_lang == "timeline" {
+    if lower_lang == "gantt" {
+        gantt::render(code).map(|svg| RenderedDiagram::figure(svg, "Gantt chart"))
+    } else if lower_lang == "timeline" {
         // Outer whitespace counts towards the timeline source bound.
         timeline::render(code).map(|svg| RenderedDiagram::figure(svg, "Timeline diagram"))
     } else if lower_lang == "state" {
@@ -137,6 +143,8 @@ fn compile_diagram(code: &str, lang: &str) -> Option<RenderedDiagram> {
         er::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Entity relationship diagram"))
     } else if timeline::is_header(first_directive) {
         timeline::render(code).map(|svg| RenderedDiagram::figure(svg, "Timeline diagram"))
+    } else if gantt::is_header(first_directive) {
+        gantt::render(code).map(|svg| RenderedDiagram::figure(svg, "Gantt chart"))
     } else if names_flowchart(first_directive) {
         render_flowchart(trimmed)
     } else {
@@ -1076,7 +1084,10 @@ fn decode_mermaid_label(source: &str, limit: usize) -> Option<String> {
                 body.strip_prefix('#')
             };
             if let Some(number) = numeric {
-                let codepoint = match number.strip_prefix('x').or_else(|| number.strip_prefix('X')) {
+                let codepoint = match number
+                    .strip_prefix('x')
+                    .or_else(|| number.strip_prefix('X'))
+                {
                     Some(hex) => u32::from_str_radix(hex, 16).ok()?,
                     None => number.parse().ok()?,
                 };

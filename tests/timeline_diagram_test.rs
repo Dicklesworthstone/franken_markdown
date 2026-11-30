@@ -478,7 +478,7 @@ fn explicit_fences_keep_their_grammar_and_nearby_headers_do_not_match() {
     assert!(render_diagram_svg("timeline\nP : E", "pie").is_none());
     assert!(!is_diagram_code("timelines\nP : E", ""));
     assert!(!is_diagram_code("timelineExtra\nP : E", ""));
-    assert!(render_diagram_svg("gantt\nsection Work\nTask :2026-01-01, 1d", "mermaid").is_none());
+    assert!(render_diagram_svg("gantt\nsection Work\nTask :2026-01-01, 1d", "timeline").is_none());
 }
 
 #[test]

@@ -89,7 +89,7 @@ fn valid_scalar(ch: char) -> bool {
 
 // Decode label text after separating periods/events. An encoded colon stays
 // text, and an encoded '<' is never reparsed as markup or a line break.
-fn label(source: &str) -> Option<String> {
+pub(super) fn label(source: &str) -> Option<String> {
     if source.is_empty() || source.len() > MAX_LABEL_BYTES {
         return None;
     }
@@ -264,7 +264,7 @@ fn parse(source: &str) -> Option<Timeline> {
     Some(timeline)
 }
 
-struct Text {
+pub(super) struct Text {
     lines: Vec<String>,
     size: f32,
     leading: f32,
@@ -280,7 +280,7 @@ fn width(text: &str, size: f32) -> f32 {
 }
 
 impl Text {
-    fn new(value: &str, size: f32, max_width: f32, budget: &mut usize) -> Option<Self> {
+    pub(super) fn new(value: &str, size: f32, max_width: f32, budget: &mut usize) -> Option<Self> {
         let mut lines = Vec::new();
         let mut append = |line: String| {
             if *budget == 0 {
@@ -360,11 +360,11 @@ impl Text {
         }
     }
 
-    fn height(&self) -> f32 {
+    pub(super) fn height(&self) -> f32 {
         self.lines.len() as f32 * self.leading
     }
 
-    fn draw(&self, out: &mut String, x: f32, y: f32, class: &str, anchor: &str) {
+    pub(super) fn draw(&self, out: &mut String, x: f32, y: f32, class: &str, anchor: &str) {
         for (index, line) in self.lines.iter().enumerate() {
             if line.is_empty() {
                 continue;

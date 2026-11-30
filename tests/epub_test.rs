@@ -11,6 +11,8 @@ mod epub_class_generics;
 mod epub_data_images;
 #[path = "epub/flowchart_subgraphs.rs"]
 mod epub_flowchart_subgraphs;
+#[path = "epub/gantt.rs"]
+mod epub_gantt;
 #[path = "epub/gif.rs"]
 mod epub_gif;
 #[path = "epub/metadata.rs"]

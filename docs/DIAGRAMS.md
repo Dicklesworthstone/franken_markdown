@@ -5,7 +5,7 @@ and EPUB. Rendering does not load Mermaid.js, execute scripts, or contact the
 network. Flowcharts (`graph`/`flowchart`), state diagrams
 (`stateDiagram`/`stateDiagram-v2`), class diagrams (`classDiagram`), entity-relationship
 diagrams (`erDiagram`), sequence diagrams (`sequenceDiagram`), pie charts, and
-timelines (`timeline`) are supported. Other diagram types retain their source as a
+timelines (`timeline`), and calendar-day Gantt charts (`gantt`) are supported. Other diagram types retain their source as a
 highlighted code block.
 
 ## Flowcharts
@@ -470,3 +470,78 @@ block as another diagram type.
 
 The supported grammar follows the [official Mermaid timeline syntax](https://mermaid.js.org/syntax/timeline.html),
 including the `LR` and `TD` directions documented in Mermaid 11.14 and later.
+
+## Gantt charts
+
+Calendar-day Gantt schedules render as native figures in HTML, PDF, SVG posters,
+single-document and book EPUBs, and measured Flow output. Use a `mermaid` or
+`gantt` code fence; the `gantt` header is required in either case.
+
+````markdown
+```mermaid
+gantt
+    title Release schedule
+    dateFormat YYYY-MM-DD
+    todayMarker off
+    section Preparation
+    Research :done, research, 2026-11-01, 3d
+    Design :active, design, after research, 1w
+    Review :crit, review, 2026-11-08, 4d
+    section Delivery
+    Qualify :qa, after design review, 2d
+    Release :milestone, after qa, 0d
+```
+````
+
+Dates use the Gregorian calendar and the exact `YYYY-MM-DD` form, with valid
+years from `0001` through `9999`. Durations are nonnegative integers followed
+by `d` (calendar days) or `w` (seven calendar days). Leap days are validated.
+Optional `dateFormat YYYY-MM-DD`, `axisFormat %Y-%m-%d` and `todayMarker off`
+directives must precede tasks. The chart never consults the clock; an omitted
+current-day marker stays absent, and a first task without an explicit or
+resolvable dependency start keeps the complete block as source.
+
+Each task is a label, a colon, and comma-separated metadata. After optional
+`done`, `active`, `crit` and `milestone` tags, these forms are supported:
+
+| Metadata | Meaning |
+| --- | --- |
+| `2026-11-01, 3d` | Start on the stated date and finish three days later. |
+| `2026-11-01, 2026-11-04` | Use explicit start and end dates. |
+| `research, 2026-11-01, 3d` | Also give this task the unique ID `research`. |
+| `after research, 1w` | Start when the named task finishes. |
+| `after research design, 2d` | Start at the latest end of all named tasks. |
+| `2026-11-01, until release` | Finish at the named task's start. |
+| `2d` | Start at the preceding source task's end. |
+
+IDs contain ASCII letters, digits, underscores or hyphens, with at most 128
+bytes. Forward references are supported. Starts and ends are resolved
+independently, so `until` can use an authored start before that task's end is
+known. Missing IDs, duplicate IDs, unresolved endpoint cycles and invalid date
+intervals refuse the entire figure. Rows retain source order, including across
+sections; dependencies determine dates rather than reorder tasks. Dependency
+arrows are not drawn.
+
+Every status appears as visible text and in the SVG description, including
+combined states. Bar colors reinforce done, active and critical states.
+Milestones use diamonds at the midpoint of their stated interval; `0d` places
+one on an exact date. Other tasks require a strictly positive interval. The
+date axis is linear and labels each task's exact resolved start and end.
+
+Labels support safe entities and `<br>` line breaks using the same bounded,
+cluster-aware wrapping as timelines. All text remains plain text. Long labels
+grow their row instead of being truncated. The complete original schedule
+remains the single selectable source transcript in Flow.
+
+The bounded subset allows 128 tasks, 32 named sections, 512 explicit dependency
+references, 64 KiB of source, 1,024 characters per label, and 2,048 wrapped text
+lines in total. Durations and the full displayed span are limited to 36,600
+days. The shared SVG canvas limits also apply. Any exceeded limit retains the
+entire source block.
+
+Sub-day or fractional durations, alternative date/axis formats, calendar
+exclusions, custom weekend definitions, vertical markers, custom styles,
+interactions, frontmatter and initialization directives are outside this
+subset. Unsupported syntax is preserved as highlighted code; dates are never
+silently approximated. The task grammar follows the
+[official Mermaid Gantt syntax](https://mermaid.js.org/syntax/gantt.html).

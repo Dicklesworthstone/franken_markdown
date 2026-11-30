@@ -52,9 +52,8 @@ const ER: &str = concat!(
     "ORDER {\n  int id PK\n  int customer_id FK\n}\n",
     "CUSTOMER ||..o{ ORDER : \"places & tracks\"\n",
 );
-// Keep the unsupported-dialect control when class diagrams become native figures.
-const UNSUPPORTED: &str =
-    "gantt\ntitle Publication schedule\nsection Rendering\nCompile :2026-01-01, 1d\n";
+// Calendar exclusions remain outside the native Gantt grammar.
+const UNSUPPORTED: &str = "gantt\ntitle Publication schedule\nexcludes weekends\nsection Rendering\nCompile :2026-01-01, 1d\n";
 const ASCII: &str = "+--------+\n| source |\n+--------+\n";
 
 fn options(width: f32) -> FlowLayoutOptions {

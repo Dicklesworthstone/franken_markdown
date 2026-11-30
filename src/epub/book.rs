@@ -6,9 +6,9 @@ use franken_markdown::{Book, HtmlOptions, PdfImageAsset, RenderError, Result};
 
 use super::{
     Block, CONTAINER_XML, DCTERMS_MODIFIED, MIMETYPE, NavHeading, ZipWriter, chapter_xhtml,
-    collect_headings, embedded_fonts, escape_xml_attr, escape_xml_text, extract_main_body, fnv1a64,
-    heading_links::HeadingLinks, html_fragment_to_xhtml, push_nav_headings, resources, theme,
-    validate_xml_characters,
+    embedded_fonts, escape_xml_attr, escape_xml_text, extract_main_body, fnv1a64,
+    heading_links::HeadingLinks, html_fragment_to_xhtml, push_nav_headings, reader_headings,
+    resources, theme, validate_xml_characters,
 };
 
 #[path = "book_images.rs"]
@@ -53,8 +53,10 @@ struct PreparedBook {
 /// Unavailable images retain visible alternative text and original source
 /// metadata rather than references to resources absent from the container.
 ///
-/// `opts.title` and `opts.lang` describe the book. Chapter titles and language
-/// overrides come from the book model. `opts.custom_css` replaces the default
+/// Publication title, author, language and reader outline depth use explicit
+/// options, then first-chapter frontmatter. Each spine item keeps its own title
+/// and language override. The reader outline always links to every chapter,
+/// even if all its headings exceed the selected depth. `opts.custom_css` replaces the default
 /// EPUB stylesheet; otherwise chapters and navigation share `opts.theme`'s
 /// typography, spacing and appearance. Raw HTML is escaped regardless of the
 /// pass-through option.
@@ -138,14 +140,25 @@ fn prepare_book_with_budget(
     // each chapter's ordinary resource rewriting and bounded render.
     let heading_links = prepare_heading_links(book, MAX_BOOK_BYTES)?;
 
-    let title = opts.title.as_deref().unwrap_or("Book");
-    let lang = opts.lang.as_deref().unwrap_or("en");
-    let author = opts.author.as_deref().or_else(|| {
-        book.chapters
-            .first()
-            .and_then(|chapter| chapter.frontmatter.as_ref())
-            .and_then(|frontmatter| frontmatter.author.as_deref())
-    });
+    let first = book
+        .chapters
+        .first()
+        .and_then(|chapter| chapter.frontmatter.as_ref());
+    let title = opts
+        .title
+        .as_deref()
+        .or_else(|| first.and_then(|fm| fm.title.as_deref()))
+        .unwrap_or("Book");
+    let lang = opts
+        .lang
+        .as_deref()
+        .or_else(|| first.and_then(|fm| fm.lang.as_deref()))
+        .unwrap_or("en");
+    let author = opts
+        .author
+        .as_deref()
+        .or_else(|| first.and_then(|fm| fm.author.as_deref()));
+    let toc_depth = opts.toc_depth.or_else(|| first.and_then(|fm| fm.toc_depth));
     let css = theme::stylesheet(opts);
     repertoire.add(title)?;
     repertoire.add(&css)?;
@@ -168,6 +181,8 @@ fn prepare_book_with_budget(
     let mut html_opts = opts.clone();
     html_opts.custom_css = Some(String::new());
     html_opts.allow_raw_html = false;
+    html_opts.toc_depth = toc_depth;
+    let mut filtered_outline = false;
     for (index, source) in book.chapters.iter().enumerate() {
         let mut doc = source.doc.clone();
         rewrite_blocks(
@@ -187,7 +202,8 @@ fn prepare_book_with_budget(
         html_opts.lang = Some(chapter_lang.to_string());
         let profiled = franken_markdown::apply_profile(&doc, opts.profile);
         let lowered = franken_markdown::safe_html::lower(&profiled);
-        let headings = collect_headings(&lowered.blocks);
+        let (headings, filtered) = reader_headings(&lowered.blocks, toc_depth);
+        filtered_outline |= filtered;
         let (page, has_notes) = franken_markdown::html::render_for_epub(&lowered, &html_opts);
         drop(lowered);
         // Bound one transient render as before, but do not charge its base64
@@ -250,8 +266,12 @@ fn prepare_book_with_budget(
         fonts.link(&mut chapter.xhtml, opts.custom_css.is_some())?;
         validate_xml_characters(&chapter.xhtml, &chapter.file)?;
     }
-    let mut opf = package(title, lang, author, &identity.finish(), &chapters);
     let mut nav = navigation(title, lang, &chapters);
+    if filtered_outline {
+        identity.part("epub-reader-outline-v1");
+        identity.part(&nav);
+    }
+    let mut opf = package(title, lang, author, &identity.finish(), &chapters);
     fonts.manifest(&mut opf)?;
     fonts.link(&mut nav, opts.custom_css.is_some())?;
     validate_xml_characters(&opf, "content.opf")?;

@@ -430,3 +430,96 @@ fn inferred_titles_preserve_document_book_and_explicit_metadata_precedence() {
     let nested = render_epub(&book.chapters[2].doc, &HtmlOptions::default()).unwrap();
     assert!(entry_text(&nested, "OEBPS/content.opf").contains("<dc:title>Document</dc:title>"));
 }
+
+#[test]
+fn reader_outline_depth_filters_headings_in_both_formats_without_removing_targets() {
+    let source = "# Start\n\n### Details\n\n## Read on\n\n[Details](#details)\n";
+    let book = build_book(&[
+        BookInput {
+            path: "intro.md".into(),
+            source: source.into(),
+        },
+        BookInput {
+            path: "appendix.md".into(),
+            source: "##### Fine print\n".into(),
+        },
+    ])
+    .unwrap();
+    let doc = parse_markdown(source);
+    for single in [true, false] {
+        let export = |depth| {
+            let options = HtmlOptions {
+                toc_depth: depth,
+                ..HtmlOptions::default()
+            };
+            if single {
+                render_epub(&doc, &options)
+            } else {
+                franken_markdown::epub::render_book_epub(&book, &options)
+            }
+            .unwrap()
+        };
+        let full = export(None);
+        let concise = export(Some(2));
+        let nav = entry_text(&concise, "OEBPS/nav.xhtml");
+        assert_well_formed_xml(&nav);
+        assert!(nav.contains("chapter-1.xhtml#start"));
+        assert!(nav.contains("chapter-1.xhtml#read-on"));
+        assert!(!nav.contains("chapter-1.xhtml#details"), "{nav}");
+        assert!(entry_text(&full, "OEBPS/nav.xhtml").contains("chapter-1.xhtml#details"));
+        assert_ne!(identifier(&concise), identifier(&full));
+        assert_eq!(full, export(Some(6)));
+        let body = entry_text(&concise, "OEBPS/chapter-1.xhtml");
+        assert!(body.contains("id=\"details\"") && body.contains("href=\"#details\""));
+        if !single {
+            assert!(nav.contains("href=\"chapter-2.xhtml\""));
+            assert!(!nav.contains("chapter-2.xhtml#fine-print"));
+        }
+    }
+    let only_deep = render_epub(
+        &parse_markdown("#### Deep\n"),
+        &HtmlOptions {
+            toc_depth: Some(1),
+            ..HtmlOptions::default()
+        },
+    )
+    .unwrap();
+    let nav = entry_text(&only_deep, "OEBPS/nav.xhtml");
+    assert!(nav.contains("<li><a href=\"chapter-1.xhtml\">Deep</a></li>"));
+}
+
+#[test]
+fn first_chapter_metadata_describes_the_whole_book_and_explicit_options_override_it() {
+    let book = build_book(&[
+        BookInput { path: "intro.md".into(), source: "---\ntitle: Manuel & guide\nlang: fr\ntoc_depth: 1\n---\n# Introduction\n\n## Détails\n".into() },
+        BookInput { path: "read.md".into(), source: "# Lecture\n\n## Repères\n".into() },
+        BookInput { path: "afterword.md".into(), source: "---\nlang: de\n---\n# Nachwort\n".into() },
+    ]).unwrap();
+    let bytes = franken_markdown::epub::render_book_epub(&book, &HtmlOptions::default()).unwrap();
+    let opf = entry_text(&bytes, "OEBPS/content.opf");
+    let nav = entry_text(&bytes, "OEBPS/nav.xhtml");
+    assert!(opf.contains("<dc:title>Manuel &amp; guide</dc:title>"));
+    assert!(opf.contains("<dc:language>fr</dc:language>"));
+    assert!(nav.contains("xml:lang=\"fr\"") && nav.contains("<h1>Manuel &amp; guide</h1>"));
+    assert!(!nav.contains(">Détails</a>") && !nav.contains(">Repères</a>"));
+    assert!(entry_text(&bytes, "OEBPS/chapter-2.xhtml").contains("xml:lang=\"fr\""));
+    assert!(entry_text(&bytes, "OEBPS/chapter-3.xhtml").contains("xml:lang=\"de\""));
+
+    let bytes = franken_markdown::epub::render_book_epub(
+        &book,
+        &HtmlOptions {
+            title: Some("Collected".into()),
+            lang: Some("en-GB".into()),
+            toc_depth: Some(2),
+            ..HtmlOptions::default()
+        },
+    )
+    .unwrap();
+    let opf = entry_text(&bytes, "OEBPS/content.opf");
+    let nav = entry_text(&bytes, "OEBPS/nav.xhtml");
+    assert!(opf.contains("<dc:title>Collected</dc:title>"));
+    assert!(opf.contains("<dc:language>en-GB</dc:language>"));
+    assert!(nav.contains(">Détails</a>") && nav.contains(">Repères</a>"));
+    assert!(entry_text(&bytes, "OEBPS/chapter-1.xhtml").contains("xml:lang=\"fr\""));
+    assert!(entry_text(&bytes, "OEBPS/chapter-2.xhtml").contains("xml:lang=\"en-GB\""));
+}

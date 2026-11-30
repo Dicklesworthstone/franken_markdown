@@ -150,7 +150,8 @@ pub fn render_epub(doc: &Document, opts: &HtmlOptions) -> Result<Vec<u8>> {
         });
     }
     let (page, has_notes) = franken_markdown::html::render_for_epub(&lowered, &html_opts);
-    let mut nav = nav_xhtml(&title, &lang, &lowered);
+    let (headings, filtered) = reader_headings(&lowered.blocks, opts.toc_depth);
+    let mut nav = nav_xhtml(&title, &lang, &headings);
     drop(lowered);
     let body = extract_main_body(&page).ok_or_else(|| {
         RenderError::InvalidInput("epub: HTML renderer <main> wrapper not found".to_string())
@@ -170,6 +171,9 @@ pub fn render_epub(doc: &Document, opts: &HtmlOptions) -> Result<Vec<u8>> {
     // mistaken for the same edition by reading systems that cache identifiers.
     let mut identifier = content_identifier(&title, &lang, &chapter_body);
     identifier = content_identifier(&identifier, "epub-stylesheet-v1", &css);
+    if filtered {
+        identifier = content_identifier(&identifier, "epub-reader-outline-v1", &nav);
+    }
     if let Some(author) = &opts.author {
         identifier = content_identifier(&identifier, "epub-author-v1", author);
     }
@@ -436,8 +440,19 @@ fn chapter_xhtml(title: &str, lang: &str, body: &str, has_notes: bool) -> String
     s
 }
 
-fn nav_xhtml(title: &str, lang: &str, doc: &Document) -> String {
-    let headings = collect_headings(&doc.blocks);
+/// Assign IDs across the full document before selecting headings for the reader.
+/// A hidden heading can still own an ID or be the target of an authored link.
+fn reader_headings(blocks: &[Block], depth: Option<u8>) -> (Vec<NavHeading>, bool) {
+    let mut headings = collect_headings(blocks);
+    let total = headings.len();
+    if let Some(depth) = depth {
+        headings.retain(|heading| heading.level.clamp(1, 6) <= depth);
+    }
+    let filtered = headings.len() != total;
+    (headings, filtered)
+}
+
+fn nav_xhtml(title: &str, lang: &str, headings: &[NavHeading]) -> String {
     let mut s = String::new();
     s.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"");
     escape_xml_attr(lang, &mut s);
@@ -454,7 +469,7 @@ fn nav_xhtml(title: &str, lang: &str, doc: &Document) -> String {
         escape_xml_text(title, &mut s);
         s.push_str("</a></li>\n");
     } else {
-        push_nav_headings(&headings, "chapter-1.xhtml", &mut s);
+        push_nav_headings(headings, "chapter-1.xhtml", &mut s);
     }
     s.push_str("</ol>\n</nav>\n</body>\n</html>\n");
     s
@@ -662,7 +677,7 @@ mod tests {
         let doc = franken_markdown::parse_markdown(
             "# One\n\n#### Four\n\n### Three\n\n## Two\n\n# Next\n",
         );
-        let nav = nav_xhtml("Outline", "en", &doc);
+        let nav = nav_xhtml("Outline", "en", &collect_headings(&doc.blocks));
         assert_eq!(nav.matches("<ol>").count(), 2);
         assert_eq!(nav.matches("<li ").count(), 5);
         assert!(nav.contains("#one\">One</a>\n<ol>\n"));

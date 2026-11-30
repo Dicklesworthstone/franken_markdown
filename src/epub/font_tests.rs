@@ -67,7 +67,7 @@ fn no_explicit_fonts_keeps_the_archive_font_free_with_themed_css() {
     );
     old.add_deflated(
         "OEBPS/nav.xhtml",
-        epub::nav_xhtml("Legacy", "en", &doc).as_bytes(),
+        epub::nav_xhtml("Legacy", "en", &epub::collect_headings(&doc.blocks)).as_bytes(),
     );
     old.add_deflated(
         "OEBPS/chapter-1.xhtml",
@@ -703,7 +703,11 @@ fn stylesheet_order_respects_custom_replacement_in_both_document_shells() {
     for custom in [false, true] {
         let mut chapter = epub::chapter_xhtml("Style", "en", "<p>Text</p>", false);
         result.link(&mut chapter, custom).unwrap();
-        let mut nav = epub::nav_xhtml("Style", "en", &parse_markdown("# Heading"));
+        let mut nav = epub::nav_xhtml(
+            "Style",
+            "en",
+            &epub::collect_headings(&parse_markdown("# Heading").blocks),
+        );
         result.link(&mut nav, custom).unwrap();
         for xhtml in [chapter, nav] {
             assert_eq!(xhtml.matches(FONT_LINK).count(), 1);
@@ -839,7 +843,7 @@ fn single_document_writes_actual_subsets_css_and_manifest_into_the_archive() {
     let mut chapter = epub::chapter_xhtml("Résumé", "en", &prepared.body, false);
     package.link(&mut chapter, false).unwrap();
     assert_payload(&entries, "OEBPS/chapter-1.xhtml", chapter.as_bytes());
-    let mut nav = epub::nav_xhtml("Résumé", "en", &doc);
+    let mut nav = epub::nav_xhtml("Résumé", "en", &epub::collect_headings(&doc.blocks));
     package.link(&mut nav, false).unwrap();
     assert_payload(&entries, "OEBPS/nav.xhtml", nav.as_bytes());
     assert_eq!(output, epub::render_epub(&doc, &opts).unwrap());

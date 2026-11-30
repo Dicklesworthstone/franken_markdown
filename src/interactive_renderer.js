@@ -763,10 +763,11 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     return indent ? cutLiteralIndent(text, column, indent).text : text;
   }
   function pushSourceLine(target, line, sourceLines, index, lazy = false, cut = 0) {
-    if (cut && !lazy) {
-      const view = literalViews.get(sourceLines)?.get(index);
-      if (view || sourceLines[index].includes('\t')) {
-        let text = view?.text ?? sourceLines[index], column = view?.column ?? 0;
+    const inherited = literalViews.get(sourceLines)?.get(index);
+    if (!lazy && (inherited || cut && sourceLines[index].includes('\t'))) {
+      let view = inherited;
+      if (cut) {
+        let text = inherited?.text ?? sourceLines[index], column = inherited?.column ?? 0;
         if (cut === 'quote') {
           // Consume the authored marker, then at most one padding column. Its
           // physical column matters when that padding is the start of a tab.
@@ -775,10 +776,11 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
           text = text.slice(prefix.end + 1);
           cut = 1;
         }
-        let views = literalViews.get(target);
-        if (!views) { allocate(); literalViews.set(target, views = new Map()); }
-        allocate(); views.set(target.length, cutLiteralIndent(text, column, cut));
+        view = cutLiteralIndent(text, column, cut);
       }
+      let views = literalViews.get(target);
+      if (!views) { allocate(); literalViews.set(target, views = new Map()); }
+      allocate(); views.set(target.length, view);
     }
     if (terminalEmptyLine.get(sourceLines) === index) {
       allocate(); terminalEmptyLine.set(target, target.length);
@@ -809,9 +811,20 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     allocate(2); literalViews.set(item, new Map([[0, view]]));
   }
+  function literalBlockSource(lines, start, end) {
+    const body = lines.slice(start, end), views = literalViews.get(lines);
+    if (views) {
+      for (let i = 0; i < body.length; i++) {
+        charge(); body[i] = views.get(start + i)?.text ?? body[i];
+      }
+    }
+    return body.join('\n');
+  }
   function paragraphSource(lines) {
     const padded = lazyPadding.get(lines);
+    const views = literalViews.get(lines);
     const text = lines.map((line, index) => {
+      line = views?.get(index)?.text ?? line;
       charge(line.length + 1);
       return index === 0 || padded?.has(index) ? line.replace(/^[ \t]+/, '') : line;
     }).join('\n');
@@ -2486,7 +2499,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         }
         // Keep delimiters, TeX escapes and blank lines visible. Only the native
         // engine typesets mathematics; fallback never reparses formula source.
-        push({kind: 'math', text: lines.slice(start, i).join('\n')}); continue;
+        push({kind: 'math', text: literalBlockSource(lines, start, i)}); continue;
       }
       if (!referenceContinuation && indentation(line).width >= 4) {
         const code = [];
@@ -2503,7 +2516,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
           let ended = htmlBlockEnded(htmlKind, line);
           while (i < lines.length && !ended) ended = htmlBlockEnded(htmlKind, lines[i++]);
         }
-        const text = lines.slice(start, i).join('\n');
+        const text = literalBlockSource(lines, start, i);
         // Promote only a complete parser-owned comment block. Inline HTML,
         // surrounding raw HTML, code, tables and mathematics remain opaque.
         push(extensions && /^ {0,3}<!-- pagebreak -->[ \t]*$/.test(text)

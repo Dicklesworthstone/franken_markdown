@@ -108,11 +108,28 @@ test('URI scheme boundaries distinguish literal atoms from ordinary Markdown sou
   }
 });
 
-test('native whitespace and control boundaries preserve literal URI identity', () => {
-  for (const gap of [' ', '\t', '\u0001', '\u001f', '\u007f', '\u0085', '\u00a0', '\u1680', '\u2003', '\u2028', '\u202f', '\u3000']) {
+test('URI controls and non-ASCII whitespace keep their distinct admission', () => {
+  for (const gap of [' ', '\t', '\u0001', '\u001f', '\u007f']) {
     const label = 'https://example.test/a' + gap + 'b';
     assert.equal(render('<' + label + '>'), '<p>&lt;' + escape(label) + '&gt;</p>\n',
       'boundary U+' + gap.charCodeAt(0).toString(16));
+  }
+  // CommonMark excludes ASCII controls and U+0020, not Unicode whitespace.
+  // Keep every formerly refused non-ASCII neighbor as an exact positive case.
+  for (const gap of ['\u00a0', '\u1680', '\u2003', '\u2028', '\u202f', '\u3000']) {
+    const label = 'https://example.test/a' + gap + 'b';
+    assert.equal(render('<' + label + '>'), '<p>' + anchor(label) + '</p>\n',
+      'literal U+' + gap.charCodeAt(0).toString(16));
+    assert.equal(render('[outer <' + label + '>](/wrong)'),
+      '<p>[outer ' + anchor(label) + '](/wrong)</p>\n');
+  }
+  // C1 controls are grammatical URI content but remain blocked by URL policy.
+  // Recognition still prevents an enclosing link from stealing their label.
+  for (const gap of ['\u0085', '\u009f']) {
+    const label = 'https://example.test/a' + gap + 'b';
+    assert.equal(render('<' + label + '>'), '<p>&lt;' + escape(label) + '&gt;</p>\n');
+    assert.equal(render('[outer <' + label + '>](/wrong)'),
+      '<p>[outer &lt;' + escape(label) + '&gt;](/wrong)</p>\n');
   }
   // U+FEFF is not Unicode White_Space: no parser or URL-trim step may drop it.
   for (const label of ['https://example.test/\ufeff', 'https://example.test/a\ufeffb']) {

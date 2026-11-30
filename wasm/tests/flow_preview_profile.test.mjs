@@ -25,7 +25,8 @@ async function directFactory(legacy = false) {
   const dir = await mkdtemp(join(tmpdir(), "fmd-preview-profile-"));
   await mkdir(join(dir, "pkg"));
   await Promise.all(["flow.js", "flow_session.mjs", "flow_asset_batch.mjs", "flow_export.mjs",
-    "flow_outlines.mjs", "pdf_page.mjs", "pdf_running.mjs", "render_typography.mjs"]
+    "flow_outlines.mjs", "flow_raster.mjs", "flow_svg.mjs",
+    "pdf_page.mjs", "pdf_running.mjs", "render_typography.mjs"]
     .map(file => copyFile(new URL(`../${file}`, import.meta.url), join(dir, file))));
   await writeFile(join(dir, "package.json"), '{"type":"module"}');
   await writeFile(join(dir, "franken_markdown.js"),

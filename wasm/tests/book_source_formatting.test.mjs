@@ -108,13 +108,19 @@ test("include-only source receives a complete multiline command and one undo", t
   h.history.undo(); assert.equal(h.editor.value, "one\ntwo");
 });
 
-test("source shortcuts use the same history and ignore composition", t => {
+test("source shortcuts use the same history and ignore composition", async t => {
   const h = setup(t), event = h.editor.emit("keydown", { key: "b", ctrlKey: true });
   assert(event.defaultPrevented); assert.equal(h.editor.value, "**café😀**"); assert.equal(h.history.state.undo, 1);
   h.editor.emit("compositionstart"); assert(h.buttons().every(button => button.disabled));
   assert.throws(() => h.formatting.execute("italic"), { code: "EDITOR_BUSY" });
   assert.equal(h.editor.emit("keydown", { key: "i", metaKey: true, isComposing: true }).defaultPrevented, false);
-  h.editor.emit("compositionend"); assert(h.buttons().every(button => !button.disabled));
+  h.editor.emit("compositionend"); assert(h.buttons().every(button => button.disabled));
+  assert.throws(() => h.formatting.execute("italic"), { code: "EDITOR_BUSY" });
+  assert.equal(h.history.state.undo, 1, "compositionend must not admit an edit in the same turn");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert(h.buttons().every(button => !button.disabled));
+  assert.equal(h.formatting.execute("italic"), true);
+  assert.equal(h.history.state.undo, 2);
 });
 
 test("cancelled beforeinput creates no source revision or phantom undo", t => {
@@ -151,11 +157,16 @@ test("pending import blocks formatting and re-enables it after admission", async
   release(); await pending; assert(h.buttons().every(button => !button.disabled));
 });
 
-test("empty book, readonly and path composition reject formatting", t => {
+test("empty book, readonly and path composition reject formatting", async t => {
   const h = setup(t); h.editor.readOnly = true;
   assert.throws(() => h.formatting.execute("bold"), { code: "EDITOR_BUSY" }); h.editor.readOnly = false;
   h.el("chapter-path").emit("compositionstart"); assert(h.buttons().every(button => button.disabled));
   assert.throws(() => h.formatting.execute("bold"), { code: "EDITOR_BUSY" }); h.el("chapter-path").emit("compositionend");
+  assert(h.buttons().every(button => button.disabled));
+  assert.throws(() => h.formatting.execute("bold"), { code: "EDITOR_BUSY" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert(h.buttons().every(button => !button.disabled));
+  assert.equal(h.formatting.execute("bold"), true);
   h.controls.applySourceTree([], h.controls.checkpoint()); assert(h.buttons().every(button => button.disabled));
   assert.throws(() => h.formatting.execute("bold"), { code: "EDITOR_BUSY" });
 });

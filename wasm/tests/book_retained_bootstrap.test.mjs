@@ -26,11 +26,13 @@ async function bootstrap(failPreview = false, failDiagnostics = false) {
     },
     normalizeBookProject: value => value,
     readBookProject: value => value,
+    readBookSourceFile: value => value,
     serializeBookProject: value => value,
   };
   for (const name of ["Controls", "FontControls", "InspectionControls", "LinkControls", "SourceDiagnosticsControls",
     "LibraryControls", "PdfControls", "PublicationControls", "PreviewControls", "SearchControls",
-    "ImageControls", "FileControls", "DirectoryControls", "EditionControls", "SourceHistoryControls", "SourceFormattingControls"]) {
+    "ImageControls", "FileControls", "DirectoryControls", "SourceFolderControls", "EditionControls",
+    "SourceHistoryControls", "SourceFormattingControls", "SourceRenameControls"]) {
     context[`createBook${name}`] = options => {
       if (name === "PreviewControls" && failPreview) throw Error("intentional startup failure");
       if (name === "SourceDiagnosticsControls" && failDiagnostics) throw Error("intentional diagnostic startup failure");
@@ -68,12 +70,14 @@ async function bootstrap(failPreview = false, failDiagnostics = false) {
 
 test("publisher opts only the isolated HTML preview into retention and preserves lifecycle ordering", async () => {
   const f = await bootstrap();
-  assert.equal(f.workers.length, 8);
+  assert.equal(f.workers.length, 9);
   const preview = f.instances.get("PreviewControls");
   assert.deepEqual(preview.options.worker.options, { maxOutputBytes: 64 * 1024 * 1024, retainPreview: true });
   assert.equal(f.workers.filter(worker => worker.options.retainPreview === true).length, 1);
   assert.notEqual(preview.options.worker, f.instances.get("PdfControls").options.worker);
-  assert.deepEqual(f.instances.get("SourceDiagnosticsControls").options.worker.options, { maxOutputBytes: 4 * 1024 * 1024 });
+  assert.deepEqual(f.instances.get("SourceDiagnosticsControls").options.worker.options, { maxOutputBytes: 6 * 1024 * 1024 });
+  assert.notEqual(preview.options.worker, f.instances.get("SourceRenameControls").options.worker);
+  assert.equal(typeof f.instances.get("SourceFolderControls").options.projectCodec.readBookSourceFile, "function");
   assert.notEqual(preview.options.worker, f.instances.get("Controls").options.worker);
   f.dispatch("pagehide", true); assert.equal(preview.suspended, 1);
   f.dispatch("pageshow", true); assert.equal(preview.resumed, 1);
@@ -83,7 +87,7 @@ test("publisher opts only the isolated HTML preview into retention and preserves
 
 test("failed preview startup disposes its owned client without preventing the publisher from loading", async () => {
   const f = await bootstrap(true);
-  assert.equal(f.workers.length, 8);
+  assert.equal(f.workers.length, 9);
   const previewWorker = f.workers.find(worker => worker.options.retainPreview === true);
   assert(previewWorker, "publisher must request retained previews");
   assert.equal(previewWorker.disposed, 1);
@@ -96,7 +100,7 @@ test("failed preview startup disposes its owned client without preventing the pu
 
 test("diagnostic startup failure releases its worker while keeping ordinary publishing usable", async () => {
   const f = await bootstrap(false, true);
-  assert.equal(f.workers.length, 8);
+  assert.equal(f.workers.length, 9);
   assert.equal(f.workers.at(-1).disposed, 1);
   assert.match(f.status.get("#parser-status").textContent, /unavailable/);
   assert(f.instances.has("Controls") && f.instances.has("PreviewControls") && f.instances.has("LinkControls"));

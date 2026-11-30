@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { File } from "node:buffer";
 import {
-  BOOK_PUBLICATION_FIELDS, createBookCollection, normalizeBookPublication, normalizeBookProject,
+  BOOK_PUBLICATION_FIELDS, BOOK_SOURCE_PROJECT_VERSION, createBookCollection, normalizeBookPublication, normalizeBookProject,
   serializeBookProject, readBookProject, readPortableBookProject, discardPortableBookProject,
 } from "../demo/book_collection.mjs";
 import { prepareBookInput } from "../book_session.mjs";
@@ -91,11 +91,16 @@ for (const schemaVersion of [1, 2, 3, 4]) test(`version ${schemaVersion} cannot 
     assert.throws(() => normalizeBookProject({schemaVersion, files: [], options}), code("INVALID_PROJECT"));
 });
 
-test("version 5 is admitted, future/invalid versions remain refused without changing an existing book", t => {
+test("archival and current schemas are admitted; future/invalid versions cannot change an existing book", t => {
   const book = collection(t); book.setPublication(policy(), book.revision);
   const before = book.project(), revision = book.revision;
   assert.deepEqual(normalizeBookProject(before), before);
-  for (const schemaVersion of [0, 8, 999, "5", null])
+  const current = { ...before, schemaVersion: BOOK_SOURCE_PROJECT_VERSION };
+  assert.deepEqual(normalizeBookProject(current), current);
+  const restored = createBookCollection(); t.after(() => restored.dispose());
+  restored.replaceProject(current);
+  assert.deepEqual(restored.project(), before, "the current schema restores archival policy and source");
+  for (const schemaVersion of [0, BOOK_SOURCE_PROJECT_VERSION + 1, 999, "5", null])
     assert.throws(() => book.replaceProject({...before, schemaVersion}), code("INVALID_PROJECT"));
   assert.equal(book.revision, revision); assert.deepEqual(book.project(), before);
   assert.throws(() => book.replaceProject({...before, options: {pdfAStrict: true}}), code("INVALID_OPTIONS"));

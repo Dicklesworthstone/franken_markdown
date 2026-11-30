@@ -7,6 +7,7 @@ import test from "node:test";
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 const demo = [
+  "book_source_merge.mjs",
   "flow-source.js",
   "flow_document.mjs",
   "flow_project.mjs",
@@ -66,6 +67,7 @@ test("source controls have a separate script and their import graph never reache
   await inspect("wasm/demo/flow-source.js");
   assert(visited.has("wasm/flow_session.mjs"));
   assert.deepEqual([...visited].sort(), [
+    "wasm/demo/book_source_merge.mjs",
     "wasm/demo/flow-source.js", "wasm/demo/flow_document.mjs",
     "wasm/demo/flow_draft_controls.mjs", "wasm/demo/flow_draft_session.mjs",
     "wasm/demo/flow_draft_store.mjs", "wasm/demo/flow_file_controls.mjs",

@@ -68,7 +68,7 @@ test("exports the applied source/frame without inventing input or extra worker c
   assert.equal(f.calls.length, 1);
   assert.deepEqual(f.calls[0], {
     format: "pdf",
-    options: { pageNumbers: true },
+    options: { pageNumbers: true, maxOutputBytes: 64 * 1024 * 1024, metadataEpochSeconds: 0 },
     expected: f.session.token,
   });
 });

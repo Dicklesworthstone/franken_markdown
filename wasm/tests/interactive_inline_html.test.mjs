@@ -135,7 +135,10 @@ test('multiline inline atoms retain ownership inside headings, lists, quotes and
     }
   }
   assert.equal(render('# before <!d [hidden](/hidden)> [visible](/visible)'),
-    '<h1 id="before-d-hiddenhidden-visible">before &lt;!d [hidden](/hidden)&gt; <a href="/visible">visible</a></h1>\n');
+    '<h1 id="before-visible">before &lt;!d [hidden](/hidden)&gt; <a href="/visible">visible</a></h1>\n');
+  assert.equal(render('# before <!d [hidden](/hidden)> [visible](/visible)\n\n[jump](#before-visible)'),
+    '<h1 id="before-visible">before &lt;!d [hidden](/hidden)&gt; <a href="/visible">visible</a></h1>\n'
+      + '<p><a href="#before-visible">jump</a></p>\n');
 });
 
 test('many valid HTML atoms consume bounded work and preserve surrounding links', () => {

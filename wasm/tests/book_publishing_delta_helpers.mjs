@@ -100,6 +100,8 @@ export async function publisher(t, config) {
   let source = await readFile(new URL("../demo/book_controls.mjs", import.meta.url), "utf8");
   source = source.replace('from "../book_worker.mjs"', `from "${new URL("../book_worker.mjs", import.meta.url)}"`)
     .replace('from "../pdf_page.mjs"', `from "${new URL("../pdf_page.mjs", import.meta.url)}"`)
+    .replace('from "../book_render_diagnostics.mjs"', `from "${new URL("../book_render_diagnostics.mjs", import.meta.url)}"`)
+    .replace('from "../book_pdf_verification.mjs"', `from "${new URL("../book_pdf_verification.mjs", import.meta.url)}"`)
     .replace('from "./book_source_search.mjs"', `from "${dataModule("export const bookEditorOffset=(_,n)=>n;")}"`)
     .replace('from "./book_collection.mjs"', `from "${dataModule(`const unavailable=()=>{throw Error('fixture import not provided')};
       export const createBookCollection=unavailable, readBookFiles=unavailable, readBookProject=unavailable,

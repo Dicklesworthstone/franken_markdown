@@ -48,9 +48,15 @@ test("folder snapshots bind document-relative paths and do not read unrelated fi
     assert.equal(assets.has(key), false, key);
 });
 
-test("SVG document admission does not extend the measured Flow raster grant", async () => {
+test("SVG directory grants preserve exact bytes without granting unrelated paths", async () => {
   const svg = file("root/drawing.svg", new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'));
-  assert.equal(createDirectoryImageSources([svg]).count, 0);
+  const flow = createDirectoryImageSources([svg]);
+  assert.equal(flow.count, 1);
+  const control = { signal: new AbortController().signal, maxBytes: 1024 };
+  assert.equal(new TextDecoder().decode(await flow.load({ url: "drawing.svg" }, control)),
+    '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  for (const url of ["../drawing.svg", "missing.svg", "https://example.test/drawing.svg"])
+    assert.equal(await flow.load({ url }, control), null, url);
   const selected = captureDocumentImageFiles([svg], { folder: true });
   assert.equal(selected.count, 1);
   assert.equal(new TextDecoder().decode((await selected.read())[0].bytes), '<svg xmlns="http://www.w3.org/2000/svg"/>');

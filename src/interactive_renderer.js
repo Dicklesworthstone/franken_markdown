@@ -753,10 +753,14 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     return {text: ' '.repeat(Math.max(0, column - stop)) + text.slice(end),
       column: Math.min(column, stop)};
   }
-  function literalCodeLine(lines, index, indent) {
+  function literalCodeLine(lines, index, indent, indentedBlock = false) {
     const view = literalViews.get(lines)?.get(index);
     const text = view?.text ?? lines[index];
-    return indent ? cutLiteralIndent(text, view?.column ?? 0, indent).text : text;
+    // Indented code is admitted by measuring its structural line from zero.
+    // If that line still has the original tabs (e.g. a plain quote), remove
+    // the same four columns. Expanded list padding needs its physical view.
+    const column = indentedBlock && text === lines[index] ? 0 : view?.column ?? 0;
+    return indent ? cutLiteralIndent(text, column, indent).text : text;
   }
   function pushSourceLine(target, line, sourceLines, index, lazy = false, cut = 0) {
     if (cut && !lazy) {
@@ -785,6 +789,25 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       allocate(); padded.add(target.length);
     }
     target.push(line);
+  }
+  // List classification expands a marker's padding in columns. Retain the
+  // physical view of a tabbed opening line, just as for later item lines.
+  function rememberItemStart(item, marker, checked, sourceLines, index) {
+    const parent = literalViews.get(sourceLines)?.get(index);
+    if (!parent && !sourceLines[index].includes('\t')) return;
+    const source = parent?.text ?? sourceLines[index], column = parent?.column ?? 0;
+    const indent = indentation(source, column);
+    const end = indent.end + marker.marker.length;
+    const afterMarker = column + indent.width + marker.marker.length;
+    let view = cutLiteralIndent(source.slice(end), afterMarker, marker.width - marker.indent - marker.marker.length);
+    if (checked !== null) {
+      const task = taskBody(view.text);
+      if (task.checked === null) return;
+      const afterCheckbox = view.column + 3;
+      const separator = view.text[3];
+      view = {text: task.text, column: afterCheckbox + (separator === '\t' ? 4 - afterCheckbox % 4 : separator === ' ' ? 1 : 0)};
+    }
+    allocate(2); literalViews.set(item, new Map([[0, view]]));
   }
   function paragraphSource(lines) {
     const padded = lazyPadding.get(lines);
@@ -1807,16 +1830,6 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     charge(remaining + 1);
     return ' '.repeat(remaining) + line.slice(indent.end);
   }
-  // Indented code removes four columns, preserving every later space/tab.
-  // Unlike container padding, its remaining indentation is literal code text.
-  function stripCodeIndent(line) {
-    let end = 0, column = 0;
-    while (column < 4 && (line[end] === ' ' || line[end] === '\t')) {
-      charge();
-      column += line[end++] === '\t' ? 4 - column % 4 : 1;
-    }
-    return line.slice(end);
-  }
   function stripQuote(line) {
     const marker = line.match(/^ {0,3}>/);
     if (!marker) return null;
@@ -2400,6 +2413,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       header = tableRowSource(line) ? line : null;
     }
     return {observe, canContinue, lazyLine, nestedListOwnsGapBefore,
+      indentedCodeOwnsGapBefore: line => !containers.length && kind === 'code' && indentation(line).width >= 4,
       literalBlank: () => (kind === 'fence' || kind === 'math' || kind === 'html' && htmlKind < 6)
         && !containers.some(container => container.kind === 'quote')};
   }
@@ -2476,7 +2490,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       }
       if (!referenceContinuation && indentation(line).width >= 4) {
         const code = [];
-        while (i < lines.length && (indentation(lines[i]).width >= 4 || blankLine(lines[i]))) code.push(stripCodeIndent(lines[i++]));
+        while (i < lines.length && (indentation(lines[i]).width >= 4 || blankLine(lines[i]))) code.push(literalCodeLine(lines, i++, 4, true));
         while (code.length && blankLine(code.at(-1))) code.pop();
         push({kind: 'code', lang: '', text: code.join('\n') + '\n'}); continue;
       }
@@ -2572,6 +2586,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
           const next = listMarker(lines[i]);
           if (!next || next.ordered !== marker.ordered || next.marker.at(-1) !== marker.marker.at(-1)) break;
           const body = taskBody(next.text), item = [body.text], tail = containerTail(depth);
+          rememberItemStart(item, next, body.checked, lines, i);
           i++; let blank = false;
           tail.observe(body.text);
           while (i < lines.length) {
@@ -2598,9 +2613,18 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
               // Only a gap between direct blocks/items loosens this list. A
               // child list owns gaps inside its items or between same-marker
               // siblings; a dedented block or changed marker belongs here.
-              blank ||= !continued || !tail.nestedListOwnsGapBefore(stripIndent(lines[j], next.width));
-              // Consume a blank run once; repeated suffix lookahead is quadratic.
-              while (i < j) { tail.observe(''); item.push(''); i++; }
+              if (continued) {
+                const inner = stripIndent(lines[j], next.width);
+                blank ||= !tail.nestedListOwnsGapBefore(inner) && !tail.indentedCodeOwnsGapBefore(inner);
+              } else blank = true;
+              // A run inside indented code owns its residual whitespace. Keep
+              // the same physical tab columns as any other item continuation.
+              tail.observe('');
+              while (i < j) {
+                const inner = stripIndent(lines[i], next.width);
+                pushSourceLine(item, inner, lines, i, false, next.width);
+                i++;
+              }
               continue;
             }
             if (indentation(lines[i]).width >= next.width) {

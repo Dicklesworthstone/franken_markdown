@@ -86,6 +86,9 @@ mod toc_convergence;
 mod verification_capture;
 
 #[cfg(test)]
+mod svg_intrinsic_tests;
+
+#[cfg(test)]
 mod text_positioning_tests;
 
 #[cfg(test)]
@@ -7915,13 +7918,25 @@ fn parse_svg_root_geometry(attrs: &[(String, String)]) -> Option<SvgRootGeometry
             h,
         })
     })?;
-    let viewport = SvgViewport {
-        w: width.unwrap_or(view_box.w),
-        h: height.unwrap_or(view_box.h),
+    // Percentages have no containing viewport in an image asset. As with a
+    // missing dimension, infer their intrinsic size from the viewBox aspect
+    // ratio and the other absolute dimension. Keep fractional vector sizes;
+    // only browser rasterization rounds its eventual pixel viewport.
+    let (w, h) = match (width, height) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (
+            w,
+            (f64::from(w) * f64::from(view_box.h) / f64::from(view_box.w)) as f32,
+        ),
+        (None, Some(h)) => (
+            (f64::from(h) * f64::from(view_box.w) / f64::from(view_box.h)) as f32,
+            h,
+        ),
+        (None, None) => (view_box.w, view_box.h),
     };
-    (viewport.w > 0.0 && viewport.h > 0.0).then_some(SvgRootGeometry {
+    (w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0).then_some(SvgRootGeometry {
         view_box,
-        viewport,
+        viewport: SvgViewport { w, h },
         preserve_aspect: parse_svg_preserve_aspect_ratio(svg_attr(attrs, "preserveaspectratio")),
     })
 }

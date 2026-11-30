@@ -19,7 +19,9 @@ const fixtureUrl = new URL("./tests/flow_authoring_profile_fixture.mjs", import.
 async function entrypoint(mode = "current") {
   const dir = await mkdtemp(join(tmpdir(), "fmd-flow-profile-"));
   await mkdir(join(dir, "pkg"));
-  for (const file of ["flow.js", "flow_session.mjs", "flow_asset_batch.mjs", "flow_export.mjs",
+  // The real export coordinator uses raster destination admission, whose
+  // module imports the bounded SVG admission profile. Keep that closure live.
+  for (const file of ["flow.js", "flow_session.mjs", "flow_asset_batch.mjs", "flow_export.mjs", "flow_raster.mjs", "flow_svg.mjs",
     "flow_outlines.mjs", "pdf_page.mjs", "pdf_running.mjs", "render_typography.mjs"])
     await copyFile(new URL(file, import.meta.url), join(dir, file));
   await writeFile(join(dir, "package.json"), '{"type":"module"}');

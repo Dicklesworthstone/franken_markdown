@@ -71,8 +71,10 @@ async function fixture({ items = [image(1, "heading.png"), image(2, "table.svg")
   const dir = await mkdtemp(join(tmpdir(), "fmd-flow-inventory-"));
   const cleanup = () => rm(dir, { recursive: true, force: true });
   await mkdir(join(dir, "pkg"));
+  // The real export coordinator uses raster destination admission, whose
+  // module imports the bounded SVG admission profile. Keep that closure live.
   for (const file of ["flow.js", "flow_session.mjs", "flow_asset_batch.mjs",
-    "flow_export.mjs", "flow_outlines.mjs", "pdf_page.mjs", "pdf_running.mjs",
+    "flow_export.mjs", "flow_raster.mjs", "flow_svg.mjs", "flow_outlines.mjs", "pdf_page.mjs", "pdf_running.mjs",
     "render_typography.mjs"])
     await copyFile(new URL(file, import.meta.url), join(dir, file));
   await writeFile(join(dir, "package.json"), '{"type":"module"}');

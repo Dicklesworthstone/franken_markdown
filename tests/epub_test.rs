@@ -1689,3 +1689,29 @@ fn standalone_multline_rows_survive_single_and_book_epub_mathml() {
         }
     }
 }
+
+#[test]
+fn bare_equation_rows_survive_html_and_single_and_book_epub_as_alignment_cells() {
+    let source = "$$\na&=b&c&=d\\\\\n&=e\\tag*{Case}\n$$\n";
+    let document = parse_markdown(source);
+    let options = HtmlOptions::default();
+    let book = franken_markdown::build_book(&[franken_markdown::BookInput {
+        path: "equations.md".into(),
+        source: source.into(),
+    }])
+    .unwrap();
+    let html = franken_markdown::render_html(source, &options).unwrap();
+    let single = epub::render_epub(&document, &options).unwrap();
+    let book = epub::render_book_epub(&book, &options).unwrap();
+    for markup in [
+        html,
+        entry_text(&single, "OEBPS/chapter-1.xhtml"),
+        entry_text(&book, "OEBPS/chapter-1.xhtml"),
+    ] {
+        assert_eq!(markup.matches("<mtr>").count(), 2);
+        assert_eq!(markup.matches("<mtd ").count(), 6);
+        assert!(markup.contains("class=\"fmd-equation-tag\""));
+        assert!(markup.contains("<mtext>Case</mtext>"));
+        assert!(!markup.contains("linebreak=\"newline\""));
+    }
+}

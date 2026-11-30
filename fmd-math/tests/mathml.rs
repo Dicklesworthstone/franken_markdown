@@ -606,3 +606,39 @@ fn to_mathml_with_capacity_is_byte_identical_across_hints() {
         "differential corpus shrank unexpectedly: {checked} shapes"
     );
 }
+
+#[test]
+fn bare_display_rows_keep_alignment_points_cell_scopes_and_authored_empty_cells() {
+    let source = r"a&=b&c&={\color{red}d}\\&=e\\x&&y&\\";
+    let node = parse(source).unwrap();
+    let xml = to_mathml(&node, true);
+    mathml_well_formed(&xml).unwrap();
+    assert_eq!(xml.matches("<mtr>").count(), 3, "{xml}");
+    let rows = xml
+        .split("<mtr>")
+        .skip(1)
+        .map(|s| s.split("</mtr>").next().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows.iter()
+            .map(|s| s.matches("<mtd ").count())
+            .collect::<Vec<_>>(),
+        [4, 2, 4]
+    );
+    assert!(rows[0].contains("mathcolor="));
+    assert!(!rows[1].contains("mathcolor="));
+    assert!(rows[1].contains("<mrow></mrow><mo>=</mo>"));
+    assert_eq!(xml.matches("text-align:right").count(), 5);
+    assert_eq!(xml.matches("text-align:left").count(), 5);
+    for ch in ['a', 'b', 'c', 'd', 'e', 'x', 'y'] {
+        assert!(xml.contains(&format!("<mi>{ch}</mi>")), "{xml}");
+    }
+    // A single-column run still has distinct authored rows in EPUB readers.
+    let rows_only = to_mathml(&parse(r"a\\b\\").unwrap(), true);
+    assert_eq!(rows_only.matches("<mtr>").count(), 2);
+    assert!(!rows_only.contains("linebreak="));
+    // Tabs inside nested environments never split the outer formula.
+    let nested = to_mathml(&parse(r"x+\begin{matrix}a&b\end{matrix}").unwrap(), true);
+    assert_eq!(nested.matches("<mtable").count(), 1);
+    assert!(!nested.contains("text-align:right"));
+}

@@ -50,6 +50,14 @@ pub fn to_mathml_with_capacity(node: &Node, display: bool, tex_len: usize) -> St
     w.open("math", &[("xmlns", MATHML_NS), ("display", display_val)]);
     let style = if display { Style::Display } else { Style::Text };
     match &node.kind {
+        NodeKind::List(items)
+            if display
+                && items
+                    .iter()
+                    .any(|n| matches!(n.kind, NodeKind::Linebreak | NodeKind::AlignTab)) =>
+        {
+            emit_bare_alignment(&mut w, items);
+        }
         NodeKind::List(items) => emit_run(&mut w, items, style, None, None),
         _ => emit_node(&mut w, node, style),
     }
@@ -1030,6 +1038,58 @@ fn emit_environment(
     } else {
         emit_table(w, rows, columnalign.as_deref(), style);
     }
+}
+
+/// The outer TeX display accepts alignment rows without an enclosing environment.
+/// Split only the root list. A nested grid or grouped declaration remains a
+/// single cell item, and each cell starts with fresh style and color scope.
+fn emit_bare_alignment(w: &mut Writer, items: &[Node]) {
+    let items = match items.split_last() {
+        Some((
+            Node {
+                kind: NodeKind::Linebreak,
+                ..
+            },
+            rest,
+        )) => rest,
+        _ => items,
+    };
+    w.open(
+        "mtable",
+        &[
+            ("displaystyle", "true"),
+            ("columnspacing", "0em"),
+            ("rowspacing", "0.3em"),
+            ("style", "border-spacing:0"),
+        ],
+    );
+    for row in items.split(|n| matches!(n.kind, NodeKind::Linebreak)) {
+        w.open("mtr", &[]);
+        // Missing trailing cells are implicit in MathML. Rectangularizing a
+        // wide row followed by many short ones would amplify sparse input.
+        for (column, cell) in row
+            .split(|n| matches!(n.kind, NodeKind::AlignTab))
+            .enumerate()
+        {
+            let (align, css) = match column {
+                0 => ("right", "text-align:right;padding:0.15em 0"),
+                n if n % 2 == 1 => ("left", "text-align:left;padding:0.15em 0"),
+                _ => ("right", "text-align:right;padding:0.15em 0 0.15em 1em"),
+            };
+            w.open("mtd", &[("columnalign", align), ("style", css)]);
+            w.open("mrow", &[]);
+            if column % 2 == 1 {
+                // An empty Ord before a leading relation preserves infix spacing.
+                w.open("mrow", &[]);
+                w.close("mrow");
+            }
+            emit_run(w, cell, Style::Display, None, None);
+            w.close("mrow");
+            w.close("mtd");
+        }
+        w.close("mtr");
+    }
+    w.close("mtable");
 }
 
 /// Keep the new zero-gap grids separate so existing environments retain their

@@ -2,7 +2,8 @@
 //!
 //! Text updates reuse the shared bounded expansion engine, compare the exact
 //! resulting chapter text, and reparse changed chapters. An unchanged chapter
-//! also refreshes when previously discarded optional target spellings need a
+//! also refreshes when it depends on a changed heading alias, or when
+//! previously discarded optional target spellings need a
 //! different aggregate allowance. Whole-source-set transactions additionally
 //! support chapter membership and reading-order changes.
 //! Rendering options and authorized image/font bytes survive every revision.
@@ -347,6 +348,7 @@ impl BookWorkspace {
         let mut link_metadata_units = 0usize;
         let mut parsed_destination_bytes = 0usize;
         let mut reparsed = Vec::new();
+        let mut changed_aliases = BTreeMap::new();
         for (index, (new, old)) in next.iter().zip(previous).enumerate() {
             let previous_sources = self
                 .renderer
@@ -365,6 +367,15 @@ impl BookWorkspace {
                     &self.renderer.book().chapters[index],
                     self.parse_profile,
                 );
+                if new.source != old.source {
+                    let changed = changed_heading_aliases(
+                        &self.renderer.book().chapters[index].doc,
+                        &chapter.doc,
+                    );
+                    if !changed.is_empty() {
+                        changed_aliases.insert(chapter.path.clone(), changed);
+                    }
+                }
                 replacements.push(Some(chapter));
                 diagnostics.push(report);
                 link_sources.push(sources);
@@ -373,6 +384,47 @@ impl BookWorkspace {
             if let Some(sources) = link_sources.last_mut() {
                 sources.admit_metadata(&mut link_metadata_units, &mut parsed_destination_bytes);
             }
+        }
+        // A retained link may already contain yesterday's canonical fragment.
+        // Once the target's compatibility aliases change, only its authored
+        // spelling can distinguish an alias from a link to the exact old ID.
+        if !changed_aliases.is_empty() {
+            let known: BTreeSet<_> = next.iter().map(|input| input.path.as_str()).collect();
+            for (index, (input, replacement)) in next.iter().zip(&mut replacements).enumerate() {
+                if replacement.is_some() {
+                    continue;
+                }
+                let sources = self
+                    .renderer
+                    .source_diagnostics()
+                    .link_sources()
+                    .chapter(index);
+                if sources.may_reference(|dest| {
+                    let Some((_, fragment)) = dest.trim().split_once('#') else {
+                        return false;
+                    };
+                    let Some((path, _)) =
+                        paths::chapter_destination(&input.path, dest, |path| known.contains(path))
+                    else {
+                        return false;
+                    };
+                    changed_aliases.get(&path).is_some_and(|aliases| {
+                        crate::anchors::decode_fragment(fragment)
+                            .is_some_and(|alias| aliases.contains(&alias))
+                    })
+                }) {
+                    *replacement = Some(
+                        parse_chapter(
+                            input,
+                            &self.renderer.book().chapters[index],
+                            self.parse_profile,
+                        )
+                        .0,
+                    );
+                    reparsed.push(index);
+                }
+            }
+            reparsed.sort_unstable();
         }
         // Admit the complete report before publishing either AST or source.
         // Refused diagnostics must leave the previous usable revision intact.
@@ -435,6 +487,20 @@ fn capture(inputs: &[BookInput]) -> Result<Vec<BookInput>> {
                 source: input.source.clone(),
             })
         })
+        .collect()
+}
+
+/// An exact canonical ID may be reassigned to a different heading. Remember
+/// which *authored* aliases lost or changed their former binding.
+fn changed_heading_aliases(before: &crate::Document, after: &crate::Document) -> BTreeSet<String> {
+    let old = crate::anchors::heading_aliases(before);
+    if old.entries().next().is_none() {
+        return BTreeSet::new();
+    }
+    let new = crate::anchors::heading_aliases(after);
+    old.entries()
+        .filter(|(alias, canonical)| new.resolve_alias(alias) != Some(*canonical))
+        .map(|(alias, _)| alias.to_owned())
         .collect()
 }
 

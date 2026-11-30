@@ -396,3 +396,38 @@ fn stale_revision_rejects_changes_and_noops_without_touching_the_capture() {
         2
     );
 }
+
+#[test]
+fn target_edits_rebind_incoming_heading_aliases_from_their_authored_spelling() {
+    let mut roots = vec![
+        file(
+            "guide/start.md",
+            "[Old spelling](../notes?view=full#a%2D-b)\n\n<a href='../notes.md#a--b'>Also here</a>",
+        ),
+        file("notes.md", "## A — B\n\nIntended.\n"),
+        file("exact.md", "[Exact](notes.md#a-b)"),
+    ];
+    let mut workspace = BookWorkspace::new(&roots).unwrap();
+    for (source, reparsed) in [
+        (
+            "## A B\n\nUnrelated.\n\n## A — B\n\nIntended.\n",
+            vec![0, 1],
+        ),
+        (
+            "## A B\n\nContent edit.\n\n## A — B\n\nIntended.\n",
+            vec![1],
+        ),
+        ("## A B\n\nOnly the exact section remains.\n", vec![0, 1]),
+        ("## A — B\n\nRestored.\n", vec![1]),
+    ] {
+        roots[1].source = source.into();
+        let update = workspace.update_sources(&roots[1..2]).unwrap();
+        assert_eq!(update.reparsed_chapters, reparsed);
+        let fresh = BookRenderer::new(&roots).unwrap();
+        assert_book_eq(&workspace, &fresh);
+        assert_eq!(
+            workspace.render_epub().unwrap(),
+            fresh.render_epub().unwrap()
+        );
+    }
+}

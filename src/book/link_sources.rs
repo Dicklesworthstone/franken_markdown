@@ -196,6 +196,16 @@ impl ChapterLinkSources {
             })
     }
 
+    /// Test authored targets before canonicalization. An incomplete capture
+    /// cannot rule out a dependency, so callers must consult the source again.
+    pub(crate) fn may_reference(&self, mut matches: impl FnMut(&str) -> bool) -> bool {
+        self.reason.is_some()
+            || self
+                .parsed_destinations
+                .iter()
+                .any(|dest| dest.as_deref().is_none_or(&mut matches))
+    }
+
     fn location(&self, owner: usize, index: Option<usize>) -> LinkSourceLocation {
         let exact = index
             .and_then(|index| self.destinations.get(index))

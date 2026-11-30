@@ -93,9 +93,12 @@ and exhausted budgets return `RequestFailed`.
 
 Go to definition from reference uses keeps its existing target-navigation
 semantics; it resolves the destination rather than the label declaration.
-Reference-label completion and reference-label search/highlights are separate
-future work. [Footnote labels](LSP_FOOTNOTES.md) and
-[heading titles](LSP_HEADING_RENAME.md) retain their own rename providers.
+[Reference-label completion](LSP_LABEL_COMPLETION.md) offers document-local
+definitions. [Find All References and document highlights](LSP_REFERENCE_LABEL_SEARCH.md)
+use the same parser-owned label identity and exact selections as rename, with
+separate read/write highlights for uses and definitions. Distinct labels remain
+separate even when they share a destination. [Footnote labels](LSP_FOOTNOTES.md)
+and [heading titles](LSP_HEADING_RENAME.md) retain their own rename providers.
 
 ## Verification
 

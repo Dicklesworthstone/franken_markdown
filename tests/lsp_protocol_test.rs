@@ -14,6 +14,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 mod hover;
 #[path = "lsp_profiles/mod.rs"]
 mod profiles;
+#[path = "lsp_reference_usages/mod.rs"]
+mod reference_usages;
 
 #[test]
 fn real_document_links_open_unopened_targets_and_follow_buffer_synchronization() -> TestResult {

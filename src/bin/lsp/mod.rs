@@ -12,6 +12,7 @@ mod links;
 mod navigation;
 mod parser;
 mod reference_rename;
+mod reference_usages;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -391,6 +392,11 @@ impl Server {
             }
             if let Some(result) =
                 footnotes::request(self.parser, method, params, uri, buffer, &self.documents)?
+            {
+                return Ok(result);
+            }
+            if let Some(result) =
+                reference_usages::request(self.parser, method, params, uri, buffer)?
             {
                 return Ok(result);
             }

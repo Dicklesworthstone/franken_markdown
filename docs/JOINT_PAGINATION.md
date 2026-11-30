@@ -207,8 +207,9 @@ it does not enable timing instrumentation or alter the PDF.
 `page_breaks.strategy` is `ExactHeight`, `RelaxedHeight`, `Legacy`, or `Greedy`.
 `page_breaks.fallback` preserves the actual solver failure, including the named
 resource budget or infeasible block index. The legacy fallback uses soft
-widow/orphan/keep costs and guarantees progress. When page-foot notes need a
-fallback, the renderer uses the note-aware greedy pager because the legacy DP
+widow/orphan/keep costs and guarantees progress. If the exact planner exhausts
+its search budget, best-effort rendering uses local greedy pagination. When page-foot notes need
+a fallback, the renderer uses the note-aware greedy pager because the legacy DP
 cannot reserve footnote space. These fallbacks remain successful renders, but
 they do not establish the exact planner's hard guarantees.
 
@@ -219,16 +220,14 @@ code block, or child list in the same source container. The planner compares
 the chain of headings and introductions with the smallest legal first
 fragment of the subject. For a figure this is the whole figure. For a paragraph
 it includes the rows needed to satisfy widow and orphan rules. For a table it
-includes the header and any rows that must stay with it. The introductory
-chain and the first fragment must each fit an empty page independently, while
-their combined fixed-point height and note reservations exceed the full page.
-When the introductions alone exceed a page, the planner measures successive
-prefixes. If adding a complete introduction would overflow the prefix and each
-part fits independently, the planner admits a break before that introduction
-at a legal boundary and restarts measurement there. For the last fitting
-prefix, the same check uses the subject's first legal fragment. Each admitted
-keep becomes a finite, high-cost preference. Heading and introduction interiors, other keeps, explicit breaks,
-hard widow/orphan minima, baseline-grid heights and page-foot reservations
+includes the header and any rows that must stay with it.
+The planner groups adjacent introductions and the subject’s first legal
+fragment wherever an independent hard association forbids a break. Each
+group must fit on its own, including the note separator when it has a
+reservation. The planner packs consecutive groups until the next whole group
+would exceed a page. At that boundary, only the preceding introduction’s keep
+becomes a finite, high-cost preference. Heading and introduction interiors, other keeps,
+explicit breaks, hard widow/orphan minima, baseline-grid heights and page-foot reservations
 retain the original planner's rules. The artwork and font sizes are unchanged.
 
 Successful recovery reports `RelaxedHeight` (`relaxed_height` in JSON), retains

@@ -2,8 +2,8 @@
 //!
 //! The hard planner always runs first. Measure the chain of headings and short
 //! introductions, then the smallest legal first fragment of their subject.
-//! If the chain itself is too tall, restart it at complete introductions that
-//! would overflow an otherwise fitting prefix. At each admitted break both
+//! If the chain itself is too tall, partition it between complete groups of
+//! introductions after accounting for all protected internal boundaries. At each admitted break both
 //! parts fit separately. Only the preceding keep becomes a priced preference.
 //! One bounded replan covers all admitted boundaries. Strict requests and the
 //! continued-footnote allocator never enter this recovery path.
@@ -66,9 +66,38 @@ fn first_fragment_len(variant: &BlockVariant, policy: BlockPolicy) -> usize {
         .unwrap_or(total)
 }
 
-/// Starts of the final introducing blocks in independently impossible keeps.
-/// Fixed-point admission uses exactly the same variants as the production
-/// bridge, including final gaps, baseline-grid heights and page-foot reserves.
+/// Partition one measured chain at legal boundaries. Each unit includes every
+/// adjacent block joined by an independent hard association. Its index names
+/// the last block, whose own keep can be relaxed at the following boundary.
+fn relax_chain(
+    units: &[(usize, Measured)],
+    capacity: i64,
+    prefix: i64,
+    relaxed: &mut Vec<usize>,
+) -> Option<()> {
+    for &(_, unit) in units {
+        if unit.occupied(prefix)? > capacity {
+            // No allowed partition can fit this chain. Keep the hard failure.
+            return Some(());
+        }
+    }
+    let (&(mut last, mut packed), rest) = units.split_first()?;
+    for &(end, unit) in rest {
+        let combined = packed.add(unit)?;
+        if combined.occupied(prefix)? > capacity {
+            relaxed.push(last);
+            packed = unit;
+        } else {
+            packed = combined;
+        }
+        last = end;
+    }
+    Some(())
+}
+
+/// Fixed-point admission uses the production variants, including final gaps,
+/// baseline-grid heights and page-foot reserves. Each block is visited once;
+/// only the current chain of introductions is retained.
 fn boundaries(
     lines: &[Line],
     page: PageGeom,
@@ -78,58 +107,31 @@ fn boundaries(
     let capacity = i64::from(joint_pagination::options(page).page_capacity.milli_points());
     let prefix = i64::from(reservation_prefix.milli_points());
     let mut result = Vec::new();
-    let mut chain: Option<Measured> = None;
-    let mut last_intro = 0;
+    let mut units = Vec::<(usize, Measured)>::new();
     let mut start = 0;
     while start < lines.len() {
         let end = pdf_height_block_end(lines, start);
         let policy = joint_pagination::block_policy(lines, start);
-        if policy.break_before {
-            chain = None;
-        }
-        // Headings and short introductions are the only measured prose
-        // blocks kept both internally intact and bonded to their subject.
-        if matches!(
+        let introduces = matches!(
             lines[start].flow.kind,
             FlowKind::Heading | FlowKind::Paragraph
         ) && policy.keep_together
-            && policy.keep_with_next
-        {
+            && policy.keep_with_next;
+        if introduces || !units.is_empty() {
             let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
-            let measured = Measured::prefix(&variant, end - start)?;
-            let previous = chain.unwrap_or_default();
-            let combined = previous.add(measured)?;
-            if chain.is_some()
-                && combined.occupied(prefix)? > capacity
-                && previous.occupied(prefix)? <= capacity
-                && measured.occupied(prefix)? <= capacity
-                && !pdf_split_is_hard_forbidden(lines, start)
+            let measured = Measured::prefix(&variant, first_fragment_len(&variant, policy))?;
+            if pdf_split_is_hard_forbidden(lines, start)
+                && let Some((last, unit)) = units.last_mut()
             {
-                // Even on a fresh page this whole prefix is impossible. Keep
-                // the current title intact and bonded to its following subject.
-                result.push(last_intro);
-                chain = Some(measured);
+                *last = start;
+                *unit = unit.add(measured)?;
             } else {
-                chain = Some(combined);
+                units.push((start, measured));
             }
-            last_intro = start;
-        } else {
-            if !policy.break_before
-                // A label, definition term or hyphenated word may independently
-                // forbid this boundary; recovery cannot weaken it.
-                && !pdf_split_is_hard_forbidden(lines, start)
-                && let Some(intros) = chain
-                && intros.occupied(prefix)? <= capacity
-            {
-                let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
-                let subject = Measured::prefix(&variant, first_fragment_len(&variant, policy))?;
-                if subject.occupied(prefix)? <= capacity
-                    && intros.add(subject)?.occupied(prefix)? > capacity
-                {
-                    result.push(last_intro);
-                }
+            if !introduces || end == lines.len() || lines[end].page_break_before {
+                relax_chain(&units, capacity, prefix, &mut result)?;
+                units.clear();
             }
-            chain = None;
         }
         start = end;
     }
@@ -356,9 +358,11 @@ mod tests {
         headings[0].size = 101.0;
         cases.push(headings);
         let mut definition = fixture();
+        definition[0].flow.note_definition_keep_next = Some(true);
         definition[1].flow.note_definition_keep_next = Some(true);
         cases.push(definition);
         let mut hyphen = fixture();
+        hyphen[0].hyphenated = true;
         hyphen[1].hyphenated = true;
         cases.push(hyphen);
         let mut caption = fixture();
@@ -398,6 +402,32 @@ mod tests {
         assert!(recovered.ends[1] >= 3, "second title stays with its figure");
 
         lines[0].hyphenated = true;
+        assert!(plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).is_none());
+    }
+
+    #[test]
+    fn protected_heading_seam_moves_the_complete_group_to_the_next_page() {
+        let mut lines = vec![
+            line(FlowKind::Heading, 1, 50.0),
+            line(FlowKind::Heading, 2, 25.0),
+            line(FlowKind::Heading, 3, 40.0),
+            line(FlowKind::Image, 4, 30.0),
+        ];
+        let page = page(100.0);
+        // A source-owned definition association forbids a break between
+        // the second and third titles even when the first page fills there.
+        lines[1].flow.note_definition_keep_next = Some(true);
+        assert!(exact_height_page_breaks(&lines, page).is_err());
+        assert_eq!(
+            boundaries(&lines, page, LayoutUnit::ZERO, |_| 0.0),
+            Some(vec![0])
+        );
+        let recovered = plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).unwrap();
+        assert_eq!(recovered.ends, [1, 4]);
+
+        // Without enough room for the indivisible pair, relaxing a different
+        // title's keep cannot recover a valid layout.
+        lines[2].size = 76.0;
         assert!(plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).is_none());
     }
 

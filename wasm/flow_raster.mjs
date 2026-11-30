@@ -47,6 +47,15 @@ export function loadEmbeddedFlowImage(request, context) {
       || typeof signal?.throwIfAborted !== "function")
     throw assetFailure("INVALID_OPTIONS", "an image byte limit and abort signal are required");
   signal.throwIfAborted();
+  const result = embeddedImageBytes(source, maxBytes);
+  signal.throwIfAborted();
+  return result;
+}
+
+// Both source-carried images and SVG's raster-only image elements use the same
+// strict, two-pass data-URL decoder. Callers bound the source before entry and
+// choose the allowed MIME/container policy; no resource is loaded here.
+function embeddedImageBytes(source, maxBytes) {
   const malformed = () => { throw assetFailure("INVALID_IMAGE", "malformed embedded image URL"); };
   // All supported headers are short; never repeatedly scan a candidate suffix.
   const comma = source.slice(0, 256).indexOf(",");
@@ -116,11 +125,56 @@ export function loadEmbeddedFlowImage(request, context) {
   // Validate and measure before allocating. Both passes visit every input unit
   // at most once; no unbounded decoded intermediate string is materialized.
   const size = walk(null);
-  signal.throwIfAborted();
   const result = new Uint8Array(size);
   walk(result);
-  signal.throwIfAborted();
   return result;
+}
+
+function containerInfo(bytes, view) {
+  if ([137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)) return png(bytes, view);
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpeg(bytes, view);
+  if ([71, 73, 70].every((v, i) => bytes[i] === v)) return gif(bytes, view);
+  return null;
+}
+
+function rasterPixels(info, limits) {
+  const pixels = info.width * info.height;
+  if (!info.width || !info.height || info.width > limits.maxDimension
+      || info.height > limits.maxDimension || !Number.isSafeInteger(pixels)
+      || pixels > limits.maxImagePixels) {
+    throw assetFailure("ASSET_PIXEL_LIMIT", "image exceeds the dimension or decoded-pixel limit");
+  }
+  return pixels;
+}
+
+function svgRasterImage(source, limits) {
+  // The header is deliberately narrower than the public source loader. SVG
+  // images cannot acquire nested SVG, an external URL or another decoder by
+  // claiming a raster MIME. The actual complete container must agree too.
+  const header = /^data:(image\/(?:png|jpeg|gif));base64,/i.exec(source);
+  if (!header) throw assetFailure("UNSUPPORTED_IMAGE", "SVG images require base64 PNG, JPEG or GIF data URLs");
+  const bytes = embeddedImageBytes(source, Math.min(limits.maxAssetBytes, 2 * 1024 * 1024));
+  const info = containerInfo(bytes, new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  if (!info || info.mime !== header[1].toLowerCase())
+    throw assetFailure("INVALID_IMAGE", "SVG image MIME does not match a supported raster container");
+  const pixels = rasterPixels(info, limits);
+  // Freeze nested animation just like a top-level GIF. The original SVG still
+  // carries the complete authored data URL for publication.
+  const end = info.firstFrameEnd ?? bytes.length;
+  const length = end + (info.firstFrameEnd === undefined ? 0 : 1);
+  const at = index => index < end ? bytes[index] : 0x3b;
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const chunks = [];
+  let chunk = "";
+  for (let i = 0; i < length; i += 3) {
+    const a = at(i), b = i + 1 < length ? at(i + 1) : 0, c = i + 2 < length ? at(i + 2) : 0;
+    chunk += alphabet[a >> 2] + alphabet[(a & 3) << 4 | b >> 4]
+      + (i + 1 < length ? alphabet[(b & 15) << 2 | c >> 6] : "=")
+      + (i + 2 < length ? alphabet[c & 63] : "=");
+    if (chunk.length >= 4096) { chunks.push(chunk); chunk = ""; }
+  }
+  chunks.push(chunk);
+  return { href: `data:${info.mime};base64,${chunks.join("")}`, pixels, bytes: length };
 }
 
 export function rasterInfo(bytes, limits) {
@@ -141,11 +195,8 @@ export function rasterInfo(bytes, limits) {
   if (!bytes.length || bytes.length > limits.maxAssetBytes) {
     throw assetFailure("ASSET_BYTE_LIMIT", "image exceeds the encoded-byte limit");
   }
-  let info;
-  if ([137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v)) info = png(bytes, view);
-  else if (bytes[0] === 0xff && bytes[1] === 0xd8) info = jpeg(bytes, view);
-  else if ([71, 73, 70].every((v, i) => bytes[i] === v)) info = gif(bytes, view);
-  else {
+  let info = containerInfo(bytes, view);
+  if (info === null) {
     // Never infer an SVG MIME from a filename. Decode only a plausible XML
     // prefix, with strict UTF-8 and a smaller bounded static SVG profile.
     if (![9, 10, 13, 32, 60, 239].includes(bytes[0])) {
@@ -158,21 +209,16 @@ export function rasterInfo(bytes, limits) {
     catch (cause) { throw new FlowAssetError("INVALID_IMAGE", "invalid SVG UTF-8", { cause }); }
     if (!source.trimStart().startsWith("<"))
       throw assetFailure("UNSUPPORTED_IMAGE", "unsupported image container");
-    info = parseStaticSvg(source, assetFailure);
+    info = parseStaticSvg(source, assetFailure, {
+      rasterImage: value => svgRasterImage(value, limits),
+      maxImagePixels: limits.maxImagePixels,
+    });
     if (info.previewByteLength > limits.maxAssetBytes)
       throw assetFailure("ASSET_BYTE_LIMIT", "SVG preview exceeds the encoded-byte limit");
   }
-  const pixels = info.width * info.height;
-  if (
-    !info.width ||
-    !info.height ||
-    info.width > limits.maxDimension ||
-    info.height > limits.maxDimension ||
-    !Number.isSafeInteger(pixels) ||
-    pixels > limits.maxImagePixels
-  ) {
-    throw assetFailure("ASSET_PIXEL_LIMIT", "image exceeds the dimension or decoded-pixel limit");
-  }
+  const pixels = rasterPixels(info, limits);
+  if (info.decodePixels !== undefined && info.decodePixels > limits.maxImagePixels)
+    throw assetFailure("ASSET_PIXEL_LIMIT", "SVG viewport and embedded rasters exceed the decoded-pixel limit");
   return Object.freeze({ ...info, pixels });
 }
 

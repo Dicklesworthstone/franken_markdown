@@ -378,17 +378,19 @@ export class FlowImageAssets {
       const encodedBytes = input.byteLength + (info.previewByteLength ?? 0);
       if (encodedBytes > this.#limits.maxInFlightBytes - this.#bytes)
         fail("ASSET_BYTE_LIMIT", "concurrent encoded-image budget exceeded");
-      if (info.pixels > this.#limits.maxRetainedPixels - this.#pixels)
+      const decodePixels = info.decodePixels ?? info.pixels;
+      if (decodePixels > this.#limits.maxRetainedPixels - this.#pixels)
         fail("ASSET_PIXEL_LIMIT", "aggregate decoded-image budget exceeded");
       bytes = encodedBytes;
-      pixels = info.pixels;
+      pixels = decodePixels;
       this.#bytes += bytes;
       this.#pixels += pixels;
       // Synchronous immutable snapshot of precisely this non-shared view. A
       // callback cannot mutate queued decode input after it returns its bytes.
       const blob = new Blob([input], { type: info.mime });
       input = null;
-      const { firstFrameEnd, preview: svgPreview, previewByteLength, ...decodeInfo } = info;
+      const { firstFrameEnd, preview: svgPreview, previewByteLength,
+        decodePixels: reservedDecodePixels, ...decodeInfo } = info;
       // Keep exact original SVG/GIF bytes for publication. Every decoder,
       // including a host callback, sees only the admitted static preview.
       // SVG's separate encoded preview is charged alongside the original;
@@ -412,6 +414,11 @@ export class FlowImageAssets {
       ) {
         fail("INVALID_IMAGE", "decoder returned inconsistent dimensions or no owned bitmap");
       }
+      // Embedded SVG rasters are temporary decode work. Once the decoder has
+      // physically returned an owned flat bitmap, retain only its viewport.
+      // Failure/abort paths keep the complete reservation until finally runs.
+      this.#pixels -= pixels - info.pixels;
+      pixels = info.pixels;
       await this.#enqueue(run, {
         result: {
           requestId: item.id,

@@ -24,8 +24,8 @@ export interface FlowImageLimits {
   maxAssets?: number; // 256 pending/attempted per source generation.
   maxAssetBytes?: number; // 8 MiB per image AND per retained-payload delivery group.
   maxInFlightBytes?: number; // 16 MiB, including separate canonical SVG preview bytes.
-  maxImagePixels?: number; // 16,777,216 per bitmap, checked BEFORE decoding.
-  maxRetainedPixels?: number; // 33,554,432 across reserved and retained bitmaps.
+  maxImagePixels?: number; // 16,777,216, including SVG's expanded embedded raster pixels, BEFORE decoding.
+  maxRetainedPixels?: number; // 33,554,432 across retained bitmaps and complete pending decode reservations.
   maxDimension?: number; // 8,192 per dimension, before and after orientation.
 }
 export interface FlowImageLoadContext {
@@ -78,6 +78,8 @@ export interface FlowImageOptions {
   /** Defaults to createImageBitmap, with a detached Image/object-URL fallback
    * for static SVG on browsers that require it. Only admitted PNG/JPEG, a GIF
    * first frame, or a canonical bounded static SVG reaches this callback.
+   * SVG may contain admitted PNG/JPEG and first-frame GIF data URLs; their
+   * complete expanded pixel cost is reserved until this callback settles.
    * Original SVG/GIF bytes are retained separately for export. Return an
    * exclusively owned CanvasImageSource with close(). No destination is fetched. */
   decode?: (

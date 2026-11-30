@@ -39,9 +39,11 @@ with sync_playwright() as playwright:
             module('flow_raster.mjs', {'./flow_svg.mjs': 'flow_svg.mjs'});
             module('flow-assets.js', {'./flow_raster.mjs': 'flow_raster.mjs'});
             module('tests/flow_image_fixtures.mjs');
-            for (const name of ['flow_session.mjs','pdf_page.mjs','pdf_running.mjs','render_typography.mjs','flow_reading.mjs']) module(name);
+            for (const name of ['pdf_page.mjs','pdf_running.mjs','render_typography.mjs','flow_reading.mjs']) module(name);
+            module('flow_session.mjs', {'./render_typography.mjs':'render_typography.mjs'});
             module('flow_export.mjs', {'./flow_session.mjs':'flow_session.mjs','./pdf_page.mjs':'pdf_page.mjs',
-              './pdf_running.mjs':'pdf_running.mjs','./render_typography.mjs':'render_typography.mjs'});
+              './pdf_running.mjs':'pdf_running.mjs','./render_typography.mjs':'render_typography.mjs',
+              './flow_raster.mjs':'flow_raster.mjs'});
             module('demo/flow_preview_export.mjs', {'../flow_session.mjs':'flow_session.mjs','../flow_export.mjs':'flow_export.mjs'});
             module('demo/flow_preview_controller.mjs', {'../flow_reading.mjs':'flow_reading.mjs','../flow_session.mjs':'flow_session.mjs',
               './flow_preview_export.mjs':'demo/flow_preview_export.mjs'});

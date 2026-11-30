@@ -207,7 +207,7 @@ Codec vulnerabilities are not sandboxed by JavaScript limits.
 Authorized SVG files can supply Flow preview pixels and original native export
 bytes through the same image request. Admission requires strict UTF-8 and a
 bounded static XML subset: shapes, paths, groups, text, local use references,
-gradients, clipping, masks and bounded local arrow markers. A missing root SVG namespace is supplied in the
+gradients, clipping, masks, embedded raster images and bounded local arrow markers. A missing root SVG namespace is supplied in the
 preview; an explicitly different namespace is refused. References must resolve
 to unique simple IDs inside this image. CSS presentation attributes and inline
 styles are supported only for the static presentation properties.
@@ -217,6 +217,22 @@ An explicit positive viewBox supplies missing or percentage root dimensions,
 preserving its aspect ratio when only one dimension is specified. Raster sizes
 round upward to whole CSS pixels. Only the canonical preview receives these
 normalized dimensions; retained publication bytes remain exactly as authorized.
+
+Self-contained `<image>` elements accept `data:image/png;base64,`,
+`data:image/jpeg;base64,` and `data:image/gif;base64,` URLs through `href` or a
+root-bound `xlink:href`. The declared MIME must match a complete supported
+container. These images use the same PNG/JPEG/GIF admission and dimension limits
+as standalone assets. Width and height must be positive explicit CSS lengths;
+x/y are optional. Unitless, px, pt, pc, mm, cm and in values are supported with a
+one-million CSS-pixel absolute bound. Percentage, auto and inherited image
+dimensions are refused. `preserveAspectRatio` supports `none` and the nine
+alignment choices with optional `meet` or `slice`.
+
+The canonical preview uses a strict base64 data URL. An embedded GIF contributes
+only its complete first frame and a trailer to that preview; native publication
+still receives the exact original SVG with the complete animation. Nested SVG,
+remote and file images, unsupported codecs and MIME/container mismatches are
+refused before the browser decoder runs.
 
 Arrow markers use local `<marker>` definitions with their original `viewBox`,
 `markerUnits`, dimensions, reference point and orientation. Set `marker-start`,
@@ -236,7 +252,7 @@ charge malformed suffixes before a browser might truncate them. Reused geometry
 and nested markers multiply those costs, and cycles remain invalid. Complex
 but valid drawings can be refused when this conservative bound is exhausted.
 
-This profile refuses external URLs, nested images, scripts, event handlers,
+This profile refuses external URLs, recursively embedded SVG, scripts, event handlers,
 foreign content, stylesheets, font downloads, animation, filters, patterns,
 namespace rebinding, xml:base, DTDs and custom entities. CSS escapes, comments
 and indirect functions such as var/calc/image-set are refused. Static local
@@ -246,12 +262,18 @@ Patterns remain excluded because their tile replication is not bounded here.
 SVG source and canonical preview each have a 2 MiB ceiling. The profile also
 admits at most 8192 nodes, 64 nesting/reference levels, 4096 local references,
 65536 expanded element nodes and 8 MiB of expanded text/attribute content.
-Repeated references charge their complete subtree content, including long text
-and path geometry. These structural limits complement the ordinary image pixel
+Repeated references charge their complete subtree content, including long text,
+path geometry and decoded raster payloads. Embedded raster pixels are charged
+at every possible use/marker placement, including definitions and mask/clip
+subtrees. Their expanded sum plus the outer bitmap must fit maxImagePixels.
+These structural limits complement the ordinary image pixel
 budgets; they are not a precise browser memory or rendering-time guarantee.
 
 The manager reserves both original SVG bytes and canonical preview bytes
-against maxInFlightBytes before invoking any decoder. A host decoder receives
+against maxInFlightBytes before invoking any decoder. It also reserves the
+complete expanded raster/viewport pixel cost against maxRetainedPixels until
+the decoder physically completes, including after cancellation. A successful
+flat bitmap retains only its own viewport pixels. A host decoder receives
 only the canonical preview and public dimension/MIME/signal context. With
 retainSourceBytes enabled, native delivery receives the unchanged original,
 including its source formatting and XML metadata. An unsupported SVG remains
@@ -267,7 +289,7 @@ scratch buffers. The host must limit its own I/O *before* returning bytes.
 
 ## Verification
 
-`node --test wasm/flow_assets.test.mjs wasm/flow_assets_batching.test.mjs wasm/flow_assets_reflow.test.mjs wasm/flow_raster.test.mjs wasm/flow_raster_cmyk.test.mjs wasm/flow_raster_gif.test.mjs wasm/flow_svg.test.mjs wasm/flow_svg_markers.test.mjs wasm/flow_assets_svg.test.mjs` exercises the
+`node --test wasm/flow_assets.test.mjs wasm/flow_assets_batching.test.mjs wasm/flow_assets_reflow.test.mjs wasm/flow_raster.test.mjs wasm/flow_raster_cmyk.test.mjs wasm/flow_raster_gif.test.mjs wasm/flow_svg.test.mjs wasm/flow_svg_markers.test.mjs wasm/flow_svg_images.test.mjs wasm/flow_assets_svg.test.mjs` exercises the
 production admission/ownership code with explicitly synthetic containers,
 bitmaps, and session doubles, including an asynchronous session. The CMYK/YCCK
 suite also uses the real baseline/progressive JPEG fixtures shared with PDF

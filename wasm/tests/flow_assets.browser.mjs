@@ -123,6 +123,66 @@ export async function run(colourJpegs, gifFixtures) {
           "SVG bitmap and pixel reservations released");
       } finally { assets.dispose(); }
     });
+    for (const mime of ["image/png", "image/jpeg"]) {
+      await test(`SVG embedded ${mime}: actual use/transformed pixels and exact retained source`, async () => {
+        const raster = await encoded(mime);
+        const href = `data:${mime};base64,${btoa(String.fromCharCode(...raster))}`;
+        const source = '<!-- retained embedded raster -->' +
+          '<svg width="24" height="12"><rect width="24" height="12" fill="white"/>' +
+          `<defs><image id="picture" width="8" height="4" href="${href}"/></defs>` +
+          '<use href="#picture" x="2" y="2"/>' +
+          `<g transform="translate(14 2)"><image width="8" height="8" preserveAspectRatio="none" href="${href}"/></g></svg>`;
+        const bytes = new TextEncoder().encode(source), session = new Session();
+        session.requests[0].url = "embedded.svg";
+        const assets = new FlowImageAssets(session, { load: () => bytes, retainSourceBytes: true });
+        try {
+          const report = await assets.loadPending();
+          assert(report.loaded === 1 && report.failed === 0, JSON.stringify(report));
+          const bitmap = assets.resolveImage({ ...descriptor, destination: "embedded.svg" }, session.token);
+          const canvas = new OffscreenCanvas(24, 12), context = canvas.getContext("2d");
+          context.drawImage(bitmap, 0, 0);
+          for (const [x, y, expected] of [[0, 0, [255, 255, 255]], [4, 3, [224, 32, 16]], [18, 8, [224, 32, 16]]]) {
+            const pixel = context.getImageData(x, y, 1, 1).data;
+            assert(pixel[3] === 255 && expected.every((byte, i) => Math.abs(pixel[i] - byte) <= (mime === "image/jpeg" ? 4 : 0)),
+              `${mime} embedded pixel at ${x},${y}: ${pixel}`);
+          }
+          const retained = session.writes[0].bytes;
+          assert(retained.length === bytes.length && retained.every((byte, index) => byte === bytes[index]),
+            "the complete authored SVG data URLs are retained");
+          assert(assets.stats.reservedPixels === 24 * 12 && assets.stats.retainedPixels === 24 * 12,
+            "temporary raster costs are released after physical bitmap completion");
+        } finally { assets.dispose(); }
+      });
+    }
+    await test("SVG embedded GIF: static first-frame pixels, transparency and original animation retention", async () => {
+      const raster = gifs.get("animated-colors");
+      const href = `data:image/gif;base64,${btoa(String.fromCharCode(...raster))}`;
+      const source = '<svg width="2" height="2"><rect width="2" height="2" fill="white"/>' +
+        `<image width="2" height="2" href="${href}"/></svg>`;
+      const bytes = new TextEncoder().encode(source), session = new Session();
+      let preview;
+      const assets = new FlowImageAssets(session, {
+        load: () => bytes, retainSourceBytes: true,
+        decode: async (blob, context) => { preview = await blob.text(); return decodeRaster(blob, context); },
+      });
+      try {
+        const report = await assets.loadPending();
+        assert(report.loaded === 1 && report.failed === 0, JSON.stringify(report));
+        const bitmap = assets.resolveImage(descriptor, session.token);
+        const canvas = new OffscreenCanvas(2, 2), context = canvas.getContext("2d");
+        context.drawImage(bitmap, 0, 0);
+        const expected = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255];
+        const pixels = context.getImageData(0, 0, 2, 2).data;
+        assert(expected.every((byte, i) => byte === pixels[i]), "embedded first-frame colors/transparency: " + pixels);
+        const nested = Uint8Array.from(atob(/href="data:image\/gif;base64,([^"]+)"/.exec(preview)[1]),
+          character => character.charCodeAt(0));
+        assert(nested.length < raster.length && nested.at(-1) === 0x3b,
+          "the canonical SVG contains a single-frame GIF");
+        const retained = session.writes[0].bytes;
+        assert(retained.length === bytes.length && retained.every((byte, index) => byte === bytes[index]),
+          "the original SVG keeps every animation frame for publication");
+      } finally { assets.dispose(); }
+    });
     await test("SVG active and external resources are refused before any browser decoder call", async () => {
       for (const body of [
         '<image href="https://example.test/remote.png"/>',

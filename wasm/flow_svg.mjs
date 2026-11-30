@@ -1,8 +1,9 @@
 // Static SVG admission, not a renderer. Marker references debit their complete
 // subtree for every possible vertex. Patterns and inherited marker properties
 // remain excluded; a reference DAG alone does not bound their multiplication.
-// The browser decodes a bounded canonical preview; callers retain the original
-// authorized bytes for export.
+// Embedded raster images use the caller's same container admission and debit
+// pixels through every reference. The browser decodes a bounded canonical
+// preview; callers retain the original authorized bytes for export.
 const NS = "http://www.w3.org/2000/svg";
 const XLINK = "http://www.w3.org/1999/xlink";
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -11,8 +12,9 @@ const MAX_DEPTH = 64;
 const MAX_REFERENCES = 4096;
 const MAX_EXPANDED_NODES = 65536;
 const MAX_EXPANDED_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_COORDINATE = 1000000;
 const elements = new Set(("svg g defs symbol use path rect circle ellipse line polyline polygon " +
-  "text tspan textPath linearGradient radialGradient stop clipPath mask marker title desc").split(" "));
+  "text tspan textPath linearGradient radialGradient stop clipPath mask marker image title desc").split(" "));
 const presentation = new Set(("fill fill-opacity fill-rule stroke stroke-width stroke-opacity " +
   "stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset opacity color " +
   "clip-path clip-rule mask font-family font-size font-style " +
@@ -27,7 +29,7 @@ const attributes = new Set(("id class x y x1 y1 x2 y2 cx cy r rx ry dx dy d poin
 const markerProperties = new Set(["marker-start", "marker-mid", "marker-end"]);
 const markerShapes = new Set(["path", "line", "polyline", "polygon"]);
 const referenceProperties = new Set(["fill", "stroke", "clip-path", "mask", ...markerProperties]);
-const hrefElements = new Set(["use", "textPath", "linearGradient", "radialGradient"]);
+const hrefElements = new Set(["use", "textPath", "linearGradient", "radialGradient", "image"]);
 const colourFunctions = new Set(["rgb", "rgba", "hsl", "hsla"]);
 const transformFunctions = new Set(["matrix", "translate", "scale", "rotate", "skewX", "skewY"]);
 const identifier = /^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/;
@@ -51,7 +53,7 @@ const utf8Length = value => {
  * Supported root sizes are positive CSS lengths, or an explicit viewBox.
  * Missing/percentage dimensions use that box and preserve its aspect ratio.
  * Raster dimensions round upward and are written only into the preview. */
-export function parseStaticSvg(source, failure) {
+export function parseStaticSvg(source, failure, raster = {}) {
   const reject = (message, code = "UNSUPPORTED_IMAGE") => { throw failure(code, message); };
   const invalid = () => reject("invalid static SVG structure", "INVALID_IMAGE");
   if (typeof source !== "string") invalid();
@@ -94,7 +96,7 @@ export function parseStaticSvg(source, failure) {
     if (!declaration) invalid();
     source = source.slice(declaration[0].length);
   }
-  const stack = [], ids = new Map(), references = [];
+  const stack = [], ids = new Map(), references = [], images = [];
   let root = null, offset = 0, nodeCount = 0, xlink = false;
   const charge = () => { if (++nodeCount > MAX_NODES) reject("SVG exceeds the 8192-node limit"); };
   const addReference = (node, value, marker = null) => {
@@ -139,7 +141,7 @@ export function parseStaticSvg(source, failure) {
     if (key === "href" || key === "xlink:href") {
       if (!hrefElements.has(node.name) || node.attributes.has("href") || key === "xlink:href" && !xlink)
         reject("unsupported, unbound or ambiguous SVG href");
-      addReference(node, value);
+      if (node.name !== "image") addReference(node, value);
       node.attributes.set("href", value);
       return;
     }
@@ -205,6 +207,7 @@ export function parseStaticSvg(source, failure) {
     if (!open) invalid();
     if (!elements.has(open[1])) reject("unsupported SVG element: " + open[1]);
     const node = { name: open[1], attributes: new Map(), children: [], edges: [] };
+    if (node.name === "image") images.push(node);
     charge();
     if (!stack.length) {
       if (root || node.name !== "svg") invalid();
@@ -233,6 +236,32 @@ export function parseStaticSvg(source, failure) {
     if (!closed) stack.push(node);
   }
   if (!root || stack.length) invalid();
+  for (const node of images) {
+    if (typeof raster.rasterImage !== "function")
+      reject("embedded SVG rasters require container admission");
+    const href = node.attributes.get("href");
+    if (typeof href !== "string" || !/^data:image\/(?:png|jpeg|gif);base64,/i.test(href))
+      reject("SVG images require base64 PNG, JPEG or GIF data URLs");
+    // Image geometry cannot use auto, percentages or inherited CSS sizing. A
+    // positive authored viewport preserves SVG's placement rather than guessing
+    // dimensions from the raster. Bound finite CSS lengths before any decoder.
+    for (const key of ["x", "y", "width", "height"]) {
+      const value = node.attributes.get(key) ?? (["x", "y"].includes(key) ? "0" : "");
+      const match = dimension.exec(value.trim());
+      const points = match && Number(match[1]) *
+        ({ px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96 }[match[2]] ?? 1);
+      if (!match || match[2] === "%" || !Number.isFinite(points)
+          || Math.abs(points) > MAX_IMAGE_COORDINATE || (["width", "height"].includes(key) && points <= 0))
+        reject("SVG image geometry requires bounded finite lengths and positive width/height");
+    }
+    const aspect = node.attributes.get("preserveAspectRatio");
+    if (aspect !== undefined && !/^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?: (?:meet|slice))?)$/.test(aspect.trim()))
+      reject("unsupported SVG image preserveAspectRatio");
+    const info = raster.rasterImage(href);
+    node.attributes.set("href", info.href);
+    node.rasterPixels = info.pixels;
+    node.rasterBytes = info.bytes;
+  }
   // Only direct shape properties are admitted, so no ancestor/use inheritance
   // can create unaccounted marker instances. Count every source token, including
   // implicit repeated segments and malformed suffixes a browser may truncate.
@@ -278,7 +307,8 @@ export function parseStaticSvg(source, failure) {
       return previous;
     }
     visiting.add(node);
-    let size = 1, height = 1, bytes = node.name.length + 5;
+    let size = 1, height = 1, bytes = node.name.length + 5 + (node.rasterBytes ?? 0),
+      pixels = node.rasterPixels ?? 0;
     for (const [key, value] of node.attributes) bytes += key.length + utf8Length(value) + 4;
     for (const child of node.children) if (typeof child === "string") bytes += utf8Length(child);
     const edges = node.children.filter(value => typeof value !== "string")
@@ -287,16 +317,19 @@ export function parseStaticSvg(source, failure) {
       const result = weight(target, depth + 1);
       size += result.size * copies;
       bytes += result.bytes * copies;
+      pixels += result.pixels * copies;
       height = Math.max(height, result.height + 1);
       if (size > MAX_EXPANDED_NODES) reject("SVG exceeds the 65536-node expanded scene limit");
       if (bytes > MAX_EXPANDED_BYTES) reject("SVG exceeds the 8 MiB expanded content limit");
+      if (pixels > (raster.maxImagePixels ?? 0))
+        reject("SVG embedded rasters exceed the expanded decoded-pixel limit", "ASSET_PIXEL_LIMIT");
     }
     visiting.delete(node);
-    const result = { size, height, bytes };
+    const result = { size, height, bytes, pixels };
     weights.set(node, result);
     return result;
   };
-  weight(root, 1);
+  const expanded = weight(root, 1);
   const rawBox = root.attributes.get("viewBox");
   const matchBox = rawBox === undefined ? null : viewBox.exec(rawBox);
   if (rawBox !== undefined && !matchBox) invalid();
@@ -326,5 +359,6 @@ export function parseStaticSvg(source, failure) {
     ">" + node.children.map(serialize).join("") + "</" + node.name + ">";
   const preview = serialize(root), previewByteLength = utf8Length(preview);
   if (previewByteLength > MAX_BYTES) reject("SVG preview exceeds the 2 MiB limit", "ASSET_BYTE_LIMIT");
-  return { mime: "image/svg+xml", width, height, preview, previewByteLength };
+  return { mime: "image/svg+xml", width, height, preview, previewByteLength,
+    ...(images.length ? { decodePixels: width * height + expanded.pixels } : {}) };
 }

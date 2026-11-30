@@ -17,6 +17,7 @@ use franken_markdown::{
 
 const SCHEDULE: &str = concat!(
     "gantt\ntitle Publication schedule\ndateFormat YYYY-MM-DD\ntodayMarker off\n",
+    "excludes weekends,2026-01-12\nincludes 2026-01-10\n",
     "section Prepare\nResearch :done, research, 2026-01-01, 3d\n",
     "Design :active, design, after research, 2d\n",
     "section Deliver\nBuild :crit, build, after design, 1w\n",
@@ -40,7 +41,11 @@ fn gantt_charts_reach_html_pdf_and_svg_as_complete_figures() {
         for text in ["Prepare", "Deliver", "Research", "Design", "Build", "Ship"] {
             assert!(html.contains(&format!(">{text}</text>")), "{text}");
         }
-        assert!(html.contains("data-start=\"2026-01-06\" data-end=\"2026-01-13\""));
+        assert!(html.contains(
+            "data-start=\"2026-01-08\" data-end=\"2026-01-19\" data-render-end=\"2026-01-17\""
+        ));
+        assert!(html.contains("class=\"fmd-gantt-excluded\""));
+        assert!(html.contains("Next start: 2026-01-19</text>"));
         let options = PdfOptions::default();
         let output = render_pdf_with_diagnostics(&source, &options).unwrap();
         assert!(output.warnings.is_empty(), "{:?}", output.warnings);
@@ -111,7 +116,16 @@ fn flow_paints_shaped_tasks_and_keeps_one_complete_source_transcript() {
                     .contains(SCHEDULE)
             );
             assert!(diagram.bounds.x >= -0.01 && diagram.bounds.right() <= width + 0.01);
-            for expected in ["Prepare", "Deliver", "Research", "Design", "Build", "Ship"] {
+            for expected in [
+                "Prepare",
+                "Deliver",
+                "Research",
+                "Design",
+                "Build",
+                "Ship",
+                "Shaded: excluded dates",
+                "Next start: 2026-01-19",
+            ] {
                 let text = display
                     .items()
                     .iter()
@@ -138,7 +152,7 @@ fn unsupported_calendars_and_cycles_keep_the_entire_code_block() {
     for code in [
         SCHEDULE.replace(
             "dateFormat YYYY-MM-DD",
-            "dateFormat YYYY-MM-DD\nexcludes weekends",
+            "dateFormat YYYY-MM-DD\nexcludes weekdays",
         ),
         "gantt\nFirst :a, after b, 1d\nSecond :b, after a, 2d\n".to_owned(),
     ] {

@@ -222,7 +222,7 @@ fn malformed_or_unsupported_schedules_preserve_the_whole_fence() {
         "gantt\nTask :2026-01-01, 24h",
         "gantt\nTask :2026-01-02, 2026-01-01",
         "gantt\nTask :2026-01-01, 0d",
-        "gantt\nTask :2026-01-01, 1d\nexcludes weekends",
+        "gantt\nTask :2026-01-01, 1d\nexcludes weekdays",
         "gantt\ndateFormat DD-MM-YYYY\nTask :01-01-2026, 1d",
         "gantt\naxisFormat %H:%M\nTask :2026-01-01, 1d",
         "gantt\ntodayMarker stroke:red\nTask :2026-01-01, 1d",

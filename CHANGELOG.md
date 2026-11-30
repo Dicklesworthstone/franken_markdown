@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Gantt working calendars support excluded weekdays, weekends and dates, explicit
+  inclusion overrides, and Friday/Saturday weekend definitions. Dependencies use
+  the resolved workday boundary while bars avoid trailing excluded gaps; visible
+  dates, successor labels and shaded intervals make the schedule inspectable.
+  Fixed deadlines remain fixed and fully excluded calendars terminate within
+  bounded work, preserving the complete source when they cannot resolve.
+
 - Browser Flow Canvas, semantic reading and book previews can open selected
   HTTP(S), email and telephone links through an explicit destination display
   and separate host-owned Open action. Source, frame and chapter ownership is
@@ -25,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native Mermaid Gantt charts render calendar-day schedules with sections,
   explicit dates, day/week durations, forward and multiple `after` dependencies,
   `until` endpoints, task states and milestones. HTML, PDF, SVG, EPUB and Flow
-  share deterministic figures; unsupported calendars and malformed or cyclic
+  share deterministic figures; unsupported syntax and malformed or cyclic
   schedules retain the complete source instead of omitting tasks.
 
 - Mermaid flowchart subgraphs support local `TD`/`TB`, `BT`, `LR` and `RL`

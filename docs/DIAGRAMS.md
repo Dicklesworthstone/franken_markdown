@@ -486,7 +486,7 @@ including the `LR` and `TD` directions documented in Mermaid 11.14 and later.
 
 ## Gantt charts
 
-Calendar-day Gantt schedules render as native figures in HTML, PDF, SVG posters,
+Calendar-day and working-calendar Gantt schedules render as native figures in HTML, PDF, SVG posters,
 single-document and book EPUBs, and measured Flow output. Use a `mermaid` or
 `gantt` code fence; the `gantt` header is required in either case.
 
@@ -496,6 +496,8 @@ gantt
     title Release schedule
     dateFormat YYYY-MM-DD
     todayMarker off
+    excludes weekends,2026-11-11
+    includes 2026-11-07
     section Preparation
     Research :done, research, 2026-11-01, 3d
     Design :active, design, after research, 1w
@@ -508,7 +510,9 @@ gantt
 
 Dates use the Gregorian calendar and the exact `YYYY-MM-DD` form, with valid
 years from `0001` through `9999`. Durations are nonnegative integers followed
-by `d` (calendar days) or `w` (seven calendar days). Leap days are validated.
+by `d` (days) or `w` (seven days). Without exclusions these are calendar days;
+with exclusions, duration-based tasks extend across non-working dates. Leap
+days are validated.
 Optional `dateFormat YYYY-MM-DD`, `axisFormat %Y-%m-%d` and `todayMarker off`
 directives must precede tasks. The chart never consults the clock; an omitted
 current-day marker stays absent, and a first task without an explicit or
@@ -539,7 +543,26 @@ Every status appears as visible text and in the SVG description, including
 combined states. Bar colors reinforce done, active and critical states.
 Milestones use diamonds at the midpoint of their stated interval; `0d` places
 one on an exact date. Other tasks require a strictly positive interval. The
-date axis is linear and labels each task's exact resolved start and end.
+date axis is linear and labels each task's exact visible start and end.
+
+Working calendars support `excludes weekends`, lowercase weekday names
+(`monday` through `sunday`), and explicit dates such as `2026-11-11`. Separate
+values with commas or whitespace; multiple `excludes` lines accumulate.
+`includes` accepts explicit dates that override every exclusion, including a
+weekday, weekend or date exclusion. Multiple `includes` lines also accumulate.
+`weekend friday` makes Friday and Saturday the weekend; `weekend saturday`
+selects the default Saturday and Sunday. These calendar directives apply to
+the entire schedule, whether written before or after tasks.
+
+Authored start dates stay fixed. For duration-based tasks, the scheduler counts
+admitted day boundaries after that start. A one-day task starting on Friday
+with excluded weekends has a Monday dependency boundary, while its visible
+bar ends on Saturday before the trailing gap. The row displays both the
+visible dates and `Next start: YYYY-MM-DD` when they differ. Successors use
+the dependency boundary. Internal excluded dates extend a continuous bar;
+shaded vertical bands identify all excluded intervals, and inclusion overrides
+remove their shading. Explicit end dates and `until` deadlines stay fixed,
+and zero-day milestones stay on their resolved date.
 
 Labels support safe entities and `<br>` line breaks using the same bounded,
 cluster-aware wrapping as timelines. All text remains plain text. Long labels
@@ -549,11 +572,14 @@ remains the single selectable source transcript in Flow.
 The bounded subset allows 128 tasks, 32 named sections, 512 explicit dependency
 references, 64 KiB of source, 1,024 characters per label, and 2,048 wrapped text
 lines in total. Durations and the full displayed span are limited to 36,600
-days. The shared SVG canvas limits also apply. Any exceeded limit retains the
+days. Calendars allow 512 exclusion/inclusion tokens and 512 merged shaded
+intervals. Resolving any duration searches at most 36,600 days, so even a
+calendar excluding every day terminates with a complete source fallback.
+The shared SVG canvas limits also apply. Any exceeded limit retains the
 entire source block.
 
-Sub-day or fractional durations, alternative date/axis formats, calendar
-exclusions, custom weekend definitions, vertical markers, custom styles,
+Sub-day or fractional durations, alternative date/axis formats, other weekend
+definitions, a `weekdays` exclusion keyword, vertical markers, custom styles,
 interactions, frontmatter and initialization directives are outside this
 subset. Unsupported syntax is preserved as highlighted code; dates are never
 silently approximated. The task grammar follows the

@@ -52,8 +52,8 @@ const ER: &str = concat!(
     "ORDER {\n  int id PK\n  int customer_id FK\n}\n",
     "CUSTOMER ||..o{ ORDER : \"places & tracks\"\n",
 );
-// Calendar exclusions remain outside the native Gantt grammar.
-const UNSUPPORTED: &str = "gantt\ntitle Publication schedule\nexcludes weekends\nsection Rendering\nCompile :2026-01-01, 1d\n";
+// Mermaid does not define a weekdays exclusion keyword.
+const UNSUPPORTED: &str = "gantt\ntitle Publication schedule\nexcludes weekdays\nsection Rendering\nCompile :2026-01-01, 1d\n";
 const ASCII: &str = "+--------+\n| source |\n+--------+\n";
 
 fn options(width: f32) -> FlowLayoutOptions {

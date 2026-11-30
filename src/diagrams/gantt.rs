@@ -1,10 +1,10 @@
-//! Deterministic, bounded calendar-day Mermaid Gantt charts.
+//! Deterministic, bounded Mermaid Gantt charts with working calendars.
 //!
 //! Resolve the complete dependency graph before drawing. An unsupported date
 //! grammar, missing/cyclic dependency or limit preserves the entire code fence;
 //! no task is omitted and the wall clock never supplies a missing start date.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::timeline::{Text, label};
 use super::{SvgNum, escape_svg_text};
@@ -13,6 +13,8 @@ const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_TASKS: usize = 128;
 const MAX_SECTIONS: usize = 32;
 const MAX_DEPENDENCIES: usize = 512;
+const MAX_CALENDAR_RULES: usize = 512;
+const MAX_CALENDAR_BANDS: usize = 512;
 const MAX_DAYS: u32 = 36_600;
 const MAX_DATE: u32 = 3_652_058; // 9999-12-31, with 0001-01-01 at zero.
 const WIDTH: f32 = 960.0;
@@ -70,6 +72,118 @@ struct Chart {
     title: Option<String>,
     sections: Vec<Option<String>>,
     tasks: Vec<Task>,
+    calendar: Calendar,
+}
+
+#[derive(Default)]
+struct Calendar {
+    weekdays: u8,
+    weekends: bool,
+    weekend_start: Option<u8>,
+    excluded: BTreeSet<u32>,
+    included: BTreeSet<u32>,
+    rules: usize,
+}
+impl Calendar {
+    fn add(&mut self, source: &str, include: bool) -> Option<()> {
+        let mut found = false;
+        for token in source
+            .split(|ch: char| ch == ',' || ch.is_whitespace())
+            .filter(|token| !token.is_empty())
+        {
+            found = true;
+            self.rules += 1;
+            if self.rules > MAX_CALENDAR_RULES {
+                return None;
+            }
+            if let Some(day) = date(token) {
+                if include {
+                    self.included.insert(day);
+                } else {
+                    self.excluded.insert(day);
+                }
+            } else if include {
+                return None;
+            } else if token == "weekends" {
+                self.weekends = true;
+            } else {
+                let weekday = match token {
+                    "monday" => 0,
+                    "tuesday" => 1,
+                    "wednesday" => 2,
+                    "thursday" => 3,
+                    "friday" => 4,
+                    "saturday" => 5,
+                    "sunday" => 6,
+                    _ => return None,
+                };
+                self.weekdays |= 1 << weekday;
+            }
+        }
+        found.then_some(())
+    }
+    fn excludes(&self, day: u32) -> bool {
+        if self.included.contains(&day) {
+            return false;
+        }
+        // 0001-01-01 was a Monday. No locale, timezone or wall clock participates.
+        let weekday = (day % 7) as u8;
+        let weekend = self.weekend_start.unwrap_or(5);
+        self.weekdays & (1 << weekday) != 0
+            || self.weekends && (weekday == weekend || weekday == weekend + 1)
+            || self.excluded.contains(&day)
+    }
+    fn has_exclusions(&self) -> bool {
+        self.weekdays != 0 || self.weekends || !self.excluded.is_empty()
+    }
+    /// Count admitted day boundaries after the authored start. A trailing run
+    /// of excluded dates delays successors, but the painted bar ends before
+    /// that gap. This keeps a Friday one-day task separate from its Monday
+    /// successor, while an internal weekend still extends one continuous bar.
+    fn finish(&self, start: u32, days: u32) -> Option<(u32, u32)> {
+        if days == 0 || !self.has_exclusions() {
+            let end = start.checked_add(days).filter(|&day| day <= MAX_DATE)?;
+            return Some((end, end));
+        }
+        let mut remaining = days;
+        let mut gap = None;
+        // Explicit finite horizon even when every weekday is excluded. Never
+        // search indefinitely for a workday, or extend beyond the chart budget.
+        for offset in 1..=MAX_DAYS {
+            let day = start.checked_add(offset).filter(|&day| day <= MAX_DATE)?;
+            if self.excludes(day) {
+                gap.get_or_insert(day);
+            } else {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Some((day, gap.unwrap_or(day)));
+                }
+                gap = None;
+            }
+        }
+        None
+    }
+    fn bands(&self, first: u32, last: u32) -> Option<Vec<(u32, u32)>> {
+        let mut bands = Vec::new();
+        if !self.has_exclusions() {
+            return Some(bands);
+        }
+        let mut begin = None;
+        for day in first..last {
+            if self.excludes(day) {
+                begin.get_or_insert(day);
+            } else if let Some(start) = begin.take() {
+                bands.push((start, day));
+                if bands.len() > MAX_CALENDAR_BANDS {
+                    return None;
+                }
+            }
+        }
+        if let Some(start) = begin {
+            bands.push((start, last));
+        }
+        (bands.len() <= MAX_CALENDAR_BANDS).then_some(bands)
+    }
 }
 
 fn keyword<'a>(line: &'a str, word: &str) -> Option<&'a str> {
@@ -210,6 +324,7 @@ fn parse(source: &str) -> Option<Chart> {
         title: None,
         sections: vec![None],
         tasks: Vec::new(),
+        calendar: Calendar::default(),
     };
     let mut dependencies = 0;
     let mut date_format = false;
@@ -238,6 +353,19 @@ fn parse(source: &str) -> Option<Chart> {
                 return None;
             }
             today_marker = true;
+        } else if let Some(value) = keyword(line, "excludes") {
+            chart.calendar.add(value, false)?;
+        } else if let Some(value) = keyword(line, "includes") {
+            chart.calendar.add(value, true)?;
+        } else if let Some(value) = keyword(line, "weekend") {
+            if chart.calendar.weekend_start.is_some() {
+                return None;
+            }
+            chart.calendar.weekend_start = Some(match value {
+                "friday" => 4,
+                "saturday" => 5,
+                _ => return None,
+            });
         } else if let Some(value) = keyword(line, "section") {
             if !section_has_task || chart.sections.len() > MAX_SECTIONS {
                 return None;
@@ -307,6 +435,7 @@ fn parse(source: &str) -> Option<Chart> {
 struct Interval {
     start: u32,
     end: u32,
+    render_end: u32,
 }
 
 fn schedule(chart: &Chart) -> Option<Vec<Interval>> {
@@ -336,6 +465,7 @@ fn schedule(chart: &Chart) -> Option<Vec<Interval>> {
     // known. Resolving whole intervals invents cycles in valid schedules.
     let mut starts: Vec<Option<u32>> = vec![None; chart.tasks.len()];
     let mut ends: Vec<Option<u32>> = vec![None; chart.tasks.len()];
+    let mut render_ends: Vec<Option<u32>> = vec![None; chart.tasks.len()];
     for _ in 0..chart.tasks.len() * 2 {
         let mut progress = false;
         for (index, task) in chart.tasks.iter().enumerate() {
@@ -356,11 +486,20 @@ fn schedule(chart: &Chart) -> Option<Vec<Interval>> {
                 progress |= starts[index].is_some();
             }
             if ends[index].is_none() {
-                ends[index] = match &task.end {
-                    End::Date(day) => Some(*day),
-                    End::Days(days) => starts[index].and_then(|start| start.checked_add(*days)),
-                    End::Until(id) => starts[*ids.get(id.as_str())?],
+                let interval_end = match &task.end {
+                    // Authored end dates and until deadlines remain fixed;
+                    // only a duration promises a number of admitted days.
+                    End::Date(day) => Some((*day, *day)),
+                    End::Days(days) => match starts[index] {
+                        Some(start) => Some(chart.calendar.finish(start, *days)?),
+                        None => None,
+                    },
+                    End::Until(id) => starts[*ids.get(id.as_str())?].map(|day| (day, day)),
                 };
+                if let Some((end, render_end)) = interval_end {
+                    ends[index] = Some(end);
+                    render_ends[index] = Some(render_end);
+                }
                 progress |= ends[index].is_some();
             }
             if let (Some(start), Some(end)) = (starts[index], ends[index])
@@ -379,10 +518,12 @@ fn schedule(chart: &Chart) -> Option<Vec<Interval>> {
     starts
         .into_iter()
         .zip(ends)
-        .map(|(start, end)| {
+        .zip(render_ends)
+        .map(|((start, end), render_end)| {
             Some(Interval {
                 start: start?,
                 end: end?,
+                render_end: render_end?,
             })
         })
         .collect()
@@ -397,6 +538,7 @@ pub(super) fn render(source: &str) -> Option<String> {
     if span > MAX_DAYS {
         return None;
     }
+    let calendar_bands = chart.calendar.bands(first, last)?;
     let mut budget = 2048;
     let title = Text::new(
         chart.title.as_deref().unwrap_or("Project schedule"),
@@ -412,8 +554,15 @@ pub(super) fn render(source: &str) -> Option<String> {
     let statuses = chart
         .tasks
         .iter()
-        .map(|task| {
-            let text = task.tags.description();
+        .zip(&schedule)
+        .map(|(task, time)| {
+            let mut text = task.tags.description();
+            if time.render_end != time.end {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&format!("Next start: {}", date_text(time.end)));
+            }
             if text.is_empty() {
                 Some(None)
             } else {
@@ -429,7 +578,7 @@ pub(super) fn render(source: &str) -> Option<String> {
             None => Some(None),
         })
         .collect::<Option<Vec<_>>>()?;
-    let top = 24.0 + title.height() + 40.0;
+    let top = 24.0 + title.height() + 40.0 + if calendar_bands.is_empty() { 0.0 } else { 18.0 };
     let mut y = top;
     let mut rows = Vec::with_capacity(labels.len());
     let mut section_rows = Vec::new();
@@ -463,13 +612,16 @@ pub(super) fn render(source: &str) -> Option<String> {
             "{}: {} to {}{}. ",
             escape_svg_text(&task.label.replace('\n', " ")),
             date_text(time.start),
-            date_text(time.end),
+            date_text(time.render_end),
             if status.is_empty() {
                 String::new()
             } else {
                 format!(" ({status})")
             }
         ));
+        if time.render_end != time.end {
+            svg.push_str(&format!("Next task boundary: {}. ", date_text(time.end)));
+        }
     }
     svg.push_str("</desc>\n<style>.fmd-gantt text{font-family:Arial,Helvetica,sans-serif;fill:#1f2328}.fmd-gantt .fmd-gantt-title,.fmd-gantt .fmd-gantt-section-label{font-weight:600}</style>\n");
     svg.push_str(&format!(
@@ -477,6 +629,13 @@ pub(super) fn render(source: &str) -> Option<String> {
         SvgNum(height - 24.0)
     ));
     title.draw(&mut svg, 24.0, 24.0, "fmd-gantt-title", "start");
+    if !calendar_bands.is_empty() {
+        svg.push_str(&format!("<text x=\"32\" y=\"{}\" font-size=\"10\" class=\"fmd-gantt-calendar-label\">Shaded: excluded dates</text>\n", SvgNum(24.0 + title.height() + 18.0)));
+        for (begin, end) in calendar_bands {
+            let at = x(f64::from(begin));
+            svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#f1f3f5\" class=\"fmd-gantt-excluded\" data-start=\"{}\" data-end=\"{}\"/>\n", SvgNum(at), SvgNum(top - 10.0), SvgNum((x(f64::from(end)) - at).max(0.1)), SvgNum(y - top + 10.0), date_text(begin), date_text(end)));
+        }
+    }
     // At most five calendar ticks: every date is authored or derived from it.
     let ticks = span.min(4);
     for index in 0..=ticks {
@@ -508,7 +667,7 @@ pub(super) fn render(source: &str) -> Option<String> {
             status.draw(&mut svg, 32.0, details, "fmd-gantt-task-status", "start");
             details += status.height();
         }
-        svg.push_str(&format!("<text x=\"32\" y=\"{}\" font-size=\"10\" class=\"fmd-gantt-task-dates\">{} – {}</text>\n", SvgNum(details + 12.0), date_text(time.start), date_text(time.end)));
+        svg.push_str(&format!("<text x=\"32\" y=\"{}\" font-size=\"10\" class=\"fmd-gantt-task-dates\">{} – {}</text>\n", SvgNum(details + 12.0), date_text(time.start), date_text(time.render_end)));
         let color = if task.tags.critical {
             "#be123c"
         } else if task.tags.done {
@@ -519,13 +678,18 @@ pub(super) fn render(source: &str) -> Option<String> {
             COLORS[task.section % COLORS.len()]
         };
         let center_y = row + row_height / 2.0;
+        let render_end_attr = if time.render_end == time.end {
+            String::new()
+        } else {
+            format!(" data-render-end=\"{}\"", date_text(time.render_end))
+        };
         if task.tags.milestone {
-            let center_x = x((f64::from(time.start) + f64::from(time.end)) / 2.0);
-            svg.push_str(&format!("<polygon points=\"{},{} {},{} {},{} {},{}\" fill=\"{color}\" class=\"fmd-gantt-milestone\" data-task-index=\"{index}\" data-start=\"{}\" data-end=\"{}\"/>\n", SvgNum(center_x), SvgNum(center_y - 8.0), SvgNum(center_x + 8.0), SvgNum(center_y), SvgNum(center_x), SvgNum(center_y + 8.0), SvgNum(center_x - 8.0), SvgNum(center_y), date_text(time.start), date_text(time.end)));
+            let center_x = x((f64::from(time.start) + f64::from(time.render_end)) / 2.0);
+            svg.push_str(&format!("<polygon points=\"{},{} {},{} {},{} {},{}\" fill=\"{color}\" class=\"fmd-gantt-milestone\" data-task-index=\"{index}\" data-start=\"{}\" data-end=\"{}\"{render_end_attr}/>\n", SvgNum(center_x), SvgNum(center_y - 8.0), SvgNum(center_x + 8.0), SvgNum(center_y), SvgNum(center_x), SvgNum(center_y + 8.0), SvgNum(center_x - 8.0), SvgNum(center_y), date_text(time.start), date_text(time.end)));
         } else {
             let begin = x(f64::from(time.start));
-            let width = (x(f64::from(time.end)) - begin).max(0.1);
-            svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"3\" fill=\"{color}\" class=\"fmd-gantt-task\" data-task-index=\"{index}\" data-start=\"{}\" data-end=\"{}\"/>\n", SvgNum(begin), SvgNum(center_y - 11.0), SvgNum(width), date_text(time.start), date_text(time.end)));
+            let width = (x(f64::from(time.render_end)) - begin).max(0.1);
+            svg.push_str(&format!("<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"22\" rx=\"3\" fill=\"{color}\" class=\"fmd-gantt-task\" data-task-index=\"{index}\" data-start=\"{}\" data-end=\"{}\"{render_end_attr}/>\n", SvgNum(begin), SvgNum(center_y - 11.0), SvgNum(width), date_text(time.start), date_text(time.end)));
         }
     }
     svg.push_str("</svg>\n");

@@ -912,7 +912,7 @@ mod tests {
     #[test]
     fn unsupported_or_excessive_source_is_refused_as_a_complete_figure() {
         for source in [
-            "gantt\ntitle Schedule\nexcludes weekends\nsection Rendering\nCompile :2026-01-01, 1d",
+            "gantt\ntitle Schedule\nexcludes weekdays\nsection Rendering\nCompile :2026-01-01, 1d",
             "graph TD\nA-->B\nsubgraph hidden\ndirection SIDEWAYS\nC-->D\nend",
             "%%{init: {}}%%\ngraph TD\nA-->B",
         ] {

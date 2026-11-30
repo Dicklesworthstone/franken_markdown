@@ -1203,68 +1203,59 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     return {end: content};
   }
-  // Share the native dollar-edge grammar between inline ownership and table
-  // columns. Unicode whitespace remains TeX content; ASCII space/tab/newline
-  // disqualifies an edge, and a single-dollar closer cannot precede a digit.
-  // Index runs and TeX groups once, retaining invalid dollar runs as barriers.
-  // Cache the next eligible closer so unmatched suffixes need no repeated scan.
+  // Share native dollar ownership between prose and table columns. Match
+  // complete unescaped TeX groups once; their nested math islands are opaque
+  // to a formula that opened before the group. Unmatched braces never confer
+  // ownership. Reverse links keep failed/nested candidates from rescanning.
   function mathDelimiters(text, table = false) {
-    const runs = [[], []], next = [0, 0], braces = [];
+    const runs = [], atEnd = new Map(), events = [], braces = [];
     let lastPipe = -1;
     for (let i = 0; i < text.length;) {
       charge();
       if (text[i] === '\\') { i += i + 1 < text.length ? 2 : 1; continue; }
       if (text[i] === '$') {
         const end = runEnd(text, i, '$'), width = end - i;
-        if (width <= 2) {
-          const afterPipe = i > 0 && lastPipe === i - 1, after = text[end];
-          const startsPrice = width === 1 && /[0-9]/.test(after || '');
-          const startsCell = afterPipe && after !== undefined && /[a-zA-Z0-9\\\u0080-\uffff]/.test(after);
-          // A cell opener stays a boundary even inside unmatched braces. A
-          // double-dollar span skips invalid runs in prose only.
-          const skipThrough = width === 2 ? (table ? -1 : Infinity)
-            : table && startsCell ? -1 : braces.at(-1) ?? -1;
-          allocate(); runs[width - 1].push({start: i, afterPipe, skipThrough, openBrace: braces.at(-1) ?? -1,
-            closes: i > 0 && !' \t\n'.includes(text[i - 1]) && !startsPrice && (!table || !startsCell)});
-        }
+        const afterPipe = i > 0 && lastPipe === i - 1, after = text[end];
+        const startsPrice = width === 1 && /[0-9]/.test(after || '');
+        const startsCell = afterPipe && after !== undefined && /[a-zA-Z0-9\\\u0080-\uffff]/.test(after);
+        allocate(2);
+        const run = {start: i, width, afterPipe, startsCell,
+          closes: width <= 2 && i > 0 && !' \t\n'.includes(text[i - 1]) && !startsPrice};
+        atEnd.set(end, run); events.push(runs.length); runs.push(run);
         i = end; continue;
       }
-      if (text[i] === '{') { allocate(); braces.push(i); }
-      else if (text[i] === '}') braces.pop();
+      if (text[i] === '{') {
+        allocate(); braces.push(events.length); events.push(-1);
+      } else if (text[i] === '}' && braces.length) {
+        allocate(); events[braces.pop()] = -2; events.push(-3);
+      }
       if (text[i] === '|') lastPipe = i;
       i++;
     }
-    for (const candidates of runs) {
-      let closer = -1, latestContentStart = -1;
-      for (let i = candidates.length - 1; i >= 0; i--) {
-        charge();
-        const candidate = candidates[i];
-        if (candidate.closes) {
-          closer = i;
-          latestContentStart = Infinity;
-        } else {
-          // A formula may skip these dollars only if it opened every
-          // intervening TeX group. Cache that bound along with the closer.
-          latestContentStart = Math.min(latestContentStart, candidate.skipThrough);
+    let next = [null, null, null];
+    const outside = [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      charge();
+      const event = events[i];
+      if (event === -3) { allocate(); outside.push(next.slice()); }
+      else if (event === -2) next = outside.pop();
+      else if (event >= 0) {
+        const run = runs[event];
+        allocate(); run.next = next.slice();
+        if (run.width <= 2) {
+          next[run.width - 1] = run;
+          if (run.width === 2 && run.closes) next[2] = run;
         }
-        candidate.nextClose = closer;
-        candidate.latestContentStart = latestContentStart;
       }
     }
     return (start, width) => {
       const content = start + width;
       if (content >= text.length || ' \t\n'.includes(text[content])) return -1;
-      const candidates = runs[width - 1];
-      while (next[width - 1] < candidates.length && candidates[next[width - 1]].start <= content) {
-        charge(); next[width - 1]++;
-      }
-      const first = candidates[next[width - 1]];
-      if (!first || content > first.latestContentStart) return -1;
-      const close = candidates[first.nextClose];
-      // An unclosed brace cannot extend a price across table columns. Apply
-      // this extra table boundary only when a grouped dollar was skipped.
-      if (table && first !== close && close.openBrace >= content) return -1;
-      // A price cell cannot borrow a following cell's dollar.
+      // Literal prefixes of long runs expose their final single/double suffix;
+      // those suffixes share one end, but cannot close an earlier formula.
+      const opener = atEnd.get(content);
+      const close = opener?.next[width === 2 && !table ? 2 : width - 1];
+      if (!close || close.start <= content || !close.closes || table && close.startsCell) return -1;
       const numeric = width === 1 && (/^[0-9]/.test(text[content])
         || '+-'.includes(text[content]) && /[0-9]/.test(text[content + 1] || ''));
       return table && numeric && close.afterPipe ? -1 : close.start + width;

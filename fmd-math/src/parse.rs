@@ -2147,12 +2147,18 @@ impl<'s> Parser<'s> {
                 span: begin_span.union(name_span),
             });
         };
-        let spec = if def.has_spec {
-            let (raw, _) = self.raw_group(&format!("column spec of \\begin{{{name}}}"))?;
-            Some(raw)
+        let (spec, spec_at) = if def.has_spec {
+            let argument = if matches!(name.as_str(), "alignedat" | "alignat*") {
+                "alignment-pair count"
+            } else {
+                "column spec"
+            };
+            let (raw, span) = self.raw_group(&format!("{argument} of \\begin{{{name}}}"))?;
+            (Some(raw), span.start)
         } else {
-            None
+            (None, begin_span.start)
         };
+        let max_columns = commands::alignment_columns(&name, spec.as_deref(), spec_at)?;
         let mut rows: Vec<Vec<Node>> = Vec::new();
         let mut row: Vec<Node> = Vec::new();
         let end_span = loop {
@@ -2167,6 +2173,14 @@ impl<'s> Parser<'s> {
             row.push(Node::new(NodeKind::List(cell_items), cell_span));
             match reason {
                 Reason::CellTab(tab) => {
+                    if let Some(limit) = max_columns
+                        && row.len() >= limit
+                    {
+                        return Err(MathError::Malformed {
+                            what: format!("{name} permits at most {limit} cells per row"),
+                            at: tab.start,
+                        });
+                    }
                     if name == "multline*" {
                         return Err(MathError::Malformed {
                             what: "'&' in multline* (each row is one complete equation line)"

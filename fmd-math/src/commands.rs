@@ -10,6 +10,7 @@
 //! preamble pack (generalized macro packs land with their own bead).
 
 use crate::atom::AtomClass;
+use crate::error::MathError;
 use crate::node::{
     AccentKind, AmsFamily, CancelKind, DelimSize, FracSpec, LineAlign, LogoKind, MathFont,
     PhantomKind, SpaceKind, StackKind, TextStyle,
@@ -46,7 +47,7 @@ pub fn tier2_tracking(construct: &str) -> &'static str {
 pub(crate) fn env_is_t2(name: &str) -> bool {
     matches!(
         name,
-        "equation" | "gather" | "align" | "multline" | "multline*"
+        "equation" | "gather" | "align" | "alignat" | "multline" | "multline*"
     )
 }
 
@@ -220,7 +221,7 @@ pub(crate) enum Dots {
 /// An environment the grammar knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EnvDef {
-    /// Takes a braced column-spec argument (`array`).
+    /// Takes a braced column spec (`array`) or alignment-pair count.
     pub(crate) has_spec: bool,
 }
 
@@ -1131,11 +1132,40 @@ pub(crate) fn ding_char(code: u32) -> Option<char> {
 #[inline(always)]
 pub(crate) fn lookup_env(name: &str) -> Option<EnvDef> {
     match name {
-        "array" => Some(EnvDef { has_spec: true }),
+        "array" | "alignedat" | "alignat*" => Some(EnvDef { has_spec: true }),
         "align*" | "aligned" | "gather*" | "gathered" | "equation*" | "cases" | "matrix"
         | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "smallmatrix"
-        | "substack" => Some(EnvDef { has_spec: false }),
+        | "substack" | "split" => Some(EnvDef { has_spec: false }),
         _ => None,
+    }
+}
+
+/// The declared column bound of the paired-alignment environments. The count
+/// names right/left pairs, not individual cells. Unused declared columns need
+/// no allocation; this fixed bound also prevents hostile count arithmetic.
+pub(crate) fn alignment_columns(
+    name: &str,
+    spec: Option<&str>,
+    at: usize,
+) -> Result<Option<usize>, MathError> {
+    if name == "split" {
+        return Ok(Some(2));
+    }
+    if !matches!(name, "alignedat" | "alignat*") {
+        return Ok(None);
+    }
+    let count = spec.unwrap_or("").trim();
+    let pairs = if !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()) {
+        count.parse::<usize>().ok()
+    } else {
+        None
+    };
+    match pairs {
+        Some(pairs @ 1..=128) => Ok(Some(pairs * 2)),
+        _ => Err(MathError::Malformed {
+            what: format!("{name} requires an integer alignment-pair count from 1 to 128"),
+            at,
+        }),
     }
 }
 

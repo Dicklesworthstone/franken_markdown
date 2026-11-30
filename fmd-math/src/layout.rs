@@ -3711,9 +3711,9 @@ impl Engine {
             alphabet: if ctx.text_mode { None } else { ctx.alphabet },
             ..ctx
         };
-        // align*, gather* and equation* are displays, so `\everydisplay` sets
+        // align*, alignat*, gather* and equation* are displays, so `\everydisplay` sets
         // amsmath's \if@display in their cells, a TexText one's included.
-        let ctx = if matches!(name, "align*" | "gather*" | "equation*") {
+        let ctx = if matches!(name, "align*" | "alignat*" | "gather*" | "equation*") {
             LayCtx {
                 in_display: true,
                 ..ctx
@@ -3815,6 +3815,21 @@ impl Engine {
                 },
                 None,
             ),
+            // alignat leaves all spacing between pairs to the author. split
+            // is the same right/left alignment with exactly one pair.
+            "alignedat" | "alignat*" | "split" => plan(
+                ctx.map(|s| StyleCtx {
+                    style: Style::Display,
+                    cramped: s.cramped,
+                }),
+                Grid {
+                    align: AlignRule::AlignPairs,
+                    max_columns: crate::commands::alignment_columns(name, spec, span.start)?,
+                    jot: self.consts.jot,
+                    ..Grid::centered(0.0)
+                },
+                None,
+            ),
             // amsmath's gather: display-style rows, each centred in
             // the widest, opened by \jot; equation* is one such row.
             "gather*" | "gathered" | "equation*" => plan(
@@ -3859,6 +3874,14 @@ impl Engine {
         grid: &Grid,
         span: Span,
     ) -> Result<MBox, MathError> {
+        if let Some(limit) = grid.max_columns
+            && let Some(cell) = rows.iter().find_map(|row| row.get(limit))
+        {
+            return Err(MathError::Malformed {
+                what: format!("paired alignment permits at most {limit} cells per row"),
+                at: cell.span.start,
+            });
+        }
         let size = cell_ctx.size();
         let c = &self.consts_at(&cell_ctx);
         // 1. Lay every cell.
@@ -5446,6 +5469,8 @@ const fn accent_char(kind: AccentKind) -> char {
 struct Grid {
     /// Per-column horizontal alignment.
     align: AlignRule,
+    /// A declared pair count, or split's single pair. Other grids are unchanged.
+    max_columns: Option<usize>,
     /// Space between adjacent columns (`2\arraycolsep`-derived; the
     /// `align` rule reads it as the between-pairs `\minalignsep`).
     col_sep: f64,
@@ -5501,6 +5526,7 @@ impl Grid {
             array_stretch: None,
             display_width: None,
             align: AlignRule::AllCenter,
+            max_columns: None,
             col_sep,
             outer_pad: 0.0,
             jot: 0.0,

@@ -1008,6 +1008,13 @@ fn emit_environment(
         emit_multline(w, rows, style);
         return;
     }
+    if matches!(name, "alignedat" | "alignat*" | "split") {
+        let outer_display = w.in_display;
+        w.in_display |= name == "alignat*";
+        emit_paired_alignment(w, rows);
+        w.in_display = outer_display;
+        return;
+    }
     let fences = env_fences(name);
     let columnalign = env_columnalign(name, spec, column_count(rows));
     if let Some((left, right)) = fences {
@@ -1023,6 +1030,66 @@ fn emit_environment(
     } else {
         emit_table(w, rows, columnalign.as_deref(), style);
     }
+}
+
+/// Keep the new zero-gap grids separate so existing environments retain their
+/// serialized bytes. Legacy MathML attributes and CSS agree for EPUB readers
+/// and MathML Core browsers, including each cell's horizontal padding.
+fn emit_paired_alignment(w: &mut Writer, rows: &[Vec<Node>]) {
+    let width = column_count(rows);
+    let align = (0..width.max(1))
+        .map(|column| {
+            if column.is_multiple_of(2) {
+                "right"
+            } else {
+                "left"
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    w.open("mstyle", &[("displaystyle", "true"), ("scriptlevel", "0")]);
+    w.open(
+        "mtable",
+        &[
+            ("columnalign", &align),
+            ("columnspacing", "0em"),
+            ("rowspacing", "0.3em"),
+            ("style", "border-spacing:0"),
+        ],
+    );
+    for row in rows {
+        w.open("mtr", &[]);
+        for column in 0..width {
+            let (align, style) = if column.is_multiple_of(2) {
+                ("right", "text-align:right;padding:0.15em 0")
+            } else {
+                ("left", "text-align:left;padding:0.15em 0")
+            };
+            w.open("mtd", &[("columnalign", align), ("style", style)]);
+            if let Some(cell) = row.get(column) {
+                if column % 2 == 1 {
+                    // The native grid opens a right-hand cell with an empty
+                    // Ord atom. Its semantic counterpart keeps a leading
+                    // relation/operator in the infix position here too.
+                    w.open("mrow", &[]);
+                    w.open("mrow", &[]);
+                    w.close("mrow");
+                    if let NodeKind::List(items) = &cell.kind {
+                        emit_run(w, items, Style::Display, None, None);
+                    } else {
+                        emit_node(w, cell, Style::Display);
+                    }
+                    w.close("mrow");
+                } else {
+                    emit_node(w, cell, Style::Display);
+                }
+            }
+            w.close("mtd");
+        }
+        w.close("mtr");
+    }
+    w.close("mtable");
+    w.close("mstyle");
 }
 
 fn emit_multline(w: &mut Writer, rows: &[Vec<Node>], style: Style) {

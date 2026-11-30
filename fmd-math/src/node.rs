@@ -69,7 +69,7 @@ impl Node {
     pub(crate) fn is_text_display(&self) -> bool {
         matches!(self.kind, NodeKind::MathIsland { display: true, .. })
             || matches!(&self.kind, NodeKind::Environment { name, .. }
-                if matches!(name.as_str(), "align*" | "gather*" | "equation*"))
+                if matches!(name.as_str(), "align*" | "alignat*" | "gather*" | "equation*"))
     }
 
     pub(crate) fn contains_text_display(&self) -> bool {
@@ -717,7 +717,8 @@ pub enum NodeKind {
     Environment {
         /// Environment name (`array`, `cases`, …).
         name: String,
-        /// The column-spec argument (`array` only), kept verbatim.
+        /// The column spec (`array`) or pair count (`alignedat`, `alignat*`),
+        /// with surrounding whitespace trimmed.
         spec: Option<String>,
         /// Rows of cells.
         rows: Vec<Vec<Node>>,

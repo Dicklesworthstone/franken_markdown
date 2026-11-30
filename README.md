@@ -1386,6 +1386,9 @@ Honest about what the renderer does not do yet.
   their paragraph, heading, list or table cell; `math_overflow` reports that
   adjustment. Their `/Formula` tags retain the original TeX, including in table
   cells. Unsupported commands preserve visible source and report `math_fallback`.
+  The shared engine supports unnumbered paired alignments with `alignedat`,
+  `alignat*`, and `split`; see [paired equation alignments](docs/MATH_PAIRED_ALIGNMENTS.md)
+  for syntax and limits.
 - **PDF inline code preserves literal text.** Repeated, leading and trailing
   spaces remain fixed-width code glyphs. Long code spans wrap at source
   separators or measured character boundaries without inserting hyphens or

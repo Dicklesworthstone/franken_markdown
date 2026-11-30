@@ -6584,6 +6584,18 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
                         }
                         continue;
                     };
+                    let Some(transform) = svg_geometry::nested_transform(
+                        &attrs,
+                        parent,
+                        geometry,
+                        container_style.transform,
+                    ) else {
+                        if !self_closing {
+                            skip_depth = 1;
+                        }
+                        continue;
+                    };
+                    container_style.transform = transform;
                     geometry
                 } else {
                     parse_svg_root_geometry(&attrs)?
@@ -13833,6 +13845,18 @@ fn parse_svg_reusable_body_elements(
                         }
                         continue;
                     };
+                    let Some(transform) = svg_geometry::nested_transform(
+                        &attrs,
+                        parent,
+                        geometry,
+                        container_style.transform,
+                    ) else {
+                        if !self_closing {
+                            skip_depth = 1;
+                        }
+                        continue;
+                    };
+                    container_style.transform = transform;
                     container_style.geometry_viewport =
                         Some(svg_geometry::viewport(geometry.view_box));
                 }

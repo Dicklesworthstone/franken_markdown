@@ -143,3 +143,73 @@ fn percentage_embedded_images_match_explicit_image_viewports() {
         ),
     );
 }
+
+
+#[test]
+fn nested_svg_viewports_match_explicit_meet_none_and_slice_transforms() {
+    let children = r#"<a href="https://example.com/nested"><rect x="10" y="20" width="10" height="5" fill="blue"/><text x="10" y="35" font-size="8">Nested</text></a>"#;
+    // Explicit visible overflow isolates placement from nested viewport clipping.
+    // These matrices follow the independent SVG viewport-to-viewBox equations.
+    for (aspect, matrix) in [
+        ("xMidYMid meet", "1.25 0 0 1.25 137.5 -5"),
+        ("none", "2.5 0 0 1.25 75 -5"),
+        ("xMaxYMax slice", "2.5 0 0 2.5 75 -80"),
+    ] {
+        assert_equivalent(
+            &format!(
+                r#"<svg width="400" height="200"><svg x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40" preserveAspectRatio="{aspect}" overflow="visible">{children}</svg><circle cx="350" cy="150" r="5" fill="red"/></svg>"#
+            ),
+            &format!(
+                r#"<svg width="400" height="200"><g transform="matrix({matrix})">{children}</g><circle cx="350" cy="150" r="5" fill="red"/></svg>"#
+            ),
+        );
+    }
+}
+
+#[test]
+fn nested_svg_position_follows_parent_and_authored_transform_order() {
+    assert_equivalent(
+        r#"<svg width="400" height="200">
+            <g transform="translate(7 11)">
+                <svg transform="scale(2)" x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40" overflow="visible">
+                    <circle cx="10" cy="20" r="2" fill="blue"/>
+                    <text x="10" y="35" font-size="8">Placed</text>
+                </svg>
+            </g>
+            <svg x="10%" y="50%" width="20%" height="25%" overflow="visible">
+                <rect width="100%" height="100%" fill="red"/>
+            </svg>
+        </svg>"#,
+        r#"<svg width="400" height="200">
+            <g transform="matrix(2.5 0 0 2.5 282 1)">
+                <circle cx="10" cy="20" r="2" fill="blue"/>
+                <text x="10" y="35" font-size="8">Placed</text>
+            </g>
+            <g transform="translate(40 100)">
+                <rect width="80" height="50" fill="red"/>
+            </g>
+        </svg>"#,
+    );
+}
+
+#[test]
+fn nested_svg_in_reused_symbols_gets_instance_placement_and_scale() {
+    let children = r#"<a href="https://example.com/reused"><rect x="10" y="20" width="10" height="5" fill="blue"/><text x="10" y="35" font-size="8">Reused</text></a>"#;
+    assert_equivalent(
+        &format!(
+            r##"<svg width="400" height="200">
+                <defs><symbol id="nested" viewBox="0 0 200 100">
+                    <svg x="25%" y="10%" width="50%" height="50%" viewBox="10 20 80 40" overflow="visible">{children}</svg>
+                </symbol></defs>
+                <use href="#nested" x="50" y="20" width="200" height="100"/>
+                <use href="#nested" x="200" y="80" width="100" height="50"/>
+            </svg>"##
+        ),
+        &format!(
+            r#"<svg width="400" height="200">
+                <g transform="matrix(1.25 0 0 1.25 87.5 5)">{children}</g>
+                <g transform="matrix(0.625 0 0 0.625 218.75 72.5)">{children}</g>
+            </svg>"#
+        ),
+    );
+}

@@ -5,8 +5,9 @@
 //! symbols change it. Resource bodies retain their existing separate units.
 
 use super::{
-    SvgRootGeometry, SvgViewBox, SvgViewport, parse_svg_number, parse_svg_preserve_aspect_ratio,
-    parse_svg_view_box, read_svg_number_token, svg_attr,
+    SvgRootGeometry, SvgTransform, SvgViewBox, SvgViewport, parse_svg_number,
+    parse_svg_preserve_aspect_ratio, parse_svg_view_box, read_svg_number_token, svg_attr,
+    svg_view_box_to_viewport_transform,
 };
 
 #[derive(Clone, Copy)]
@@ -100,6 +101,30 @@ pub(super) fn nested_geometry(
     })
 }
 
+/// Place nested SVG content after the element's own transform, using the
+/// enclosing viewport for x/y and its viewBox for the inner coordinate map.
+/// The root image's placement remains the responsibility of the PDF emitter.
+pub(super) fn nested_transform(
+    attrs: &[(String, String)],
+    parent: SvgViewport,
+    geometry: SvgRootGeometry,
+    transform: SvgTransform,
+) -> Option<SvgTransform> {
+    let x = attribute(attrs, "x", Some(parent)).unwrap_or(0.0);
+    let y = attribute(attrs, "y", Some(parent)).unwrap_or(0.0);
+    let placed = transform
+        .concat(SvgTransform::translate(x, y))
+        .concat(svg_view_box_to_viewport_transform(
+            geometry.view_box,
+            geometry.viewport,
+            geometry.preserve_aspect,
+        ));
+    [placed.a, placed.b, placed.c, placed.d, placed.e, placed.f]
+        .into_iter()
+        .all(f32::is_finite)
+        .then_some(placed)
+}
+
 /// An omitted/auto dimension uses its default; zero/negative or non-finite
 /// dimensions suppress only the instance whose viewport they would establish.
 pub(super) fn dimension(
@@ -138,7 +163,7 @@ pub(super) fn use_dimension(
     clippy::float_cmp
 )]
 mod tests {
-    use super::super::{PdfSvgImage, SvgElement, SvgRect, parse_svg_document};
+    use super::super::{PdfSvgImage, SvgElement, SvgRect, parse_svg_attrs, parse_svg_document};
     use super::*;
 
     fn near(actual: f32, expected: f32) {
@@ -370,5 +395,118 @@ mod tests {
             (rect.x, rect.y, rect.w, rect.h),
             (-100.0, -50.0, 96.0, 96.0)
         );
+    }
+    #[test]
+    fn nested_transform_places_viewbox_after_the_elements_own_transform() {
+        let parent = SvgViewport { w: 400.0, h: 200.0 };
+        for (aspect, expected) in [
+            ("xMidYMid meet", (1.25, 1.25, 137.5, -5.0)),
+            ("none", (2.5, 1.25, 75.0, -5.0)),
+            ("xMaxYMax slice", (2.5, 2.5, 75.0, -80.0)),
+        ] {
+            let attrs = parse_svg_attrs(&format!(
+                r#"x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40" preserveAspectRatio="{aspect}""#
+            ));
+            let geometry = nested_geometry(&attrs, parent).unwrap();
+            let placed = nested_transform(&attrs, parent, geometry, SvgTransform::IDENTITY).unwrap();
+            assert_eq!((placed.a, placed.d, placed.e, placed.f), expected);
+            assert_eq!((placed.b, placed.c), (0.0, 0.0));
+        }
+
+        let attrs = parse_svg_attrs(
+            r#"x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40""#,
+        );
+        let geometry = nested_geometry(&attrs, parent).unwrap();
+        let outer = SvgTransform::translate(7.0, 11.0).concat(SvgTransform::scale(2.0, 2.0));
+        let placed = nested_transform(&attrs, parent, geometry, outer).unwrap();
+        assert_eq!(
+            (placed.a, placed.d, placed.e, placed.f),
+            (2.5, 2.5, 282.0, 1.0)
+        );
+        assert_eq!(placed.apply_point(10.0, 20.0), (307.0, 51.0));
+        assert_eq!(placed.apply_point(90.0, 60.0), (507.0, 151.0));
+
+        let attrs = parse_svg_attrs(r#"x="25%" y="10%" width="50%" height="25%""#);
+        let geometry = nested_geometry(&attrs, parent).unwrap();
+        let placed = nested_transform(&attrs, parent, geometry, SvgTransform::IDENTITY).unwrap();
+        assert_eq!(
+            (placed.a, placed.d, placed.e, placed.f),
+            (1.0, 1.0, 100.0, 20.0)
+        );
+    }
+
+    #[test]
+    fn nested_svg_placement_restores_parent_transform_and_skips_overflowing_subtrees() {
+        let image = parsed(
+            r#"<svg width="400" height="200">
+            <g transform="translate(7 11)">
+                <svg x="25%" y="10%" width="50%" height="25%"
+                    viewBox="10 20 80 40" transform="scale(2)">
+                    <rect x="10" y="20" width="80" height="40"/>
+                </svg>
+                <rect width="10" height="10"/>
+            </g>
+            <svg width="1e30" height="1e30" viewBox="0 0 1e-30 1e-30">
+                <rect width="1" height="1"/>
+            </svg>
+            <rect width="10" height="10"/>
+        </svg>"#,
+        );
+        let rectangles = rects(&image);
+        assert_eq!(rectangles.len(), 3);
+        let nested = rectangles[0].style.transform;
+        assert_eq!(
+            (nested.a, nested.d, nested.e, nested.f),
+            (2.5, 2.5, 282.0, 1.0)
+        );
+        assert_eq!(
+            rectangles[1].style.transform.apply_point(0.0, 0.0),
+            (7.0, 11.0)
+        );
+        assert!(rectangles[2].style.transform.is_identity());
+    }
+
+    #[test]
+    fn nested_svg_placement_in_reused_groups_and_symbols_restores_instance_transform() {
+        let image = parsed(
+            r##"<svg width="400" height="200">
+            <defs>
+                <g id="tile">
+                    <svg x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40">
+                        <rect x="10" y="20" width="80" height="40"/>
+                    </svg>
+                    <svg width="1e30" height="1e30" viewBox="0 0 1e-30 1e-30">
+                        <rect width="1" height="1"/>
+                    </svg>
+                    <rect width="10" height="10"/>
+                </g>
+                <symbol id="icon" viewBox="0 0 400 200">
+                    <svg x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40">
+                        <rect x="10" y="20" width="80" height="40"/>
+                    </svg>
+                </symbol>
+            </defs>
+            <use href="#tile" x="10" y="5"/>
+            <use href="#icon" x="30" y="20" width="400" height="200"/>
+            <rect width="10" height="10"/>
+        </svg>"##,
+        );
+        let rectangles = rects(&image);
+        assert_eq!(rectangles.len(), 4);
+        let group = rectangles[0].style.transform;
+        assert_eq!(
+            (group.a, group.d, group.e, group.f),
+            (1.25, 1.25, 147.5, 0.0)
+        );
+        assert_eq!(
+            rectangles[1].style.transform.apply_point(0.0, 0.0),
+            (10.0, 5.0)
+        );
+        let symbol = rectangles[2].style.transform;
+        assert_eq!(
+            (symbol.a, symbol.d, symbol.e, symbol.f),
+            (1.25, 1.25, 167.5, 15.0)
+        );
+        assert!(rectangles[3].style.transform.is_identity());
     }
 }

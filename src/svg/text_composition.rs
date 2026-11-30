@@ -84,7 +84,7 @@ fn compose(source: &str, covers: impl Fn(char) -> bool) -> Option<Composed> {
             if count > 64 {
                 return None;
             }
-            base = BundledFlowFonts::canonical_latin_composite(base, mark)?;
+            base = BundledFlowFonts::canonical_composite(base, mark)?;
             end = offset + mark.len_utf8();
             chars.next();
         }

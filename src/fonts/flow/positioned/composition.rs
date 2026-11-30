@@ -1,12 +1,13 @@
-//! Canonical glyph composition for the bundled Latin reader profile.
+//! Canonical glyph composition for the bundled reader profile.
 //!
 //! This is NOT a general Unicode normalizer. It accepts only complete chains
-//! of canonical Latin base+mark compositions, with an actual glyph in the
+//! of canonical Latin, Greek and Cyrillic base+mark compositions, with an actual glyph in the
 //! requested face. Other sequences continue to the strict positioned shaper.
 //! The transient glyph text never replaces logical_text or source offsets.
 //!
 //! Data: Unicode 15.1.0 canonical two-scalar decompositions for U+00C0..U+024F
-//! and U+1E00..U+1EFF, second scalar U+0300..U+036F, excluding pairs whose NFC
+//! and U+1E00..U+1EFF, plus Greek/Cyrillic letters in U+0370..U+052F,
+//! second scalar U+0300..U+036F, excluding pairs whose NFC
 //! is not the target character (UAX #15 composition exclusions). No compatibility
 //! mappings are used. Rows are (mark, sorted bases, corresponding composites).
 //! The executable Node data oracle checks every pair against ICU NFC/NFD.
@@ -23,6 +24,16 @@ impl BundledFlowFonts {
     /// resulting glyph. There is no font lookup or allocation in this method.
     #[must_use]
     pub fn canonical_latin_composite(base: char, mark: char) -> Option<char> {
+        if matches!(base as u32, 0x0370..=0x052f) {
+            return None;
+        }
+        compose_pair(base, mark)
+    }
+
+    /// Look up a canonical composition in the bundled Latin, Greek and Cyrillic
+    /// text profile. Callers must verify the complete chain and glyph coverage.
+    #[must_use]
+    pub fn canonical_composite(base: char, mark: char) -> Option<char> {
         compose_pair(base, mark)
     }
 }
@@ -31,6 +42,7 @@ struct SourceUnit {
     rendered: Range<usize>,
     source: Range<usize>,
     utf16: Range<usize>,
+    composite: Option<char>,
 }
 
 /// Return None when this word requires real mark positioning. Do not partially
@@ -51,8 +63,9 @@ pub(super) fn shape(
         return Ok(None);
     };
     let font = fonts.faces[primary].font;
-    if !text.chars().all(|ch| {
-        let glyph = font.glyph_index(if ch == '\t' { ' ' } else { ch });
+    // Unchanged scalars retain ordinary fallback (symbols, CJK and emoji).
+    if !units.iter().filter_map(|unit| unit.composite).all(|ch| {
+        let glyph = font.glyph_index(ch);
         glyph != 0 && glyph < font.num_glyphs
     }) {
         return Ok(None); // Do not silently swap faces to get a composite.
@@ -109,6 +122,7 @@ fn compose_word(source: &str) -> Option<(String, Vec<SourceUnit>)> {
             rendered: rendered_start..text.len(),
             source: start..end,
             utf16: utf16_start..utf16,
+            composite: (marks != 0).then_some(base),
         });
     }
     Some((text, units))
@@ -124,13 +138,13 @@ fn compose_pair(base: char, mark: char) -> Option<char> {
 const COMPOSITIONS: &[(char, &str, &str)] = &[
     (
         '\u{0300}',
-        "AEINOUWYaeinouwyÂÊÔÜâêôüĂăĒēŌōƠơƯư",
-        "ÀÈÌǸÒÙẀỲàèìǹòùẁỳẦỀỒǛầềồǜẰằḔḕṐṑỜờỪừ",
+        "AEINOUWYaeinouwyÂÊÔÜâêôüĂăĒēŌōƠơƯưЕИеи",
+        "ÀÈÌǸÒÙẀỲàèìǹòùẁỳẦỀỒǛầềồǜẰằḔḕṐṑỜờỪừЀЍѐѝ",
     ),
     (
         '\u{0301}',
-        "ACEGIKLMNOPRSUWYZacegiklmnoprsuwyzÂÅÆÇÊÏÔÕØÜâåæçêïôõøüĂăĒēŌōŨũƠơƯư",
-        "ÁĆÉǴÍḰĹḾŃÓṔŔŚÚẂÝŹáćéǵíḱĺḿńóṕŕśúẃýźẤǺǼḈẾḮỐṌǾǗấǻǽḉếḯốṍǿǘẮắḖḗṒṓṸṹỚớỨứ",
+        "ACEGIKLMNOPRSUWYZacegiklmnoprsuwyzÂÅÆÇÊÏÔÕØÜâåæçêïôõøüĂăĒēŌōŨũƠơƯưΑΕΗΙΟΥΩαεηιουωϊϋϒГКгк",
+        "ÁĆÉǴÍḰĹḾŃÓṔŔŚÚẂÝŹáćéǵíḱĺḿńóṕŕśúẃýźẤǺǼḈẾḮỐṌǾǗấǻǽḉếḯốṍǿǘẮắḖḗṒṓṸṹỚớỨứΆΈΉΊΌΎΏάέήίόύώΐΰϓЃЌѓќ",
     ),
     (
         '\u{0302}',
@@ -144,10 +158,14 @@ const COMPOSITIONS: &[(char, &str, &str)] = &[
     ),
     (
         '\u{0304}',
-        "AEGIOUYaegiouyÄÆÕÖÜäæõöüǪǫȦȧȮȯḶḷṚṛ",
-        "ĀĒḠĪŌŪȲāēḡīōūȳǞǢȬȪǕǟǣȭȫǖǬǭǠǡȰȱḸḹṜṝ",
+        "AEGIOUYaegiouyÄÆÕÖÜäæõöüǪǫȦȧȮȯИУиуḶḷṚṛ",
+        "ĀĒḠĪŌŪȲāēḡīōūȳǞǢȬȪǕǟǣȭȫǖǬǭǠǡȰȱӢӮӣӯḸḹṜṝ",
     ),
-    ('\u{0306}', "AEGIOUaegiouȨȩẠạ", "ĂĔĞĬŎŬăĕğĭŏŭḜḝẶặ"),
+    (
+        '\u{0306}',
+        "AEGIOUaegiouȨȩАЕЖИУаежиуẠạ",
+        "ĂĔĞĬŎŬăĕğĭŏŭḜḝӐӖӁЙЎӑӗӂйўẶặ",
+    ),
     (
         '\u{0307}',
         "ABCDEFGHIMNOPRSTWXYZabcdefghmnoprstwxyzŚśŠšſṢṣ",
@@ -155,8 +173,8 @@ const COMPOSITIONS: &[(char, &str, &str)] = &[
     ),
     (
         '\u{0308}',
-        "AEHIOUWXYaehiotuwxyÕõŪū",
-        "ÄËḦÏÖÜẄẌŸäëḧïöẗüẅẍÿṎṏṺṻ",
+        "AEHIOUWXYaehiotuwxyÕõŪūΙΥιυϒІАЕЖЗИОУЧЫЭаежзиоучыэіӘәӨө",
+        "ÄËḦÏÖÜẄẌŸäëḧïöẗüẅẍÿṎṏṺṻΪΫϊϋϔЇӒЁӜӞӤӦӰӴӸӬӓёӝӟӥӧӱӵӹӭїӚӛӪӫ",
     ),
     (
         '\u{0309}',
@@ -164,13 +182,13 @@ const COMPOSITIONS: &[(char, &str, &str)] = &[
         "ẢẺỈỎỦỶảẻỉỏủỷẨỂỔẩểổẲẳỞởỬử",
     ),
     ('\u{030a}', "AUauwy", "ÅŮåůẘẙ"),
-    ('\u{030b}', "OUou", "ŐŰőű"),
+    ('\u{030b}', "OUouУу", "ŐŰőűӲӳ"),
     (
         '\u{030c}',
         "ACDEGHIKLNORSTUZacdeghijklnorstuzÜüƷʒ",
         "ǍČĎĚǦȞǏǨĽŇǑŘŠŤǓŽǎčďěǧȟǐǰǩľňǒřšťǔžǙǚǮǯ",
     ),
-    ('\u{030f}', "AEIORUaeioru", "ȀȄȈȌȐȔȁȅȉȍȑȕ"),
+    ('\u{030f}', "AEIORUaeioruѴѵ", "ȀȄȈȌȐȔȁȅȉȍȑȕѶѷ"),
     ('\u{0311}', "AEIORUaeioru", "ȂȆȊȎȒȖȃȇȋȏȓȗ"),
     ('\u{031b}', "OUou", "ƠƯơư"),
     (
@@ -233,7 +251,8 @@ mod tests {
             assert_eq!(bases.chars().count(), composites.chars().count());
             count += bases.chars().count();
         }
-        assert_eq!(count, 497);
+        assert_eq!(count, 571);
+        assert!(BundledFlowFonts::canonical_latin_composite('И', '\u{0306}').is_none());
     }
 
     #[test]

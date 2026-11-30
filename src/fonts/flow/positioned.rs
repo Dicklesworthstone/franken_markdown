@@ -1,4 +1,4 @@
-//! Bridge positioned Latin combining sequences into the reader's owned runs.
+//! Bridge canonically composed and positioned combining sequences into the reader's owned runs.
 //!
 //! Ordinary text keeps the established bundled-font path. Only a word carrying
 //! U+0300..U+036F marks uses canonical glyph composition or the strict OpenType
@@ -15,10 +15,8 @@ pub(super) fn is_mark(ch: char) -> bool {
     matches!(ch as u32, 0x0300..=0x036f)
 }
 
-// Whitespace remains a separate segment so tabs retain the established four-
-// space behavior. The strict shaper accepts Latin, not Greek/Cyrillic/symbols;
-// those still use the existing profile. A mark after a non-Latin base is thus
-// refused as an unattached mark rather than assigned to a different script.
+// Keep whitespace independent so tabs retain their four-space advance. A Greek
+// or Cyrillic base owns its marks even if another word needs strict positioning.
 fn segment_kind(text: &str, offset: usize, ch: char) -> u8 {
     if ch.is_whitespace() {
         0
@@ -32,7 +30,9 @@ fn segment_kind(text: &str, offset: usize, ch: char) -> u8 {
         // Keep that pair in the non-Latin segment when another word requires
         // mark positioning; do not strand its selector in the following run.
         2
-    } else if matches!(ch as u32, 0x20..=0x024f | 0x0300..=0x036f) {
+    } else if matches!(ch as u32, 0x0370..=0x0482 | 0x048a..=0x052f) {
+        3
+    } else if matches!(ch as u32, 0x20..=0x024f | 0x0300..=0x036f | 0x1e00..=0x1eff) {
         1
     } else {
         2
@@ -83,10 +83,9 @@ impl BundledFlowFonts {
         let mut chars = text.char_indices().peekable();
         while let Some((offset, first)) = chars.next() {
             let kind = segment_kind(text, offset, first);
-            while chars
-                .peek()
-                .is_some_and(|(offset, ch)| segment_kind(text, *offset, *ch) == kind)
-            {
+            while chars.peek().is_some_and(|(offset, ch)| {
+                segment_kind(text, *offset, *ch) == kind || (kind == 3 && is_mark(*ch))
+            }) {
                 chars.next();
             }
             let end = chars.peek().map_or(text.len(), |(offset, _)| *offset);
@@ -102,6 +101,11 @@ impl BundledFlowFonts {
             } else if source.chars().any(is_mark) {
                 // Whole-sequence fallback only: attaching a mark using another
                 // font's anchors would invent invalid geometry and identities.
+                if kind == 3 {
+                    return Err(format!(
+                        "bundled flow needs a host shaper for the combining sequence at byte {start}"
+                    ));
+                }
                 let covers = |face: Face| {
                     source.chars().all(|ch| {
                         let glyph = face.font.glyph_index(ch);

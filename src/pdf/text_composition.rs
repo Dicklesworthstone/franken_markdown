@@ -1,6 +1,6 @@
 //! Font-aware glyph selection while retaining the original PDF text.
 //!
-//! Canonical Latin composition requires a complete base/mark chain and an
+//! Canonical composition requires a complete base/mark chain and an
 //! available composed glyph. A separate finite fallback table retains the
 //! renderer's historical base-letter approximations for missing superscript,
 //! subscript and phonetic glyphs. Both transformations affect glyph selection
@@ -200,7 +200,7 @@ fn complete_composite(cluster: &str) -> Option<char> {
         if marks > MAX_MARKS || !is_mark(mark) {
             return None;
         }
-        base = BundledFlowFonts::canonical_latin_composite(base, mark)?;
+        base = BundledFlowFonts::canonical_composite(base, mark)?;
     }
     (marks > 0).then_some(base)
 }

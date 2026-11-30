@@ -254,3 +254,87 @@ fn public_svg_anchor_and_replayed_strokes_keep_exact_source() {
         .0;
     assert_eq!(marked.matches("BT /F").count(), 2);
 }
+
+#[test]
+fn greek_and_cyrillic_combining_marks_match_glyphs_and_retain_source() {
+    use franken_markdown::flow_display::{FlowInlineStyle, FlowTextRole};
+    use franken_markdown::fonts::BundledFlowFonts;
+    use franken_markdown::svg::{SvgOptions, render_svg_with_diagnostics};
+
+    let expected = "Ί ΐ ΰ Й ё ї";
+    let clusters = [
+        "Ι\u{301}",
+        " ",
+        "ι\u{308}\u{301}",
+        " ",
+        "υ\u{308}\u{301}",
+        " ",
+        "И\u{306}",
+        " ",
+        "е\u{308}",
+        " ",
+        "і\u{308}",
+    ];
+    let text = clusters.concat();
+    let source = text.as_str();
+    for family in [FontFamily::Sans, FontFamily::Serif] {
+        let fonts = BundledFlowFonts::new(family).unwrap();
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let style = FlowInlineStyle {
+                bold,
+                italic,
+                ..FlowInlineStyle::default()
+            };
+            let run = fonts
+                .shape(source, 14.0, FlowTextRole::Body, style)
+                .unwrap();
+            let canonical = fonts
+                .shape(expected, 14.0, FlowTextRole::Body, style)
+                .unwrap();
+            assert_eq!(run.glyphs, canonical.glyphs);
+            assert_eq!(run.total_advance, canonical.total_advance);
+            assert_eq!(run.logical_text, source);
+            assert_eq!(run.clusters.len(), expected.chars().count());
+            let mut end = 0;
+            let mut utf16 = 0;
+            for (cluster, input) in run.clusters.iter().zip(clusters) {
+                let original = &source[cluster.byte_range.clone()];
+                assert_eq!(cluster.byte_range.start, end);
+                assert_eq!(
+                    cluster.utf16_range,
+                    utf16..utf16 + original.encode_utf16().count()
+                );
+                assert_eq!(original, input);
+                end = cluster.byte_range.end;
+                utf16 = cluster.utf16_range.end;
+            }
+            assert_eq!(end, source.len());
+        }
+        let options = options(family);
+        let pdf = render(source, &options, "decomposed");
+        assert_eq!(
+            draw_ops(&pdf),
+            draw_ops(&render(expected, &options, "precomposed"))
+        );
+        assert!(content(&pdf).contains("/ActualText"));
+        let layer = verification_text_layer(&parse_markdown(source), &options).unwrap();
+        assert!(layer.pages[0].runs.iter().any(|run| run.text == source));
+
+        let mut svg = SvgOptions::default();
+        svg.theme.font = family;
+        let paint = |s| {
+            let (bytes, report, warnings) = render_svg_with_diagnostics(&parse_markdown(s), &svg);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(report.glyphs_missing, 0);
+            String::from_utf8(bytes)
+                .unwrap()
+                .lines()
+                .filter(|line| line.contains("<use ") || line.contains("<path id="))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let drawn = paint(source);
+        assert!(!drawn.is_empty());
+        assert_eq!(drawn, paint(expected));
+    }
+}

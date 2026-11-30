@@ -10,9 +10,11 @@ const pairs = new Map();
 for (const [mark, bases, composites] of rows) {
   bases.forEach((base, index) => pairs.set(base + mark, composites[index]));
 }
-test('all 497 production pairs agree with ICU canonical composition and decomposition', () => {
+test('all 571 production pairs agree with ICU canonical composition and decomposition', () => {
   assert.equal(rows.length, 25);
-  assert.equal(pairs.size, 497);
+  assert.equal(pairs.size, 571);
+  const greekOrCyrillic = [...pairs.keys()].filter(pair => /^[\u0370-\u052f]/u.test(pair));
+  assert.equal(greekOrCyrillic.length, 74);
   let previous = 0;
   for (const [mark, bases, composites] of rows) {
     assert.ok(mark.codePointAt(0) > previous);

@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Nested dollar-delimited math inside complete TeX groups stays inside its
+  containing formula across native and standalone interactive parsing. Inner
+  links, images, notes and table pipes retain mathematical ownership; enclosing
+  links and later prose keep their source ranges. Unmatched braces cannot make
+  prices consume later formulas, and repeated probes share bounded indexes.
+
 - GitHub-style heading fragments with repeated separators resolve to their
   source headings across HTML, PDF, EPUB, SVG, books, offline workspaces and
   language-server navigation. Exact IDs and note targets retain precedence;

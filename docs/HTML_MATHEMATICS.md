@@ -24,10 +24,21 @@ Costs $5 and $x = 1$.
 ```
 
 Only `x = 1` is mathematics in this example. Escaped dollars remain literal
-math content, and an ineligible dollar inside a group opened by the candidate
-(such as `$\text{Price $5} + x$`) does not end the scan. Display-math
-delimiters retain their existing rules. Table parsing additionally preserves
-its conservative cell-boundary rules.
+math content. A complete, unescaped TeX group opened by a formula owns all
+of its dollar signs, including prices and nested mathematical islands:
+
+```markdown
+The condition is $x=1\text{ if $n_1>0$ and $m^2=4$}$.
+The cost is $\text{Price $5} + x$.
+```
+
+The complete outer formulas remain intact. Dollars inside these groups do
+not activate Markdown links, images, emphasis or table separators. This
+also applies to inline display-style `$$...$$` formulas and nested groups.
+Escaped braces are literal content; an unmatched opening brace cannot hide
+a later formula or intervening prose. For example, `Costs $5 {and **kept**
+$x = 1$.` keeps the price literal, the word bold and the final formula intact.
+Table parsing additionally preserves its conservative cell-boundary rules.
 
 These rules apply to the native parser and its source-aware entry points.
 The standalone interactive renderer uses the same dollar ownership while
@@ -82,6 +93,13 @@ text-island formulas and compares their MathML atoms with the actual vector
 layout's glyph atoms.
 
 `cargo test --test mathml_text_semantics_test` exercises the public buffered,
-streamed, fragment and browser adapter paths. When Python 3 is installed, it
+streamed, fragment and browser adapter paths for single-dollar, inline
+display-style and standalone display formulas. When Python 3 is installed, it
 also independently inflates single-document and book EPUBs and parses their
 chapter XML to verify that the formulas and nested styles survived packaging.
+
+`cargo test --test parser_math_groups` covers nested dollar ownership, hidden
+Markdown, enclosing links, formula pipes in table headers and rows, malformed
+groups, original Unicode source spans and bounded recovery from thousands of
+nested prices. `node --test tests/interactive_math_groups.test.mjs` checks the
+same source-preservation behavior in the standalone interactive renderer.

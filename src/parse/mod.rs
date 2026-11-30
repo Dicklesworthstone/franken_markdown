@@ -202,6 +202,9 @@ struct InlineWorkBudget {
     remaining: usize,
     exhausted: bool,
     limit: Option<InlineLimit>,
+    // Slice addresses are valid only for the current outer inline run. Clear
+    // every index before that run releases its character buffers.
+    math_delimiters: HashMap<(usize, usize), MathDelimiterIndex>,
 }
 
 impl InlineWorkBudget {
@@ -4942,7 +4945,7 @@ fn visit_table_row_cells<'a>(line: &'a str, mut emit: impl FnMut(&'a str)) {
     // Math uses the same delimiter admission rules as the inline parser. Its
     // closing runs are indexed once: many unmatched dollars must not repeatedly
     // rescan the row, or prevent a later formula from protecting its own pipes.
-    let mut math_runs = TableMathRuns::new(bytes);
+    let math_runs = MathDelimiterIndex::new(bytes);
     let mut cell_start = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
@@ -4970,7 +4973,7 @@ fn visit_table_row_cells<'a>(line: &'a str, mut emit: impl FnMut(&'a str)) {
                 continue;
             }
             if let Some(after) = math_delimiter_content_start(bytes, i, len, len)
-                && let Some(end) = math_runs.close_after(bytes, after, len)
+                && let Some(end) = math_runs.close_after(bytes, after, len, true)
             {
                 i = end + len;
             } else {
@@ -5906,6 +5909,9 @@ fn parse_inlines_chars_with_refs_profiled(
         }
     }
     profiler.inline_work.depth -= 1;
+    if outermost {
+        profiler.inline_work.math_delimiters.clear();
+    }
     if profiler.inline_work.exhausted {
         if outermost {
             profiler.destination_rollback(destination_mark);
@@ -6434,136 +6440,177 @@ fn math_delimiter_can_close<T: Copy + Into<u32>>(
                 .is_some_and(|&unit| matches!(unit.into(), 0x30..=0x39)))
 }
 
-/// Table boundaries need a conservative pairing rule in addition to the shared
-/// inline grammar: `$12 | $19 | $x|y$` must keep its price columns. Only the first
-/// unescaped same-width run may close a table formula, except for an ineligible
-/// single dollar inside a TeX group opened by this formula. A single dollar
-/// before a digit, or one directly after a real pipe and before word/TeX content,
-/// belongs to the following cell instead of closing the preceding one.
+/// Sparse dollar runs with their next visible closing candidates. Complete,
+/// unescaped TeX groups are opaque to a formula opened before the group: a
+/// nested $...$ island in \text{...} cannot close its containing formula.
 ///
-/// `$12|$|x|$` is also ambiguous. A numeric opener cannot close directly after a
-/// real pipe: prefer preserving a price column over merging it with its neighbor.
-/// Ordinary `$2|x$` and `$|x|$` still work; numeric math ending in a pipe can escape
-/// that pipe. These are table-boundary preferences, not changes to inline math.
-///
-/// Index all candidate runs once, including ineligible closers, and advance each
-/// lookup cursor monotonically. Failed and ambiguous probes stay linear without
-/// borrowing or exhausting an individual cell's inline work budget.
-struct TableMathRuns {
-    runs: [Vec<TableMathRun>; 2],
-    next: [usize; 2],
-    // Only ineligible dollars inside TeX groups need this secondary index.
-    // A body may start only within the stored range: it must open every
-    // skipped group and close them before the indexed dollar.
-    grouped: HashMap<usize, (std::ops::RangeInclusive<usize>, usize)>,
+/// Build the group pairs and runs once, then walk backwards. Entering a paired
+/// closing brace saves the outside candidates; its opening brace restores
+/// them. Runs inside the group retain their own candidates, so a dollar opened
+/// inside an ordinary prose brace still sees the rest of its source. Unmatched
+/// braces never hide later prices, formulas, links or table separators.
+#[derive(Default)]
+struct MathDelimiterIndex {
+    runs: Vec<MathDelimiterRun>,
 }
 
-struct TableMathRun {
+struct MathDelimiterRun {
     start: usize,
+    end: usize,
+    next: [Option<usize>; 3],
     can_close: bool,
     after_pipe: bool,
+    starts_cell: bool,
 }
 
-impl TableMathRuns {
-    fn new(bytes: &[u8]) -> Self {
-        let mut index = Self {
-            runs: [Vec::new(), Vec::new()],
-            next: [0; 2],
-            grouped: HashMap::new(),
-        };
-        if !bytes.contains(&b'$') {
+enum MathDelimiterEvent {
+    Open(bool),
+    Close,
+    Run(usize, usize),
+}
+
+impl MathDelimiterIndex {
+    fn new<T: Copy + Into<u32>>(units: &[T]) -> Self {
+        let mut index = Self::default();
+        if !units.iter().any(|&unit| unit.into() == 0x24) {
             return index;
         }
+        let mut events = Vec::new();
         let mut braces = Vec::new();
-        let mut pending = Vec::new();
         let mut pos = 0;
         let mut last_pipe = None;
-        while pos < bytes.len() {
-            if bytes[pos] == b'\\' {
-                // Only ASCII delimiter positions matter here. Skipping the
-                // first byte of a non-ASCII escaped character is sufficient:
-                // its continuation bytes cannot contain a dollar/backslash.
-                pos += usize::from(pos + 1 < bytes.len()) + 1;
-            } else if bytes[pos] == b'$' {
-                let len = ascii_run_len(bytes, pos, b'$');
-                if matches!(len, 1 | 2) {
-                    let after_pipe = pos > 0 && last_pipe == Some(pos - 1);
-                    let following = bytes.get(pos + len);
+        while pos < units.len() {
+            match units[pos].into() {
+                0x5c => pos += usize::from(pos + 1 < units.len()) + 1,
+                0x24 => {
+                    let start = pos;
+                    while pos < units.len() && units[pos].into() == 0x24 {
+                        pos += 1;
+                    }
+                    let width = pos - start;
+                    let after_pipe = start > 0 && last_pipe == Some(start - 1);
                     let starts_cell = after_pipe
-                        && following.is_some_and(|byte| {
-                            byte.is_ascii_alphanumeric() || *byte == b'\\' || !byte.is_ascii()
+                        && units.get(pos).is_some_and(|&unit| {
+                            matches!(unit.into(), 0x30..=0x39 | 0x41..=0x5a | 0x61..=0x7a | 0x5c | 0x80..)
                         });
-                    let can_close = math_delimiter_can_close(bytes, pos, len, len) && !starts_cell;
-                    if len == 1 {
-                        if can_close {
-                            // An opener must own the enclosing brace of every skipped dollar.
-                            // Link all pending runs once, including those in nested groups.
-                            let closer = index.runs[0].len();
-                            // A still-open brace from an earlier table cell must not
-                            // let a price consume this closer and the intervening cells.
-                            let first_body = braces.last().map_or(0, |&open| open + 1);
-                            let mut earliest = usize::MAX;
-                            for (price, brace) in pending.drain(..).rev() {
-                                earliest = earliest.min(brace);
-                                if first_body <= earliest {
-                                    index.grouped.insert(price, (first_body..=earliest, closer));
-                                }
-                            }
-                        } else if !starts_cell && let Some(&brace) = braces.last() {
-                            pending.push((pos, brace));
-                        } else {
-                            pending.clear();
+                    let run = index.runs.len();
+                    index.runs.push(MathDelimiterRun {
+                        start,
+                        end: pos,
+                        next: [None; 3],
+                        can_close: math_delimiter_can_close(units, start, width, width),
+                        after_pipe,
+                        starts_cell,
+                    });
+                    events.push(MathDelimiterEvent::Run(run, width));
+                }
+                0x7b => {
+                    braces.push(events.len());
+                    events.push(MathDelimiterEvent::Open(false));
+                    pos += 1;
+                }
+                0x7d => {
+                    if let Some(open) = braces.pop() {
+                        events[open] = MathDelimiterEvent::Open(true);
+                        events.push(MathDelimiterEvent::Close);
+                    }
+                    pos += 1;
+                }
+                unit => {
+                    if unit == 0x7c {
+                        last_pipe = Some(pos);
+                    }
+                    pos += 1;
+                }
+            }
+        }
+        let mut next = [None; 3];
+        let mut outside = Vec::new();
+        for event in events.into_iter().rev() {
+            match event {
+                MathDelimiterEvent::Close => outside.push(next),
+                MathDelimiterEvent::Open(true) => {
+                    if let Some(saved) = outside.pop() {
+                        next = saved;
+                    }
+                }
+                MathDelimiterEvent::Open(false) => {}
+                MathDelimiterEvent::Run(run, width) => {
+                    index.runs[run].next = next;
+                    if matches!(width, 1 | 2) {
+                        next[width - 1] = Some(run);
+                        if width == 2 && index.runs[run].can_close {
+                            next[2] = Some(run);
                         }
                     }
-                    index.runs[len - 1].push(TableMathRun {
-                        start: pos,
-                        can_close,
-                        after_pipe,
-                    });
                 }
-                pos += len;
-            } else {
-                match bytes[pos] {
-                    b'{' => braces.push(pos),
-                    b'}' => {
-                        braces.pop();
-                    }
-                    b'|' => last_pipe = Some(pos),
-                    _ => {}
-                }
-                pos += 1;
             }
         }
         index
     }
 
-    fn close_after(&mut self, bytes: &[u8], after: usize, width: usize) -> Option<usize> {
-        let runs = &self.runs[width - 1];
-        let next = &mut self.next[width - 1];
-        // The body must be nonempty; an immediately adjacent run is not a
-        // closer. Caller positions only advance through a row.
-        while runs.get(*next).is_some_and(|run| run.start <= after) {
-            *next += 1;
-        }
-        let mut close = runs.get(*next)?;
-        if !close.can_close {
-            let (body_starts, closer) = self.grouped.get(&close.start)?;
-            if !body_starts.contains(&after) {
-                return None;
-            }
-            close = &runs[*closer];
+    fn close_after<T: Copy + Into<u32>>(
+        &self,
+        units: &[T],
+        after: usize,
+        width: usize,
+        table: bool,
+    ) -> Option<usize> {
+        // Longer runs can expose their final one- or two-dollar suffix as an
+        // opener after literal prefixes. Both suffixes share the same end.
+        // Only an entire one- or two-dollar run can be a closing candidate.
+        let opener = self.runs.binary_search_by_key(&after, |run| run.end).ok()?;
+        let lane = if width == 2 && !table { 2 } else { width - 1 };
+        let close = &self.runs[self.runs[opener].next[lane]?];
+        if close.start <= after || !close.can_close || (table && close.starts_cell) {
+            return None;
         }
         let numeric_opener = width == 1
-            && (bytes.get(after).is_some_and(u8::is_ascii_digit)
-                || (bytes
+            && (units
+                .get(after)
+                .is_some_and(|&unit| matches!(unit.into(), 0x30..=0x39))
+                || (units
                     .get(after)
-                    .is_some_and(|byte| matches!(byte, b'+' | b'-'))
-                    && bytes.get(after + 1).is_some_and(u8::is_ascii_digit)));
-        (!(numeric_opener && close.after_pipe)).then_some(close.start)
+                    .is_some_and(|&unit| matches!(unit.into(), 0x2b | 0x2d))
+                    && units
+                        .get(after + 1)
+                        .is_some_and(|&unit| matches!(unit.into(), 0x30..=0x39))));
+        // Preserve the table-specific preference for separate price cells:
+        // $12|$|x|$ must not become one formula spanning multiple columns.
+        (!(table && numeric_opener && close.after_pipe)).then_some(close.start)
     }
 }
 
-/// Parse a math delimiter run `$` or `$$`, returning inner TeX text and next index.
+fn indexed_math_delim(
+    chars: &[char],
+    after: usize,
+    want: usize,
+    work: &mut InlineWorkBudget,
+) -> Option<(String, usize)> {
+    let key = (chars.as_ptr() as usize, chars.len());
+    if !work.math_delimiters.contains_key(&key) {
+        // Account for the dollar check, forward scan and reverse event walk
+        // before allocating, including a long prose prefix before the opener.
+        if !work.charge(chars.len().saturating_mul(3)) {
+            return None;
+        }
+        work.math_delimiters
+            .insert(key, MathDelimiterIndex::new(chars));
+    }
+    let index = work.math_delimiters.get(&key)?;
+    let comparisons = index.runs.len().checked_ilog2().unwrap_or(0) as usize + 1;
+    let close = index.close_after(chars, after, want, false);
+    if !work.charge(comparisons) {
+        return None;
+    }
+    let end = close?;
+    if !work.charge(end - after) {
+        return None;
+    }
+    Some((chars[after..end].iter().collect(), end + want))
+}
+
+/// Parse a math delimiter run $ or $$, returning inner TeX text and next index.
 fn parse_math_delim(
     chars: &[char],
     i: usize,
@@ -6574,11 +6621,18 @@ fn parse_math_delim(
     let after = math_delimiter_content_start(chars, i, open_run, want)?;
     let mut j = after;
     let mut found = None;
-    let mut brace_depth = 0usize;
     while j < chars.len() {
         if chars[j] == '\\' && j + 1 < chars.len() {
             j += 2;
             continue;
+        }
+        if chars[j] == '{' {
+            // Most formulas need no index. Once a candidate encounters a group,
+            // share one bounded index with subsequent probes of this same slice.
+            if !work.charge(j - after) {
+                return None;
+            }
+            return indexed_math_delim(chars, after, want, work);
         }
         if chars[j] == '$' {
             let run = run_len(chars, j, '$', work)?;
@@ -6586,20 +6640,13 @@ fn parse_math_delim(
                 found = Some(j);
                 break;
             }
-            // An unmatched price must not borrow a later formula's closing
-            // dollar. Leave this ineligible opener for the ordinary tokenizer.
-            // TeX groups may contain literal prices, as in \text{USD $5};
-            // escaped dollars and braces were already skipped above.
-            if want == 1 && run == 1 && brace_depth == 0 {
+            // An unmatched price cannot borrow a later formula's closing
+            // dollar. Complete groups are handled by the index above.
+            if want == 1 && run == 1 {
                 break;
             }
             j += run;
         } else {
-            match chars[j] {
-                '{' => brace_depth += 1,
-                '}' => brace_depth = brace_depth.saturating_sub(1),
-                _ => {}
-            }
             j += 1;
         }
     }

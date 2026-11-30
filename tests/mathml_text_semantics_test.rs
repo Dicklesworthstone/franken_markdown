@@ -12,7 +12,7 @@ const STYLED: &str = r"\textbf{Case $k_j$: \textit{positive} \& <proof>}";
 
 fn source() -> String {
     format!(
-        "# Scientific conditions\n\nBefore $x_{{\\text{{angle \\alpha}}}}$ after.\n\n$$\n{CONDITION}\n$$\n\n$$\n{STYLED}\n$$\n"
+        "# Scientific conditions\n\nBefore $x_{{\\text{{angle \\alpha}}}}$ after.\n\n$$\n{CONDITION}\n$$\n\n$$\n{STYLED}\n$$\n\nInline ${CONDITION}$ and ${STYLED}$.\n\nInline display $${CONDITION}$$ and $${STYLED}$$.\n"
     )
 }
 
@@ -41,9 +41,9 @@ fn assert_semantics(html: &str) {
     }
     assert!(!html.contains("<proof>"));
     assert!(!html.contains("<mtext> if  and </mtext>"));
-    assert_eq!(html.matches("<math ").count(), 3);
-    assert_eq!(html.matches("<mi>n</mi>").count(), 1);
-    assert_eq!(html.matches("<mi>m</mi>").count(), 1);
+    assert_eq!(html.matches("<math ").count(), 7);
+    assert_eq!(html.matches("<mi>n</mi>").count(), 3);
+    assert_eq!(html.matches("<mi>m</mi>").count(), 3);
 }
 
 #[test]
@@ -137,12 +137,12 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
     chapter = ET.fromstring(archive.read('OEBPS/chapter-1.xhtml'))
     ns = '{http://www.w3.org/1998/Math/MathML}'
     formulas = list(chapter.iter(ns + 'math'))
-    assert len(formulas) == 3, 'all inline and display formulas must be MathML'
+    assert len(formulas) == 7, 'all inline and display formulas must be MathML'
     names = [node.text for math in formulas for node in math.iter(ns + 'mi')]
     for symbol in ['α', 'n', 'm', 'k', 'j']:
         assert symbol in names, ('lost mathematical atom', symbol, names)
-    assert sum(1 for math in formulas for node in math.iter(ns + 'msub')) >= 3
-    assert sum(1 for math in formulas for node in math.iter(ns + 'msup')) == 1
+    assert sum(1 for math in formulas for node in math.iter(ns + 'msub')) >= 7
+    assert sum(1 for math in formulas for node in math.iter(ns + 'msup')) == 3
     texts = [node for math in formulas for node in math.iter(ns + 'mtext')]
     assert any(node.text == 'positive' and node.get('mathvariant') == 'italic' for node in texts)
     assert any('& <proof>' in (node.text or '') for node in texts)

@@ -4,9 +4,9 @@ Mermaid fences use the same first-party SVG compiler in HTML, PDF, SVG posters,
 and EPUB. Rendering does not load Mermaid.js, execute scripts, or contact the
 network. Flowcharts (`graph`/`flowchart`), state diagrams
 (`stateDiagram`/`stateDiagram-v2`), class diagrams (`classDiagram`), entity-relationship
-diagrams (`erDiagram`), sequence diagrams (`sequenceDiagram`), pie charts, and
-timelines (`timeline`), and calendar-day Gantt charts (`gantt`) are supported. Other diagram types retain their source as a
-highlighted code block.
+diagrams (`erDiagram`), sequence diagrams (`sequenceDiagram`), pie charts,
+timelines (`timeline`), and calendar-day Gantt charts (`gantt`) are supported.
+Other diagram types retain their source as a highlighted code block.
 
 ## Flowcharts
 

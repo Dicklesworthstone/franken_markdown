@@ -63,6 +63,14 @@ navigation. It is bounded to 4,096 headings, 8,192 bytes per derived base ID and
 1 MiB of charged retained strings. Exceeding a bound disables the complete
 compatibility inventory while preserving exact lookup.
 
+A complete static HTML document also publishes these compatibility spellings as
+named anchors inside the corresponding headings. For example, an incoming
+bookmark to `guide.html#read_value` reaches the heading whose ID is
+`read-value`, even when the document contains no links. Both the in-memory and
+streaming HTML exporters emit these targets. A heading already wrapped in a
+sanitized author link retains that link and its canonical ID. Embedded fragments and EPUB use
+their host's navigation policy.
+
 File-addressed links are counted as `unchecked`, not incorrectly diagnosed as
 missing merely because an editor supplied one buffer. External links are counted
 as `external` without fetching them. Use the explicitly supplied book model and

@@ -6,7 +6,8 @@ use franken_markdown::book::{BookInput, build_book, render_book_pdf};
 use franken_markdown::doc_stats::compute_doc_stats;
 use franken_markdown::verify::verify_pdf_result;
 use franken_markdown::{
-    HtmlOptions, PdfOptions, parse_markdown, render_html_document, render_pdf_document,
+    HtmlOptions, PdfOptions, parse_markdown, render_html_document, render_html_document_to_writer,
+    render_pdf_document,
 };
 
 const REPRO: &str =
@@ -47,6 +48,51 @@ fn reported_github_toc_reproducer_renders_and_verifies_without_changing_ids() {
     assert_eq!(pdf, render_pdf_document(&canonical, &options).unwrap());
     assert!(String::from_utf8_lossy(&pdf).contains("/Subtype /Link"));
     assert_eq!(doc, original);
+}
+
+#[test]
+fn external_bookmarks_have_named_targets_without_any_authored_links() {
+    let source = "# Read value\n\n> ## `read_value`\n\n# Release notes\n\n# Release notes\n\n\
+        # Release notes-1\n\n# fn A — B\n\nCited[^a--b].\n\n[^a--b]:\n    # `read_value`\n";
+    let doc = parse_markdown(source);
+    let opts = html_options();
+    let html = render_html_document(&doc, &opts).unwrap();
+    let mut streamed = Vec::new();
+    render_html_document_to_writer(&doc, &opts, &mut streamed).unwrap();
+    assert_eq!(streamed, html.as_bytes());
+    for (level, canonical, name) in [
+        (2, "read-value-2", "read_value"),
+        (1, "read-value-3", "read_value-1"),
+        (1, "release-notes-1", "release-notes-1-1"),
+    ] {
+        let target =
+            format!("<h{level} id=\"{canonical}\"><a name=\"{name}\" aria-hidden=\"true\"></a>");
+        assert!(html.contains(&target), "missing target {target}");
+        assert_eq!(html.matches(&format!("name=\"{name}\"")).count(), 1);
+        assert!(!html.contains(&format!("id=\"{name}\"")));
+    }
+    // The later literal heading and note keep ownership of their exact IDs.
+    assert!(!html.contains("name=\"release-notes-1\""));
+    assert!(!html.contains("name=\"fn-a--b\""));
+    assert!(html.contains("id=\"fn-a--b\""));
+    assert!(!html.contains("name=\"read-value\""));
+}
+
+#[test]
+fn compatibility_names_preserve_link_wrapped_headings() {
+    let doc = parse_markdown("<div><a href=\"https://example.test/\">\n\n# `read_value`\n\n</a></div>\n");
+    let html = render_html_document(&doc, &html_options()).unwrap();
+    assert!(html.contains("<a href=\"https://example.test/\">"));
+    assert!(html.contains("<h1 id=\"read-value\"><code>read_value</code></h1>"));
+    assert!(!html.contains("name=\"read_value\""));
+}
+
+#[test]
+fn oversized_inventory_omits_all_compatibility_bookmarks() {
+    let doc = parse_markdown(&"# `read_value`\n\n".repeat(4097));
+    let html = render_html_document(&doc, &html_options()).unwrap();
+    assert!(!html.contains("<a name="));
+    assert!(html.contains("id=\"read-value-4097\""));
 }
 
 #[test]

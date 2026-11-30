@@ -205,14 +205,7 @@ fn block<W: Write + ?Sized>(
             level,
             inlines: content,
         } => {
-            out.buffered(|html| {
-                state.before_heading(opts, html);
-                html.push_str("<h");
-                super::push_u64(html, u64::from(*level));
-                html.push_str(" id=\"");
-                state.push_heading_id_from_inlines(content, html);
-                html.push_str("\">");
-            })?;
+            out.buffered(|html| state.open_heading(*level, content, opts, html))?;
             inlines(content, out, opts, state)?;
             out.text("</h")?;
             out.number(u64::from(*level))?;

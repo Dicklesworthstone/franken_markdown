@@ -45,6 +45,7 @@ fn render_document(doc: &Document, opts: &HtmlOptions, epub_notes: bool) -> (Str
         initial_body_capacity(doc.blocks.len()),
     );
     state.epub_notes = epub_notes;
+    state.publish_heading_names = !epub_notes;
     render_blocks(&doc.blocks, &mut html, opts, &mut state);
     push_footnotes_section(&mut state, &mut html, opts);
     html.push_str("</main>\n</body>\n</html>\n");
@@ -101,6 +102,7 @@ fn start_document<'a>(
     let markers = crate::toc::markers(&doc.blocks);
     let needs_toc = opts.toc || markers.any();
     RenderState {
+        publish_heading_names: true,
         root_blocks: &doc.blocks,
         automatic_toc: opts.toc && !markers.body,
         toc_entries: if needs_toc {
@@ -470,6 +472,10 @@ struct RenderState<'a> {
     note_anchors: Option<epub_notes::Anchors>,
     /// Lazily built from source headings for noncanonical local fragments.
     link_aliases: Option<crate::anchors::HeadingAliases>,
+    /// Complete HTML publications own their fragment namespace. Embedded
+    /// snippets and EPUB XHTML keep the host's existing anchor contract.
+    publish_heading_names: bool,
+    heading_names: Option<BTreeMap<String, String>>,
     /// Pre-computed heading inventory (level, plain text, anchor id) in
     /// document order — used by the TOC marker. Ids are produced by the same
     /// fresh-state walk the heading renderer performs, so they match exactly.
@@ -628,6 +634,65 @@ impl<'a> RenderState<'a> {
                 self.heading_id_suffixes.insert(base, suffix);
                 return;
             }
+        }
+    }
+
+    fn open_heading(
+        &mut self,
+        level: u8,
+        inlines: &[Inline],
+        opts: &HtmlOptions,
+        out: &mut String,
+    ) {
+        self.before_heading(opts, out);
+        out.push_str("<h");
+        push_u64(out, u64::from(level));
+        out.push_str(" id=\"");
+        let start = out.len();
+        self.push_heading_id_from_inlines(inlines, out);
+        let end = out.len();
+        out.push_str("\">");
+        // A raw author link can wrap a heading. A nested anchor would close it
+        // in the browser and detach the heading text from its destination.
+        if !self.publish_heading_names || self.raw_html.has_open_link() {
+            return;
+        }
+
+        let canonical = &out[start..end];
+        // A plain title spelling that already matches its unique ID needs no
+        // inventory walk. Numbered suffixes can also be GitHub duplicate IDs
+        // owned by earlier headings, even if the number here was authored.
+        if self.heading_names.is_none()
+            && !canonical.as_bytes().last().is_some_and(u8::is_ascii_digit)
+            && let [Inline::Text(title)] = inlines
+            && title
+                .bytes()
+                .map(|b| {
+                    if b == b' ' {
+                        b'-'
+                    } else {
+                        b.to_ascii_lowercase()
+                    }
+                })
+                .eq(canonical.bytes())
+        {
+            return;
+        }
+        let names = self.heading_names.get_or_insert_with(|| {
+            let aliases = self
+                .link_aliases
+                .get_or_insert_with(|| heading_identifiers_for_blocks(self.root_blocks).aliases);
+            aliases
+                .entries()
+                .map(|(alias, target)| (target.to_owned(), alias.to_owned()))
+                .collect()
+        });
+        if let Some(name) = names.get(canonical) {
+            // HTML fragment navigation checks element IDs before named anchors.
+            // The heading retains its canonical ID and its visible label.
+            out.push_str("<a name=\"");
+            push_escaped_attr(name, out);
+            out.push_str("\" aria-hidden=\"true\"></a>");
         }
     }
 
@@ -951,12 +1016,7 @@ fn render_block<'a, 'b>(
             out.push_str("<div class=\"fmd-pagebreak\" style=\"break-after: page;\"></div>\n");
         }
         Block::Heading { level, inlines } => {
-            state.before_heading(opts, out);
-            out.push_str("<h");
-            push_u64(out, u64::from(*level));
-            out.push_str(" id=\"");
-            state.push_heading_id_from_inlines(inlines, out);
-            out.push_str("\">");
+            state.open_heading(*level, inlines, opts, out);
             render_inlines(inlines, out, opts, state);
             out.push_str("</h");
             push_u64(out, u64::from(*level));

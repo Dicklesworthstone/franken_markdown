@@ -12,6 +12,9 @@ links, images, code, nested-cell content, and source ownership. It does not pain
 merged borders, center content across a span, or introduce multi-level PDF
 header associations. Ordinary HTML export keeps the existing sanitized HTML
 with its real span attributes, so browsers retain their merged-cell rendering.
+[EPUB export](EPUB_HTML_TABLES.md) preserves supported tables as balanced safe
+XHTML too, including captions, row groups and rich cell content; it does not use
+this native projection for those tables.
 
 ## Groups and bounds
 

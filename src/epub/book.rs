@@ -58,8 +58,9 @@ struct PreparedBook {
 /// and language override. The reader outline always links to every chapter,
 /// even if all its headings exceed the selected depth. `opts.custom_css` replaces the default
 /// EPUB stylesheet; otherwise chapters and navigation share `opts.theme`'s
-/// typography, spacing and appearance. Raw HTML is escaped regardless of the
-/// pass-through option.
+/// typography, spacing and appearance. Supported HTML tables keep canonical
+/// safe XHTML cells, spans, groups and rich content; other HTML uses the native
+/// lowering. Raw pass-through is never enabled.
 /// Each chapter owns its note references and endnotes, including their EPUB
 /// semantics, DPUB-ARIA roles, and collision-free citation/return identifiers.
 ///
@@ -201,7 +202,7 @@ fn prepare_book_with_budget(
         html_opts.title = Some(source.title.clone());
         html_opts.lang = Some(chapter_lang.to_string());
         let profiled = franken_markdown::apply_profile(&doc, opts.profile);
-        let lowered = franken_markdown::safe_html::lower(&profiled);
+        let (lowered, _) = franken_markdown::safe_html::lower_for_epub(&profiled);
         let (headings, filtered) = reader_headings(&lowered.blocks, toc_depth);
         filtered_outline |= filtered;
         let (page, has_notes) = franken_markdown::html::render_for_epub(&lowered, &html_opts);

@@ -28,6 +28,7 @@ use std::borrow::Cow;
 
 use crate::ast::{Align, Block, DefinitionItem, Document, Inline, List, ListItem, Table};
 
+mod epub_tables;
 mod table_spans;
 
 /// Deepest nesting raw HTML may add (inline formatting frames, and block
@@ -105,6 +106,22 @@ pub(crate) fn lower_with_heading_origins(
     let mut origins = Some(HeadingOrigins::default());
     let lowered = Document {
         blocks: lower_blocks(&doc.blocks, &mut origins, &mut None),
+    };
+    (Cow::Owned(lowered), origins.map(|origins| origins.lowered))
+}
+
+/// EPUB readers retain real HTML table cells rather than the native grid
+/// projection. Everything else follows the same lowering and heading-origin
+/// walk, so navigation preflight and publication cannot disagree about IDs.
+pub(crate) fn lower_for_epub(
+    doc: &Document,
+) -> (Cow<'_, Document>, Option<Vec<Option<usize>>>) {
+    if !blocks_have_html(&doc.blocks) {
+        return (Cow::Borrowed(doc), None);
+    }
+    let mut origins = Some(HeadingOrigins::default());
+    let lowered = Document {
+        blocks: lower_blocks_with_tables(&doc.blocks, &mut origins, &mut None, true),
     };
     (Cow::Owned(lowered), origins.map(|origins| origins.lowered))
 }
@@ -229,11 +246,24 @@ fn lower_blocks(
     origins: &mut Option<HeadingOrigins>,
     budget: &mut Option<&mut LoweringBudget>,
 ) -> Vec<Block> {
+    lower_blocks_with_tables(blocks, origins, budget, false)
+}
+
+fn lower_blocks_with_tables(
+    blocks: &[Block],
+    origins: &mut Option<HeadingOrigins>,
+    budget: &mut Option<&mut LoweringBudget>,
+    preserve_tables: bool,
+) -> Vec<Block> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         match block {
             Block::HtmlBlock(html) => {
-                let lowered = lower_html_block_with_budget(html, budget.as_deref_mut());
+                let lowered = if preserve_tables {
+                    epub_tables::lower(html)
+                } else {
+                    lower_html_block_with_budget(html, budget.as_deref_mut())
+                };
                 if let Some(origins) = origins {
                     origins.inserted(&lowered);
                 }
@@ -256,11 +286,13 @@ fn lower_blocks(
                 });
             }
             Block::BlockQuote(inner) => {
-                out.push(Block::BlockQuote(lower_blocks(inner, origins, budget)))
+                out.push(Block::BlockQuote(lower_blocks_with_tables(
+                    inner, origins, budget, preserve_tables,
+                )))
             }
             Block::FootnoteDefinition { id, blocks } => out.push(Block::FootnoteDefinition {
                 id: id.clone(),
-                blocks: lower_blocks(blocks, origins, budget),
+                blocks: lower_blocks_with_tables(blocks, origins, budget, preserve_tables),
             }),
             Block::List(list) => out.push(Block::List(List {
                 ordered: list.ordered,
@@ -271,7 +303,9 @@ fn lower_blocks(
                     .iter()
                     .map(|item| ListItem {
                         task: item.task,
-                        blocks: lower_blocks(&item.blocks, origins, budget),
+                        blocks: lower_blocks_with_tables(
+                            &item.blocks, origins, budget, preserve_tables,
+                        ),
                     })
                     .collect(),
             })),
@@ -2130,6 +2164,10 @@ impl Sanitizer {
                     "left" | "center" | "right" | "justify"
                 ),
                 "title" | "lang" => true,
+                "scope" => name == "th" && matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "row" | "col" | "rowgroup" | "colgroup"
+                ),
                 "dir" => matches!(value, "ltr" | "rtl" | "auto"),
                 "width" | "height" => name == "img" && is_digits(value, true),
                 "colspan" | "rowspan" => matches!(name, "td" | "th") && is_digits(value, false),
@@ -2152,7 +2190,7 @@ impl Sanitizer {
                 out.push(' ');
                 out.push_str(key);
                 out.push_str("=\"");
-                let value = if key == "align" {
+                let value = if matches!(key.as_str(), "align" | "scope") {
                     value.to_ascii_lowercase()
                 } else {
                     value.to_string()

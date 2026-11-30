@@ -21,6 +21,8 @@ mod epub_metadata;
 mod epub_notes;
 #[path = "epub/paired_alignments.rs"]
 mod epub_paired_alignments;
+#[path = "epub/table_spans.rs"]
+mod epub_table_spans;
 #[path = "epub/theme.rs"]
 mod epub_theme;
 #[path = "epub/timeline.rs"]

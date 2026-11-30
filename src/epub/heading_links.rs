@@ -13,7 +13,7 @@ pub(super) struct HeadingLinks(BTreeMap<String, String>);
 
 impl HeadingLinks {
     pub(super) fn for_document(source: &Document) -> Result<Self> {
-        let (lowered, origins) = crate::safe_html::lower_with_heading_origins(source);
+        let (lowered, origins) = crate::safe_html::lower_for_epub(source);
         Self::from_lowered(source, &lowered, origins.as_deref())
     }
 

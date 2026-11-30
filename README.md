@@ -1296,8 +1296,10 @@ Honest about what the renderer does not do yet.
   columns. Row-group boundaries and `rowspan="0"` remain meaningful. This is
   a rectangular projection, without merged borders or multi-level header
   associations; overlapping, row-extending or over-budget spans preserve the
-  authored rows as readable paragraphs. HTML and EPUB retain their sanitized
-  span markup. See [HTML table spans](docs/HTML_TABLE_SPANS.md).
+  authored rows as readable paragraphs. HTML and EPUB retain real spanning
+  cells. EPUB also preserves captions, row groups, header scopes and rich nested
+  cell content through balanced safe XHTML; see [EPUB HTML tables](docs/EPUB_HTML_TABLES.md).
+  See [native HTML table spans](docs/HTML_TABLE_SPANS.md) for the rectangular projection.
 - **Wide PDF tables use successive column panels.** Each panel can continue
   across pages with repeated headers. The first column repeats as row context
   when at least two columns fit; very narrow pages use single-column panels in

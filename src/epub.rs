@@ -94,6 +94,11 @@ const CONTAINER_XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 /// retaining their alternative text, title and original source URL. Supply
 /// `opts.image_assets` to include those illustrations in the publication.
 ///
+/// Supported HTML tables retain canonical safe XHTML cells, spans, row groups,
+/// captions and rich cell blocks. Other raw HTML keeps the ordinary native
+/// lowering. The HTML pass-through flag never bypasses EPUB sanitizing; table
+/// links and images use the existing URL and explicitly supplied asset policy.
+///
 /// The default stylesheet follows `opts.theme`: body family, relative text
 /// scale, heading/code/table hierarchy, spacing, light/dark palettes and code
 /// ligatures. Navigation uses the same stylesheet. `opts.custom_css` replaces
@@ -132,10 +137,10 @@ pub fn render_epub(doc: &Document, opts: &HtmlOptions) -> Result<Vec<u8>> {
     let mut html_opts = opts.clone();
     html_opts.custom_css = Some(String::new());
     html_opts.allow_raw_html = false;
-    // Raw HTML is lowered to native nodes (only tags outside the safe subset
-    // remain, escaped) so chapter XHTML stays well-formed and valid. Navigation
-    // must use these same nodes: a raw HTML heading consumes an emitted ID too.
-    let (mut lowered, origins) = crate::safe_html::lower_with_heading_origins(doc);
+    // Lower ordinary raw HTML while keeping canonical allowlisted tables:
+    // EPUB readers can preserve their spans, row groups and rich cell blocks.
+    // Navigation uses the same preparation and its exact heading provenance.
+    let (mut lowered, origins) = crate::safe_html::lower_for_epub(doc);
     let title = opts
         .title
         .clone()
@@ -278,6 +283,11 @@ fn html_fragment_to_xhtml(html: &str) -> String {
         }
         if let Some(stripped) = rest.strip_prefix("<br />") {
             out.push_str("<br/>");
+            rest = stripped;
+            continue;
+        }
+        if let Some(stripped) = rest.strip_prefix("<wbr>") {
+            out.push_str("<wbr/>");
             rest = stripped;
             continue;
         }

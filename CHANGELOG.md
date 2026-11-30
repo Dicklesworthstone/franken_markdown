@@ -67,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- EPUB publication retains sanitized HTML table spans, row groups, captions
+  and rich cell content instead of projecting merged cells onto empty native
+  slots. Single-document and book exports share balanced XHTML preparation,
+  heading remapping and existing image/link resource handling.
+
 - Native and standalone browser reference definitions stop at actual paragraph
   boundaries. Unfinished labels, destinations and titles can no longer consume
   following code fences, headings, lists, quotes, HTML blocks or setext underlines

@@ -32,7 +32,8 @@ export function createBookReaderSearchControls({
   };
   function buttons() {
     const unavailable = blocked();
-    el["reader-search-run"].disabled = unavailable || flight !== null;
+    el["reader-search-run"].disabled = unavailable || (flight !== null
+      && (searching || changedOwner(flight.owner)));
     el["reader-search-cancel"].disabled = disposed || suspended || (!flight && !searching && !rows && !answer && !opening);
     el["reader-search-previous"].disabled = unavailable || searching || !answer || page === 0;
     el["reader-search-next"].disabled = unavailable || searching || !answer
@@ -62,7 +63,7 @@ export function createBookReaderSearchControls({
     if (sourceComposing || queryComposing || controls.sourceBusy)
       throw failure("BOOK_BUSY", "Finish importing or composing text before searching.");
   }
-  async function ensureRows() {
+  async function ensureRows(submitted) {
     admitted();
     if (rows) { current(owner); return rows; }
     if (flight) throw failure("BOOK_BUSY", "Wait for the current book index or cancel it.");
@@ -87,7 +88,7 @@ export function createBookReaderSearchControls({
     const paths = files.map(file => file.path);
     const options = { profile: project.options?.profile, expandIncludes: project.options?.expandIncludes, includeSources };
     current(expected);
-    const task = { owner: expected, promise: null };
+    const task = { owner: expected, submitted, promise: null };
     flight = task;
     el["reader-search-status"].textContent = "Indexing book text…";
     buttons();
@@ -173,7 +174,8 @@ export function createBookReaderSearchControls({
   function run() {
     try {
       admitted();
-      if (flight) return flight.promise.catch(() => {});
+      // A cancelled index still owns the physical worker until it settles.
+      if (flight && changedOwner(flight.owner)) return flight.promise.catch(() => {});
       if (rows) {
         try { current(owner); }
         catch { invalidate(); }
@@ -181,16 +183,29 @@ export function createBookReaderSearchControls({
       const query = el["reader-search-query"].value;
       // Admit syntax/size before constructing a worker or cloning source data.
       engine.parseSearchQuery(query);
-      const token = ++queryEpoch;
+      if (flight) {
+        current(flight.owner);
+        if (flight.submitted.token === queryEpoch && flight.submitted.query === query) return settled;
+      }
+      const submitted = { query, token: ++queryEpoch };
       navigationEpoch++; opening = false; clearResults();
       if (!query.trim()) {
+        searching = false;
         el["reader-search-status"].textContent = "Enter words or a quoted phrase to search rendered book text.";
         buttons(); return Promise.resolve();
       }
       searching = true; buttons();
+      if (flight) {
+        // One replaceable submission per source capture. Repeated Enter does
+        // not allocate another waiter or submit another job to the worker.
+        Object.assign(flight.submitted, submitted);
+        el["reader-search-status"].textContent = "Indexing book text…";
+        return settled;
+      }
       settled = (async () => {
         try {
-          const data = await ensureRows(), expected = owner;
+          const data = await ensureRows(submitted), expected = owner;
+          const { query, token } = submitted;
           const stale = () => disposed || suspended || queryComposing || sourceComposing
             || token !== queryEpoch || el["reader-search-query"].value !== query || changedOwner(expected);
           if (stale()) {
@@ -205,13 +220,13 @@ export function createBookReaderSearchControls({
           answer = found; answerQuery = query; page = 0;
           show();
         } catch (error) {
-          if (!disposed && token === queryEpoch) {
+          if (!disposed && submitted.token === queryEpoch) {
             if (error?.code === "STALE_SOURCE") invalidate();
             else clearResults();
             report(error);
           }
         } finally {
-          if (token === queryEpoch) searching = false;
+          if (submitted.token === queryEpoch) searching = false;
           if (!disposed) buttons();
         }
       })();
@@ -222,7 +237,7 @@ export function createBookReaderSearchControls({
     queryEpoch++; navigationEpoch++; searching = opening = false; clearResults();
     el["reader-search-status"].textContent = queryComposing
       ? "Finish composing to search the book."
-      : flight ? "Indexing the book; search the current query when ready." : "Press Search or Enter to search the current query.";
+      : flight ? "Indexing the book. Press Search or Enter to use the current query when ready." : "Press Search or Enter to search the current query.";
     buttons();
   }
   function on(target, type, callback) {

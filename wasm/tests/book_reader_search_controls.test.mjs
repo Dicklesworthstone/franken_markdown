@@ -231,3 +231,46 @@ test("invalid syntax and foreign native index captures fail without fallback or 
   assert.equal(h.resultButtons().length, 0); assert.equal(h.previewJobs.length, 0);
   assert.match(h.el["reader-search-status"].textContent, /INVALID_BOOK_SEARCH_INDEX/);
 });
+
+test("the latest explicit query during indexing owns the shared scan and navigation", async t => {
+  const real = createBookSearchEngine(), scans = [];
+  const h = setup(t, { engine: { ...real, search(rows, query, options) {
+    scans.push(query); return real.search(rows, query, options);
+  } } });
+  h.query("launch"); const pending = h.search.search(); await tick();
+  h.query("included"); assert.equal(h.el["reader-search-run"].disabled, false);
+  h.el["reader-search-run"].fire("click");
+  h.query("footnote"); h.el["reader-search-query"].fire("keydown", { key: "Enter" });
+  assert.equal(h.el["reader-search-run"].disabled, true);
+  assert.equal(h.search.search(), pending);
+  h.jobs[0].resolve(output()); await pending; await h.search.whenIdle();
+  assert.equal(h.jobs.length, 1); assert.deepEqual(scans, ["footnote"]);
+  assert.equal(h.resultButtons().length, 1);
+  h.resultButtons()[0].fire("click"); await tick();
+  assert.equal(h.navigations[0].fragment, "fn-cite");
+  h.finishPreview(); await tick();
+});
+
+test("query edits, source changes, cancel and suspend revoke a replacement submission", async t => {
+  for (const revoke of [h => h.query("unsubmitted"), h => h.el["chapter-source"].fire("input"),
+    h => h.el["reader-search-cancel"].fire("click"), h => h.search.suspend()]) {
+    const h = setup(t);
+    h.query("launch"); const pending = h.search.search(); await tick();
+    h.query("footnote"); h.el["reader-search-query"].fire("keydown", { key: "Enter" });
+    revoke(h);
+    h.jobs[0].resolve(output()); await pending; await h.search.whenIdle();
+    assert.equal(h.resultButtons().length, 0); assert.equal(h.jobs.length, 1);
+  }
+});
+
+test("index errors reach the latest submission and a retry builds a fresh index", async t => {
+  const h = setup(t);
+  h.query("launch"); const pending = h.search.search(); await tick();
+  h.query("footnote"); h.el["reader-search-run"].fire("click");
+  h.jobs[0].reject(Object.assign(new Error("Index refused"), { code: "INDEX_REFUSED" }));
+  await pending; await h.search.whenIdle();
+  assert.match(h.el["reader-search-status"].textContent, /INDEX_REFUSED/);
+  assert.equal(h.el["reader-search-run"].disabled, false);
+  await searched(h, "footnote");
+  assert.equal(h.jobs.length, 2); assert.equal(h.resultButtons().length, 1);
+});

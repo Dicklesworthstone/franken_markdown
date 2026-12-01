@@ -5,8 +5,9 @@
 //! If the chain itself is too tall, partition it between complete groups of
 //! introductions after accounting for all protected internal boundaries. At each admitted break both
 //! parts fit separately. Only the preceding keep becomes a priced preference.
-//! One bounded replan covers all admitted boundaries. Strict requests and the
-//! continued-footnote allocator never enter this recovery path.
+//! One bounded replan covers all admitted boundaries. Strict requests never
+//! enter this recovery path. Continued notes admit only chains that cannot fit
+//! even without notes and retain the first search's consumed resource budgets.
 
 use super::*;
 use crate::pagination::height::{BlockPolicy, BlockVariant};
@@ -151,6 +152,24 @@ pub(super) fn plan(
         return None;
     }
     height_page_breaks_reserving(lines, page, reservation_prefix, reserve, &relaxed).ok()
+}
+
+/// A continued note's reservation depends on pending fragments, so it cannot
+/// use the indivisible-note accounting above. Zero reservation is a conservative
+/// lower bound: admit only body keeps that fail even on an otherwise empty page.
+/// The continuation planner still has to fit every actual mandatory fragment,
+/// keep all note/body rules and certify the final physical allocations.
+pub(super) fn plan_continued(
+    lines: &[Line],
+    notes: &PageNotes,
+    page: PageGeom,
+    used: crate::pagination::continuation::Usage,
+) -> Option<PageBreakPlan> {
+    let relaxed = boundaries(&lines[..notes.body_end], page, LayoutUnit::ZERO, |_| 0.0)?;
+    if relaxed.is_empty() {
+        return None;
+    }
+    split_footnotes::exact::recover_keeps(lines, notes, page, &relaxed, used)
 }
 
 #[cfg(test)]

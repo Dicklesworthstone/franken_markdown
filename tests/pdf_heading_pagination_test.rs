@@ -863,6 +863,103 @@ fn impossible_heading_figure_keeps_recover_measured_pages_and_report_the_relaxat
 }
 
 #[test]
+fn continued_footnotes_retain_measured_heading_recovery_and_every_note_fragment() {
+    use franken_markdown::{PdfPaginationStrategy, RenderError, render_pdf_reported};
+
+    let body = (0..10)
+        .map(|index| format!("BODY{index:02}"))
+        .collect::<Vec<_>>()
+        .join("  \n");
+    let note = (0..16)
+        .map(|index| format!("NOTE{index:02}"))
+        .collect::<Vec<_>>()
+        .join("  \n    ");
+    let source =
+        format!("# ALPHA[^n]\n\n## BETA\n\n![Tall figure](tall.svg)\n\n{body}\n\n[^n]: {note}\n");
+    let doc = parse_markdown(&source);
+    for grid in [None, Some(BaselineGrid::from_points(1.0).unwrap())] {
+        let mut options = small_options();
+        options.optimal_pagination = true;
+        options.split_footnotes = true;
+        options.theme.page.baseline_grid = grid;
+        options.image_assets.push(PdfImageAsset::new(
+            "tall.svg",
+            br##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="240" viewBox="0 0 80 240"><rect width="80" height="240" fill="#eee"/></svg>"##.to_vec(),
+        ));
+        let rendered = render_pdf_reported(&source, &options).unwrap();
+        assert_eq!(
+            rendered.pagination.page_breaks.strategy,
+            PdfPaginationStrategy::RelaxedHeight,
+            "an impossible body keep must not discard the continued-note planner"
+        );
+        assert!(!rendered.pagination.page_breaks.is_exact());
+        let reason = rendered.pagination.page_breaks.fallback.clone().unwrap();
+        let pages = painted_pages(&rendered.bytes);
+        assert_eq!(page_of(&pages, "ALPHA"), 0);
+        assert_eq!(page_of(&pages, "BETA"), 0);
+        assert_eq!(
+            page_of(&pages, "NOTE00"),
+            0,
+            "first citation keeps its note"
+        );
+        let figures: Vec<_> = pages
+            .iter()
+            .enumerate()
+            .flat_map(|(page, content)| {
+                content
+                    .figure_transforms
+                    .iter()
+                    .map(move |matrix| (page, matrix))
+            })
+            .collect();
+        assert_eq!(figures.len(), 1);
+        let (figure_page, matrix) = figures[0];
+        assert_eq!(figure_page, 1);
+        assert!((matrix[0] - 0.75).abs() < 0.001);
+        assert!((matrix[3] + 0.75).abs() < 0.001);
+        assert!(matrix[5] <= 226.001 && matrix[5] - 180.0 >= 23.999);
+        let complete = pages
+            .iter()
+            .map(|page| page.text.as_str())
+            .collect::<String>();
+        for (prefix, count) in [("BODY", 10), ("NOTE", 16)] {
+            let mut previous = 0;
+            let mut previous_offset = None;
+            for index in 0..count {
+                let word = format!("{prefix}{index:02}");
+                let page = page_of(&pages, &word);
+                assert_eq!(pages[page].text.matches(&word).count(), 1);
+                assert!(page >= previous, "{prefix} source order must survive");
+                previous = page;
+                let offset = complete.find(&word).unwrap();
+                assert!(previous_offset.is_none_or(|previous| offset > previous));
+                previous_offset = Some(offset);
+            }
+            for page in &pages {
+                let rows = page.text.matches(prefix).count();
+                assert!(
+                    rows == 0 || rows >= 2,
+                    "{prefix} widow/orphan minima: {}",
+                    page.text
+                );
+            }
+        }
+        assert!(page_of(&pages, "NOTE15") > 0, "the note actually continues");
+        assert!(!pages.iter().any(|page| page.text.contains("Notes")));
+        assert_eq!(
+            rendered,
+            render_pdf_document_reported(&doc, &options, PdfEmitOptions::monolithic()).unwrap()
+        );
+        assert_eq!(rendered.bytes, render_pdf(&source, &options).unwrap());
+        options.strict_pagination = true;
+        assert!(matches!(
+            render_pdf(&source, &options),
+            Err(RenderError::Pagination(actual)) if actual == reason
+        ));
+    }
+}
+
+#[test]
 fn optimal_heading_recovery_preserves_an_indivisible_three_line_paragraph() {
     use franken_markdown::PdfPaginationStrategy;
 

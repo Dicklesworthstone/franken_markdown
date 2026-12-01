@@ -11,14 +11,10 @@ use super::*;
 
 pub(super) mod exact;
 
-pub(super) fn plan(
-    lines: &[Line],
-    notes: &PageNotes,
-    page: PageGeom,
-) -> std::result::Result<PageBreakPlan, PdfPaginationFailure> {
+/// Retain failed-search usage so optional keep recovery cannot replenish the
+/// document's continuation budgets before retrying.
+pub(super) fn plan(lines: &[Line], notes: &PageNotes, page: PageGeom) -> exact::Evaluation {
     exact::evaluate(lines, notes, page, None)
-        .result
-        .map(|evaluated| evaluated.plan)
 }
 
 /// Immutable physical allocations; each consumer owns its own replay cursor.

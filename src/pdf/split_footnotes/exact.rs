@@ -89,6 +89,55 @@ fn note_constraints(
     })
 }
 
+fn default_limits(page: PageGeom) -> solver::Limits {
+    let defaults = joint_pagination::options(page).limits;
+    solver::Limits {
+        max_blocks: defaults.max_blocks,
+        max_fragments: defaults.max_candidate_fragments,
+        max_capacity: defaults.max_page_capacity_mpt as i64,
+        max_nodes: defaults.max_nodes,
+        max_work: defaults.max_transitions,
+        max_retained_ranges: defaults.max_candidate_fragments,
+    }
+}
+
+/// Retry only the introduction keeps already admitted by the shared recovery
+/// policy. Failed hard planning consumes the same nodes/work/range budgets as
+/// this replan; none is replenished by the optional recovery. Rejected recovery
+/// leaves the caller's original hard failure and ordinary fallback intact.
+pub(in crate::pdf) fn recover_keeps(
+    lines: &[Line],
+    notes: &PageNotes,
+    page: PageGeom,
+    relaxed_intro_starts: &[usize],
+    used: solver::Usage,
+) -> Option<PageBreakPlan> {
+    let mut limits = default_limits(page);
+    limits.max_nodes = limits.max_nodes.checked_sub(used.search_nodes)?;
+    limits.max_work = limits.max_work.checked_sub(used.search_work)?;
+    limits.max_retained_ranges = limits
+        .max_retained_ranges
+        .checked_sub(used.retained_ranges)?;
+    if relaxed_intro_starts.is_empty()
+        || limits.max_nodes == 0
+        || limits.max_work == 0
+        || limits.max_retained_ranges == 0
+    {
+        return None;
+    }
+    let mut usage = solver::Usage::default();
+    evaluate_measured(
+        lines,
+        notes,
+        page,
+        Some(limits),
+        relaxed_intro_starts,
+        &mut usage,
+    )
+    .ok()
+    .map(|evaluated| evaluated.plan)
+}
+
 pub(in crate::pdf) fn evaluate(
     lines: &[Line],
     notes: &PageNotes,
@@ -96,7 +145,7 @@ pub(in crate::pdf) fn evaluate(
     limits_override: Option<solver::Limits>,
 ) -> Evaluation {
     let mut usage = solver::Usage::default();
-    let result = evaluate_measured(lines, notes, page, limits_override, &mut usage);
+    let result = evaluate_measured(lines, notes, page, limits_override, &[], &mut usage);
     Evaluation { result, usage }
 }
 
@@ -105,18 +154,11 @@ fn evaluate_measured(
     notes: &PageNotes,
     page: PageGeom,
     limits_override: Option<solver::Limits>,
+    relaxed_intro_starts: &[usize],
     usage: &mut solver::Usage,
 ) -> std::result::Result<Evaluated, PdfPaginationFailure> {
     let options = joint_pagination::options(page);
-    let defaults = options.limits;
-    let limits = limits_override.unwrap_or(solver::Limits {
-        max_blocks: defaults.max_blocks,
-        max_fragments: defaults.max_candidate_fragments,
-        max_capacity: defaults.max_page_capacity_mpt as i64,
-        max_nodes: defaults.max_nodes,
-        max_work: defaults.max_transitions,
-        max_retained_ranges: defaults.max_candidate_fragments,
-    });
+    let limits = limits_override.unwrap_or_else(|| default_limits(page));
     if lines.len() > limits.max_fragments {
         return Err(PdfPaginationFailure::Planner(
             HeightPaginationError::BudgetExceeded("continuation measured rows"),
@@ -187,7 +229,8 @@ fn evaluate_measured(
                 block,
             });
         }
-        previous_keeps_next = policy.keep_with_next;
+        previous_keeps_next =
+            policy.keep_with_next && relaxed_intro_starts.binary_search(&start).is_err();
         start = end;
     }
 
@@ -356,6 +399,228 @@ mod tests {
             ..FlowMark::default()
         };
         line
+    }
+
+    fn recovery_fixture(note_rows: usize) -> (Vec<Line>, PageGeom) {
+        let page = PageGeom {
+            width: 400.0,
+            height: 100.0,
+            left: 0.0,
+            right: 0.0,
+            top: 0.0,
+            bottom: 0.0,
+            content_w: 400.0,
+            grid: None,
+        };
+        let measured = |kind, group, height| {
+            let mut line = page_note_separator(page);
+            line.size = height;
+            line.gap_after = 0.0;
+            line.rule = false;
+            line.flow = FlowMark {
+                kind,
+                group,
+                ..FlowMark::default()
+            };
+            line.spacing = spacing::LineSpacing {
+                leading: Some(1.0),
+                ..Default::default()
+            };
+            line
+        };
+        let mut lines = vec![
+            measured(FlowKind::Heading, 1, 20.0),
+            measured(FlowKind::Heading, 2, 20.0),
+            measured(FlowKind::Image, 3, 70.0),
+        ];
+        lines[0].segs.push(Seg {
+            x: 0.0,
+            slot: F_BODY,
+            text_hash: seg_text_hash("1"),
+            text: "1".into(),
+            link: Some(LinkTarget::Fragment(format!(
+                "{}1",
+                crate::footnotes::PAGE_NOTE_PREFIX
+            ))),
+            fill: Fill::Link,
+            strike: false,
+            task: None,
+            list_label: false,
+            note_spans: Default::default(),
+            width: 1.0,
+            expansion_permille: 0,
+        });
+        lines.extend((0..10).map(|index| {
+            let mut line = measured(FlowKind::Paragraph, 4, 10.0);
+            line.flow.index = index;
+            line.flow.count = 10;
+            line
+        }));
+        let mut separator = measured(FlowKind::Rule, 5, 1.0);
+        separator.flow.note = NOTE_SEPARATOR;
+        lines.push(separator);
+        lines.extend((0..note_rows).map(|index| {
+            let mut line = measured(FlowKind::Paragraph, 6, 10.0);
+            line.flow.index = index;
+            line.flow.count = note_rows;
+            line.flow.note = 1;
+            line.flow.note_owner = 1;
+            line.flow.split_note = true;
+            line
+        }));
+        (lines, page)
+    }
+
+    #[test]
+    fn recovered_continuation_replays_complete_body_and_note_only_tails() {
+        let (lines, page) = recovery_fixture(32);
+        let notes = PageNotes::scan(&lines).unwrap();
+        assert!(notes.continuation.is_some());
+        let failed = evaluate(&lines, &notes, page, None);
+        assert!(failed.usage.search_work > 0);
+        let reason = failed.result.err().unwrap();
+        assert!(matches!(
+            reason,
+            PdfPaginationFailure::Planner(HeightPaginationError::NoFeasibleLayout { .. })
+        ));
+        let options = PdfOptions {
+            optimal_pagination: true,
+            ..PdfOptions::default()
+        };
+        let (plan, report) = validated_page_break_plan(&lines, page, &options).unwrap();
+        assert_eq!(report.strategy, PdfPaginationStrategy::RelaxedHeight);
+        assert_eq!(report.fallback, Some(reason.clone()));
+        let plan = plan.unwrap();
+        let pages = &plan.continuation.as_ref().unwrap().pages;
+        assert!(
+            pages.last().unwrap().body.is_empty(),
+            "a long note needs tail pages"
+        );
+        assert_eq!(
+            pages
+                .iter()
+                .flat_map(|page| page.body.clone())
+                .collect::<Vec<_>>(),
+            (0..notes.body_end).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            pages
+                .iter()
+                .flat_map(|page| page.allocation.fragments.iter())
+                .flat_map(|range| range.clone())
+                .collect::<Vec<_>>(),
+            notes.first_refs[0].1.clone().collect::<Vec<_>>()
+        );
+        assert!(pages.iter().all(|page| {
+            page.allocation
+                .fragments
+                .iter()
+                .all(|range| range.len() >= 2)
+        }));
+        let painted = paginate_lines_with(&lines, page, Some(&plan));
+        assert_eq!(painted.len(), pages.len());
+        assert!(
+            painted[0]
+                .iter()
+                .any(|placed| { placed.line.flow.note == 1 && placed.line.flow.index == 0 })
+        );
+        for note in [0, 1] {
+            let expected = lines
+                .iter()
+                .filter(|line| line.flow.note == note)
+                .collect::<Vec<_>>();
+            let actual = painted
+                .iter()
+                .flatten()
+                .map(|placed| placed.line)
+                .filter(|line| line.flow.note == note)
+                .collect::<Vec<_>>();
+            assert_eq!(expected.len(), actual.len());
+            assert!(
+                expected
+                    .iter()
+                    .zip(&actual)
+                    .all(|(before, after)| { std::ptr::eq(*before, *after) }),
+                "physical replay must retain source identity and order"
+            );
+        }
+        let strict = PdfOptions {
+            strict_pagination: true,
+            ..options
+        };
+        assert!(matches!(
+            validated_page_break_plan(&lines, page, &strict),
+            Err(RenderError::Pagination(actual)) if actual == reason
+        ));
+    }
+
+    #[test]
+    fn continued_recovery_cannot_relax_protected_seams_or_note_only_infeasibility() {
+        for protected in [true, false] {
+            let (mut lines, page) = recovery_fixture(12);
+            for line in &mut lines[..2] {
+                if protected {
+                    line.hyphenated = true;
+                } else {
+                    line.flow.note_definition_keep_next = Some(true);
+                }
+            }
+            let notes = PageNotes::scan(&lines).unwrap();
+            let failed = evaluate(&lines, &notes, page, None);
+            assert!(failed.result.is_err());
+            assert!(
+                heading_keep_recovery::plan_continued(&lines, &notes, page, failed.usage).is_none()
+            );
+        }
+
+        let (mut lines, page) = recovery_fixture(12);
+        // The body chain fits without notes. Its mandatory note makes the
+        // hard plan impossible, outside this conservative recovery contract.
+        lines[2].size = 50.0;
+        let notes = PageNotes::scan(&lines).unwrap();
+        let failed = evaluate(&lines, &notes, page, None);
+        assert!(matches!(
+            failed.result,
+            Err(PdfPaginationFailure::Planner(
+                HeightPaginationError::NoFeasibleLayout { .. }
+            ))
+        ));
+        assert!(
+            heading_keep_recovery::plan_continued(&lines, &notes, page, failed.usage).is_none()
+        );
+    }
+
+    #[test]
+    fn continued_recovery_debits_failed_search_budgets() {
+        let (lines, page) = recovery_fixture(12);
+        let notes = PageNotes::scan(&lines).unwrap();
+        let failed = evaluate(&lines, &notes, page, None);
+        assert!(failed.result.is_err());
+        assert!(
+            heading_keep_recovery::plan_continued(&lines, &notes, page, failed.usage).is_some()
+        );
+        let limits = default_limits(page);
+        for remaining in [0, 1] {
+            for used in [
+                solver::Usage {
+                    search_nodes: limits.max_nodes - remaining,
+                    ..solver::Usage::default()
+                },
+                solver::Usage {
+                    search_work: limits.max_work - remaining,
+                    ..solver::Usage::default()
+                },
+                solver::Usage {
+                    retained_ranges: limits.max_retained_ranges - remaining,
+                    ..solver::Usage::default()
+                },
+            ] {
+                assert!(
+                    heading_keep_recovery::plan_continued(&lines, &notes, page, used).is_none(),
+                    "a retry must not replenish exhausted nodes, work or retained ranges"
+                );
+            }
+        }
     }
 
     #[test]

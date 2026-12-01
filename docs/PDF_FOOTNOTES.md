@@ -216,9 +216,16 @@ for that changing clearance rather than stopping at a temporary overflow.
 These rules cover note-only tails and baseline grids.
 `--pdf-strict-pagination` requires a successful exact plan and
 returns a typed error for an impossible layout or an exhausted search budget.
-Best-effort optimal mode reports that failure before using its note-aware greedy
-fallback. The greedy allocator also retains the continued-note keeps and
-paragraph minima; the fallback does not claim exact body pagination.
+Best-effort optimal mode first tries a narrowly scoped measured recovery when a
+body heading or short-introduction chain cannot fit with its subject even on a
+page without notes. Only those impossible body keeps become finite penalties;
+the continuation allocator, note paragraph minima and final physical allocation
+checks remain unchanged. This retry shares the failed search's node, work and
+retained-range budgets. Success reports `relaxed_height` with the original
+infeasibility, never an exact plan. An otherwise fitting body chain made
+infeasible only by notes is outside this recovery policy. Other failures use the
+note-aware greedy fallback, which also retains continued-note keeps and
+paragraph minima without claiming exact body pagination.
 
 Documents with continued notes also participate in bounded joint paragraph and
 page selection. The planner evaluates every admitted combination of measured

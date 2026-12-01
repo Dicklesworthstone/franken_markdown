@@ -31827,9 +31827,14 @@ fn page_break_plan_and_report(
         );
     }
     let notes = PageNotes::scan(lines);
+    let mut continued_usage = crate::pagination::continuation::Usage::default();
     let exact = match &notes {
         None => exact_height_page_breaks(lines, page),
-        Some(notes) if notes.continuation.is_some() => split_footnotes::plan(lines, notes, page),
+        Some(notes) if notes.continuation.is_some() => {
+            let evaluated = split_footnotes::plan(lines, notes, page);
+            continued_usage = evaluated.usage;
+            evaluated.result.map(|evaluated| evaluated.plan)
+        }
         Some(notes) => exact_height_page_breaks_reserving(
             &lines[..notes.body_end],
             page,
@@ -31849,8 +31854,9 @@ fn page_break_plan_and_report(
         Err(reason) => {
             // Retain the mixed-height planner when the sole admitted weakening
             // is an introduction chain that provably cannot share any full
-            // page with its subject's minimum legal first fragment. Strict and
-            // continued-note policies retain the original typed failure.
+            // page with its subject's minimum legal first fragment. Continued
+            // notes retain every note constraint and the initial search's usage;
+            // strict requests retain the original typed failure.
             if !opts.strict_pagination
                 && matches!(
                     &reason,
@@ -31867,7 +31873,9 @@ fn page_break_plan_and_report(
                         notes.separator_reserve(lines),
                         |line| notes.line_reserve(lines, line),
                     ),
-                    Some(_) => None,
+                    Some(notes) => {
+                        heading_keep_recovery::plan_continued(lines, notes, page, continued_usage)
+                    }
                 };
                 if let Some(plan) = recovered {
                     return (

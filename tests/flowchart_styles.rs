@@ -105,6 +105,31 @@ fn subgraph_boxes_titles_and_nested_nodes_use_the_same_resolved_styles() {
 }
 
 #[test]
+fn style_declarations_inside_groups_do_not_claim_or_create_members() {
+    let plain =
+        "flowchart TD\nsubgraph G[Inside]\nA[Member]\nend\nB[Outside] --> C[Also outside]\n";
+    let source = plain.replace("A[Member]\n", "A[Member]\nstyle B fill:red\nclass C blue\n")
+        + "classDef blue fill:blue\n";
+    let svg = render(&source);
+    assert!(shape(&svg, "Outside").contains("style=\"fill:#ff0000\""));
+    assert!(shape(&svg, "Also outside").contains("style=\"fill:#0000ff\""));
+    assert_eq!(
+        svg.replace(" style=\"fill:#ff0000\"", "")
+            .replace(" style=\"fill:#0000ff\"", ""),
+        render(plain),
+        "style statements must not change group ownership or geometry"
+    );
+    assert!(
+        render_diagram_svg(
+            "flowchart TD\nsubgraph Empty\nstyle A fill:red\nend\nA\n",
+            "mermaid",
+        )
+        .is_none(),
+        "a style reference cannot populate an otherwise empty group"
+    );
+}
+
+#[test]
 fn supported_stroke_values_are_canonical_and_zero_width_removes_only_the_border() {
     let svg = render(concat!(
         "graph TD\nA[Painted] --> B[Hollow]\n",

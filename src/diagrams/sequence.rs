@@ -119,6 +119,50 @@ fn word<'a>(source: &'a str, keyword: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim_start())
 }
 
+// An escaped ampersand/hash can introduce a literal reference in the decoded
+// label: "&amp;lt;" must become "&lt;", including its final semicolon. Protect
+// the whole reference spelling from statement splitting without decoding the
+// label twice. Repeated escapes are walked iteratively within the source bound.
+fn protected_reference_len(source: &str) -> Option<usize> {
+    let mut marker = match source.as_bytes().first()? {
+        b'&' => '&',
+        b'#' => '#',
+        _ => return None,
+    };
+    let mut consumed = 0;
+    let mut start = 1;
+    loop {
+        let tail = &source[start..];
+        let Some(end) = tail
+            .bytes()
+            .take(33)
+            .position(|byte| byte == b';')
+            .filter(|&end| {
+                end > 0
+                    && tail[..end]
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'#')
+            })
+        else {
+            return (consumed > 0).then_some(consumed);
+        };
+        let reference = format!("{marker}{}", &tail[..=end]);
+        let decoded = super::decode_mermaid_label(&reference, 34);
+        // Only known escaped references can own another semicolon. Plain words
+        // after an escaped marker still end at the real statement separator.
+        if consumed > 0 && decoded.as_deref() == Some(reference.as_str()) {
+            return Some(consumed);
+        }
+        consumed = start + end + 1;
+        match decoded.as_deref() {
+            Some("&") => marker = '&',
+            Some("#") => marker = '#',
+            _ => return Some(consumed),
+        }
+        start = consumed;
+    }
+}
+
 // Mermaid permits semicolon-separated statements and uses #59; for a literal
 // semicolon. Protect complete character references before splitting statements.
 fn statements(source: &str) -> Option<Vec<&str>> {
@@ -143,20 +187,11 @@ fn statements(source: &str) -> Option<Vec<&str>> {
             let bytes = rest.as_bytes();
             let mut pos = 0;
             while pos < bytes.len() {
-                if matches!(bytes[pos], b'#' | b'&') {
-                    let tail = &rest[pos + 1..];
-                    if let Some(end) = tail
-                        .bytes()
-                        .take(33)
-                        .position(|byte| byte == b';')
-                        .filter(|&end| end > 0)
-                        && tail[..end]
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'#')
-                    {
-                        pos += end + 2;
-                        continue;
-                    }
+                if matches!(bytes[pos], b'#' | b'&')
+                    && let Some(length) = protected_reference_len(&rest[pos..])
+                {
+                    pos += length;
+                    continue;
                 }
                 if bytes[pos] == b';' {
                     break;

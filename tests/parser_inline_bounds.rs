@@ -82,6 +82,36 @@ fn unmatched_code_span_lengths_and_link_destinations_are_bounded() {
 }
 
 #[test]
+fn unmatched_backtick_lengths_do_not_erase_later_code_or_link_destinations() {
+    let mut literal = String::from("café ");
+    for length in 3..=160 {
+        literal.push_str(&"`".repeat(length));
+        literal.push('x');
+    }
+    let content = vec![
+        Inline::Text(literal.clone()),
+        Inline::Code("a]b".into()),
+        Inline::Text(" and ".into()),
+        Inline::Code("β".into()),
+    ];
+    let label = format!("{literal}`a]b` and ``β``");
+    assert_eq!(parse_inlines(&label), content);
+    let source = format!("[{label}](/ok)");
+    assert_eq!(
+        parse_inlines(&source),
+        vec![Inline::Link {
+            dest: "/ok".into(),
+            title: None,
+            content,
+        }]
+    );
+    let spans = destination_spans(&source);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(&source[spans[0].range.clone()], "/ok");
+    assert!(parse_markdown_spanned(&source).diagnostics.is_empty());
+}
+
+#[test]
 fn exhausted_scans_roll_back_destinations_and_do_not_poison_later_paragraphs() {
     // Repeated unmatched display-math scans still exhaust the budget after
     // a link is accepted, so its destination must be revoked on whole-run

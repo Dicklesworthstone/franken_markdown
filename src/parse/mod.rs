@@ -5440,6 +5440,7 @@ fn parse_inlines_chars_with_refs_profiled(
     // compact bracket table. Prose must instead probe only an actual tokenizer
     // candidate: a `[` inside an already consumed GFM bare URL is not an opener.
     let mut bracket_pairs: Option<BracketPairs> = None;
+    let mut code_runs = CodeSpanSearch::default();
     let maybe_bare_email = context == InlineContext::Prose && bytes.contains(&'@');
     let mut buf = String::new();
     let mut i = 0;
@@ -5520,7 +5521,7 @@ fn parse_inlines_chars_with_refs_profiled(
                     .as_ref()
                     .is_none_or(|tracker| tracker.inline_code_opener_allowed(bytes, i))
                     && let Some(end) =
-                        find_code_close(bytes, i + n, '`', n, &mut profiler.inline_work)
+                        code_runs.find_close(bytes, i + n, n, &mut profiler.inline_work)
                 {
                     if let Some(tracker) = &mut profiler.destinations {
                         tracker.inline_code(bytes, i..end + n);
@@ -6359,35 +6360,47 @@ fn run_len(chars: &[char], i: usize, ch: char, work: &mut InlineWorkBudget) -> O
     work.charge(count).then_some(count)
 }
 
-#[inline(always)]
-fn find_code_close(
-    chars: &[char],
-    from: usize,
-    ch: char,
-    n: usize,
-    work: &mut InlineWorkBudget,
-) -> Option<usize> {
-    // A code span opened by `n` backticks closes only on a maximal run of
-    // exactly `n`. Charge failed searches too: many distinct unmatched run
-    // lengths would otherwise each rescan the entire remaining paragraph.
-    let mut i = from;
-    let mut found = None;
-    while i < chars.len() {
-        if chars[i] == ch {
-            let run = run_len(chars, i, ch, work)?;
-            if run == n {
-                found = Some(i);
-                break;
-            }
-            i += run;
-        } else {
-            i += 1;
+/// Each tokenizer or bracket scan advances monotonically through its own slice.
+/// Once a search has reached EOF, the last maximal run of each length tells us
+/// which later openers are literal without rescanning the suffix. Storage is
+/// proportional to the number of distinct run lengths. Ordinary matched spans
+/// with no intervening backtick runs need no allocation.
+#[derive(Default)]
+struct CodeSpanSearch {
+    last_run: HashMap<usize, usize>,
+    scanned_to_end: bool,
+}
+
+impl CodeSpanSearch {
+    fn find_close(
+        &mut self,
+        chars: &[char],
+        from: usize,
+        n: usize,
+        work: &mut InlineWorkBudget,
+    ) -> Option<usize> {
+        if self.scanned_to_end && self.last_run.get(&n).is_none_or(|&last| last < from) {
+            return None;
         }
+        let mut i = from;
+        while i < chars.len() {
+            if chars[i] == '`' {
+                let run = run_len(chars, i, '`', work)?;
+                if run == n {
+                    return work.charge(i - from).then_some(i);
+                }
+                if !self.scanned_to_end {
+                    self.last_run.insert(run, i);
+                }
+                i += run;
+            } else {
+                i += 1;
+            }
+        }
+        work.charge(i - from);
+        self.scanned_to_end = true;
+        None
     }
-    if !work.charge(i - from) {
-        return None;
-    }
-    found
 }
 
 fn normalize_code_span(chars: &[char]) -> String {
@@ -8018,6 +8031,7 @@ fn compute_bracket_pairs_in<S: PairTable>(
     let mut pairs = S::unpaired(chars.len());
     let capacity = if root.is_some() { 4 } else { chars.len() / 64 };
     let mut open_stack: Vec<OpenBracket> = Vec::with_capacity(capacity);
+    let mut code_runs = CodeSpanSearch::default();
     let mut i = start;
     while i < chars.len() && work.charge(1) {
         match chars[i] {
@@ -8026,7 +8040,7 @@ fn compute_bracket_pairs_in<S: PairTable>(
                 let Some(n) = run_len(chars, i, '`', work) else {
                     break;
                 };
-                if let Some(end) = find_code_close(chars, i + n, '`', n, work) {
+                if let Some(end) = code_runs.find_close(chars, i + n, n, work) {
                     i = end + n - 1;
                 } else {
                     i += n - 1;

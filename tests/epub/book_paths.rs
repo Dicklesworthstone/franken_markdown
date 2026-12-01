@@ -11,6 +11,41 @@ fn input(path: &str, source: &str) -> BookInput {
 }
 
 #[test]
+fn published_links_resolve_unique_chapter_shorthands() {
+    let book = build_book(&[
+        input(
+            "docs/intro.md",
+            "[Guide](../guide/?mode=read#start)\n\n\
+             [File](/caf%C3%A9#overview)\n\n\
+             [HTML page](./guide__README.html?mode=read#start)\n\n\
+             [Ambiguous](../both)\n\n\
+             [Explicit](../both.md)\n\n\
+             [Unlisted](../missing/)\n\n\
+             [Offsite](https://example.org/guide/)",
+        ),
+        input("guide/README.markdown", "# Start"),
+        input("café.md", "# Overview"),
+        input("both.md", "# First"),
+        input("both/index.md", "# Other"),
+    ])
+    .unwrap();
+    let archive = epub::render_book_epub(&book, &HtmlOptions::default()).unwrap();
+    let chapter = entry_text(&archive, "OEBPS/chapter-1.xhtml");
+    assert_well_formed_xml(&chapter);
+    for (label, href) in [
+        ("Guide", "chapter-2.xhtml?mode=read#start"),
+        ("File", "chapter-3.xhtml#overview"),
+        ("HTML page", "chapter-2.xhtml?mode=read#start"),
+        ("Ambiguous", "../both"),
+        ("Explicit", "chapter-4.xhtml"),
+        ("Unlisted", "../missing/"),
+        ("Offsite", "https://example.org/guide/"),
+    ] {
+        assert!(chapter.contains(&format!("href=\"{href}\">{label}</a>")));
+    }
+}
+
+#[test]
 fn encoded_network_links_cannot_be_recaptured_by_matching_book_chapters() {
     let book = build_book(&[
         input(

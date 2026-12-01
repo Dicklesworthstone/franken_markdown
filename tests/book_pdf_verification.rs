@@ -46,6 +46,32 @@ fn full_verification_is_repeatable_and_keeps_ordinary_book_state() {
 }
 
 #[test]
+fn abbreviated_chapter_links_bind_to_the_same_pdf_pages_as_exact_paths() {
+    let book = BookRenderer::new(&[
+        input(
+            "docs/start.md",
+            "# Start\n\n[Directory](../guide/?view=read#details) and [exact](../guide/README.md#details).\n\n[Rooted](/caf%C3%A9) and [exact](/caf%C3%A9.markdown).\n\n[Site page](./guide__README.html#details) and [explicit](../guide/README.md#details).\n\n[Bad target](../guide/#absent).",
+        ),
+        input("guide/README.md", "# Guide\n\n## Details\n"),
+        input("café.markdown", "# Café\n"),
+    ])
+    .unwrap();
+    let links = book.validate_links().unwrap();
+    assert_eq!(links.chapters[0].checked, 7);
+    assert_eq!(links.finding_count(), 1);
+    assert_eq!(links.chapters[0].findings[0].code, "missing_anchor");
+
+    let report = book.verify_pdf().unwrap();
+    assert_eq!(report.destinations.len(), 7);
+    for pair in report.destinations[..6].chunks_exact(2) {
+        assert_eq!(pair[0].status, "resolved");
+        assert!(pair[0].page.is_some());
+        assert_eq!((pair[0].page, pair[0].y), (pair[1].page, pair[1].y));
+    }
+    assert_eq!(report.destinations[6].status, "unresolved");
+}
+
+#[test]
 fn distinct_unresolved_links_keep_their_original_include_destinations_and_ranges() {
     let root = "# Start\n\n{{#include ../parts/body.md}}\n";
     let included = "[First](#missing-one) [Second][missing]\n\n[missing]: #missing-two\n";

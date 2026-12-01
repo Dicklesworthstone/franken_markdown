@@ -363,14 +363,13 @@ fn local_target(
     source_index: usize,
     source: &str,
     dest: &str,
-    known: &BTreeMap<String, usize>,
+    known: &crate::book::ChapterLinkIndex,
 ) -> Option<LocalTarget> {
     let dest = dest.trim_matches(|c: char| c.is_ascii_whitespace() || c.is_control());
     let (chapter, suffix) = if dest.starts_with(['#', '?']) {
         (source_index, dest.to_string())
     } else {
-        let (path, suffix) = paths::destination(source, dest)?;
-        (*known.get(&path)?, suffix)
+        known.resolve(source, dest)?
     };
     let fragment = suffix.split_once('#').map(|(_, fragment)| {
         fragment.trim_matches(|c: char| c.is_ascii_whitespace() || c.is_control())
@@ -530,6 +529,7 @@ fn prepare_inner(
     if known.len() != sources.len() {
         return Err(invalid("duplicate chapter path"));
     }
+    let known = crate::book::ChapterLinkIndex::new(known);
     let original_ranges = chapter_ranges(book, &document)?;
     let (mut document, ranges) = normalize_chapters(document, &original_ranges, options.profile)?;
     let mut note_chapters = BTreeSet::new();
@@ -713,7 +713,7 @@ fn verification_references(
     book: &Book,
     options: &PdfOptions,
     sources: &[String],
-    known: &BTreeMap<String, usize>,
+    known: &crate::book::ChapterLinkIndex,
     aliases: &[BTreeMap<String, Target>],
     document: &Document,
     ranges: &[Range<usize>],
@@ -1261,7 +1261,10 @@ mod tests {
 
     #[test]
     fn paths_fragments_queries_and_external_urls_are_classified_separately() {
-        let known = BTreeMap::from([("guide/start.md".into(), 0), ("space name.md".into(), 1)]);
+        let known = crate::book::ChapterLinkIndex::new(BTreeMap::from([
+            ("guide/start.md".into(), 0),
+            ("space name.md".into(), 1),
+        ]));
         assert_eq!(
             local_target(
                 0,

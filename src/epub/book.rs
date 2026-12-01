@@ -41,8 +41,10 @@ struct PreparedBook {
 /// overwrite chapters or assets.
 ///
 /// Relative links to other chapters (including `../`, percent-encoded UTF-8,
-/// queries and fragments) are rewritten to their EPUB destinations. External
-/// links and links to files outside the book remain unchanged. Images may be
+/// queries and fragments) are rewritten to their EPUB destinations. Unique
+/// extensionless and directory links, and exact generated HTML page names,
+/// address the corresponding spine items. External links and links to files
+/// outside the book remain unchanged. Images may be
 /// supplied in `opts.image_assets` under book-relative paths; a matching
 /// book-relative asset takes precedence over the original destination key.
 /// Equal image bytes with the same media type share one publication resource,
@@ -134,6 +136,8 @@ fn prepare_book_with_budget(
         }
         paths.push(path);
     }
+
+    let known = crate::book::ChapterLinkIndex::new(known);
 
     // Forward links need every target's source-to-export heading map. Retain
     // only changed IDs, lowering one chapter at a time rather than keeping a
@@ -388,7 +392,7 @@ fn rewrite_blocks(
     blocks: &mut [Block],
     source_index: usize,
     source: &str,
-    known: &BTreeMap<String, usize>,
+    known: &crate::book::ChapterLinkIndex,
     heading_links: &[HeadingLinks],
     assets: &[PdfImageAsset],
 ) {
@@ -398,17 +402,17 @@ fn rewrite_blocks(
             heading_links[source_index].rewrite_local(dest);
             return;
         }
-        let Some((target, suffix)) = destination(source, dest) else {
-            return;
-        };
         match kind {
             franken_markdown::safe_html::UrlKind::Link => {
-                if let Some(&index) = known.get(&target) {
+                if let Some((index, suffix)) = known.resolve(source, dest) {
                     let suffix = heading_links[index].rewrite(&suffix).unwrap_or(suffix);
                     *dest = format!("{}{suffix}", chapter_file(index));
                 }
             }
             franken_markdown::safe_html::UrlKind::Image => {
+                let Some((target, suffix)) = destination(source, dest) else {
+                    return;
+                };
                 let key = format!("{target}{suffix}");
                 if assets.iter().any(|asset| asset.destination.trim() == key) {
                     *dest = key;

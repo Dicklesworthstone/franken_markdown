@@ -173,7 +173,6 @@ fn check_book_links_inner(
         return Err(invalid("expected 1 through 4096 chapters"));
     }
     let mut known = BTreeMap::new();
-    let mut outputs = BTreeMap::new();
     let mut portable = BTreeSet::new();
     let mut budget = Budget::default();
     for (index, chapter) in book.chapters.iter().enumerate() {
@@ -194,9 +193,9 @@ fn check_book_links_inner(
         {
             return Err(invalid("invalid or colliding chapter output name"));
         }
-        outputs.insert(chapter.out_name.as_str(), index);
         admit_blocks(&chapter.doc.blocks, 0, &mut budget)?;
     }
+    let known = super::ChapterLinkIndex::new(known);
     // Build every chapter's anchors before checking links: forward references
     // must not depend on file order. Only heading blocks are cloned, never a
     // paragraph-sized index with a copy of a long heading ID on every row.
@@ -248,39 +247,28 @@ fn check_book_links_inner(
                         result.external += 1;
                         continue;
                     }
-                    let local = if dest.is_empty() || dest.starts_with(['#', '?']) {
-                        Some((index, dest.to_string()))
-                    } else if let Some((path, suffix)) = paths::destination(&source, dest) {
-                        if let Some(&chapter) = known.get(&path) {
-                            Some((chapter, suffix))
-                        } else {
-                            // Already-output-addressed links remain literal in
-                            // HTML. Recognize exact flat output names as well.
-                            let end = dest.find(['#', '?']).unwrap_or(dest.len());
-                            let output = decode(&dest[..end]);
-                            let output = output
-                                .as_deref()
-                                .map(|path| path.strip_prefix("./").unwrap_or(path));
-                            if let Some(&chapter) = output.and_then(|path| outputs.get(path)) {
-                                Some((chapter, suffix))
-                            } else if markdown(&path) {
-                                result.checked += 1;
-                                push_finding(
-                                    &mut result,
-                                    destination,
-                                    "missing_chapter",
-                                    "This Markdown chapter is not in the published book.",
-                                    &mut finding_count,
-                                    &mut finding_bytes,
-                                )?;
-                                if sources.is_some() {
-                                    chapter_origins.push(origin);
-                                }
-                                continue;
-                            } else {
-                                result.unchecked += 1;
-                                continue;
+                    let (target, suffix) = if dest.is_empty() || dest.starts_with(['#', '?']) {
+                        (index, dest.to_string())
+                    } else if let Some(chapter) = known.resolve(&source, dest) {
+                        chapter
+                    } else if let Some((path, _)) = paths::destination(&source, dest) {
+                        if markdown(&path) {
+                            result.checked += 1;
+                            push_finding(
+                                &mut result,
+                                destination,
+                                "missing_chapter",
+                                "This Markdown chapter is not in the published book.",
+                                &mut finding_count,
+                                &mut finding_bytes,
+                            )?;
+                            if sources.is_some() {
+                                chapter_origins.push(origin);
                             }
+                            continue;
+                        } else {
+                            result.unchecked += 1;
+                            continue;
                         }
                     } else {
                         result.checked += 1;
@@ -295,9 +283,6 @@ fn check_book_links_inner(
                         if sources.is_some() {
                             chapter_origins.push(origin);
                         }
-                        continue;
-                    };
-                    let Some((target, suffix)) = local else {
                         continue;
                     };
                     result.checked += 1;

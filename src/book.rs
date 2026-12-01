@@ -20,6 +20,7 @@ mod diagnostics;
 mod merge;
 #[path = "book/paths.rs"]
 mod paths;
+pub(crate) use paths::ChapterLinkIndex;
 #[path = "book/source_locations.rs"]
 pub(crate) mod source_locations;
 pub use diagnostics::{BookChapterDiagnostics, BookSourceDiagnostics};

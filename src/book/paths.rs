@@ -162,6 +162,44 @@ pub(super) fn chapter_destination(
     found.map(|path| (path, suffix))
 }
 
+/// Chapter links in a publication may use a source path or the flat page name
+/// emitted by the HTML edition. Build both lookups once for all chapters.
+pub(crate) struct ChapterLinkIndex {
+    sources: BTreeMap<String, usize>,
+    pages: BTreeMap<String, Option<usize>>,
+}
+
+impl ChapterLinkIndex {
+    pub(crate) fn new(sources: BTreeMap<String, usize>) -> Self {
+        let mut pages = BTreeMap::new();
+        for (source, &index) in &sources {
+            // A host-built book may be valid for numbered EPUB spine items
+            // even when two source paths flatten to the same HTML filename.
+            pages
+                .entry(output_name(source))
+                .and_modify(|v| *v = None)
+                .or_insert(Some(index));
+        }
+        Self { sources, pages }
+    }
+
+    pub(crate) fn resolve(&self, source: &str, dest: &str) -> Option<(usize, String)> {
+        if let Some((path, suffix)) =
+            chapter_destination(source, dest, |path| self.sources.contains_key(path))
+        {
+            return Some((*self.sources.get(&path)?, suffix));
+        }
+        // Published pages are siblings. Only an exact flat name or its ./
+        // spelling was checked as a page by the source navigation verifier.
+        let dest = dest.trim();
+        let end = dest.find(['#', '?']).unwrap_or(dest.len());
+        let path = decode(&dest[..end])?;
+        let page = path.strip_prefix("./").unwrap_or(&path);
+        let index = (*self.pages.get(page)?)?;
+        Some((index, dest[end..].to_owned()))
+    }
+}
+
 fn decode(path: &str) -> Option<String> {
     fn hex(byte: u8) -> Option<u8> {
         match byte {
@@ -563,6 +601,35 @@ mod tests {
                 .is_none(),
                 "accepted {url:?}",
             );
+        }
+    }
+
+    #[test]
+    fn published_page_names_are_exact_and_ambiguous_names_stay_unbound() {
+        let known = ChapterLinkIndex::new(BTreeMap::from([
+            ("guide/start.md".into(), 0),
+            ("api/intro.md".into(), 1),
+            ("a/b.md".into(), 2),
+            ("a__b.md".into(), 3),
+        ]));
+        let source = "guide/start.md";
+        for href in ["api__intro.html", "./api__intro.html", "%61pi__intro.html"] {
+            let url = format!("{href}?q=%2F#section");
+            assert_eq!(
+                known.resolve(source, &url),
+                Some((1, "?q=%2F#section".into()))
+            );
+        }
+        assert_eq!(known.resolve(source, "../a/b.md"), Some((2, String::new())));
+        for href in [
+            "a__b.html",
+            "absent.html",
+            "//host/api__intro.html",
+            "/api__intro.html",
+            "../api__intro.html",
+            "%2561pi__intro.html",
+        ] {
+            assert!(known.resolve(source, href).is_none(), "{href}");
         }
     }
 

@@ -172,6 +172,10 @@ All chapters' anchors are collected before checking references. Known Markdown
 paths use the existing chapter-relative/root-relative URL resolver, queries are
 preserved, and fragments are percent-decoded once as UTF-8. Heading IDs reuse the
 renderer-aligned search-index algorithm, including duplicate-heading suffixes.
+A link can also use the HTML edition’s exact flat chapter filename, such as
+`./guide__intro.html#setup`. PDF binds that link to the chapter’s position,
+and EPUB rewrites it to the corresponding XHTML spine item. Paths to external
+HTML pages and unrecognized filenames keep their original destinations.
 Referenced notes follow first-reference emission order; nested citations and
 cycles emit each note once, the first duplicate definition wins, and unused note
 bodies are excluded. Source headings keep their IDs when a note or citation

@@ -20,6 +20,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::fmt::{self, Write};
 
 use franken_markdown::ast::{Block, Document, Inline};
 
@@ -102,8 +103,28 @@ pub fn build_full_search_index(doc: &Document) -> SearchIndex {
 }
 
 fn build_index(doc: &Document, full: bool) -> SearchIndex {
-    let mut state = AnchorState::default();
     let mut entries = Vec::new();
+    let result = visit_index(doc, full, &mut |kind, level, anchor, text| {
+        entries.push(IndexEntry {
+            kind,
+            level,
+            anchor: anchor.to_owned(),
+            text,
+        });
+        Ok::<_, std::convert::Infallible>(())
+    });
+    let Ok(()) = result;
+    SearchIndex { entries }
+}
+
+// Keep ownership of the current anchor in the walker. Streaming consumers
+// need only borrow it, even for a chapter with thousands of paragraphs.
+pub(crate) fn visit_index<E>(
+    doc: &Document,
+    full: bool,
+    emit: &mut impl FnMut(EntryKind, Option<u8>, &str, String) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut state = AnchorState::default();
     let mut current_anchor = String::new();
     let mut notes = Notes {
         root: &doc.blocks,
@@ -115,10 +136,10 @@ fn build_index(doc: &Document, full: bool) -> SearchIndex {
         &doc.blocks,
         &mut state,
         &mut current_anchor,
-        &mut entries,
+        emit,
         full,
         &mut notes,
-    );
+    )?;
     // Note targets share a namespace with headings and other source-owned
     // notes. Reuse the renderer's complete allocation, including headings and
     // references discovered inside later note bodies. A guessed `fn-ID` can
@@ -149,13 +170,13 @@ fn build_index(doc: &Document, full: bool) -> SearchIndex {
                 blocks,
                 &mut state,
                 &mut current_anchor,
-                &mut entries,
+                emit,
                 full,
                 &mut notes,
-            );
+            )?;
         }
     }
-    SearchIndex { entries }
+    Ok(())
 }
 
 /// Serialize the index as compact JSON (schema `fmd-search-index-v1`).
@@ -166,28 +187,44 @@ fn build_index(doc: &Document, full: bool) -> SearchIndex {
 #[must_use]
 pub fn search_index_json(index: &SearchIndex) -> String {
     let mut out = String::with_capacity(64 + index.entries.len().saturating_mul(128));
-    out.push_str("{\"schema\":\"");
-    out.push_str(SEARCH_INDEX_SCHEMA);
-    out.push_str("\",\"entries\":[");
+    // Writing to a String is infallible.
+    let _ = write_index_start(&mut out);
     for (i, entry) in index.entries.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str("{\"kind\":\"");
-        out.push_str(entry.kind.as_str());
-        out.push('"');
-        if let Some(level) = entry.level {
-            out.push_str(",\"level\":");
-            push_usize(&mut out, usize::from(level));
-        }
-        out.push_str(",\"anchor\":\"");
-        push_json_escaped(&mut out, &entry.anchor);
-        out.push_str("\",\"text\":\"");
-        push_json_escaped(&mut out, &entry.text);
-        out.push_str("\"}");
+        let _ = write_entry(
+            &mut out,
+            entry.kind,
+            entry.level,
+            &entry.anchor,
+            &entry.text,
+        );
     }
     out.push_str("]}");
     out
+}
+
+pub(crate) fn write_index_start(out: &mut impl Write) -> fmt::Result {
+    write!(out, "{{\"schema\":\"{SEARCH_INDEX_SCHEMA}\",\"entries\":[")
+}
+
+pub(crate) fn write_entry(
+    out: &mut impl Write,
+    kind: EntryKind,
+    level: Option<u8>,
+    anchor: &str,
+    text: &str,
+) -> fmt::Result {
+    write!(out, "{{\"kind\":\"{}\"", kind.as_str())?;
+    if let Some(level) = level {
+        write!(out, ",\"level\":{level}")?;
+    }
+    out.write_str(",\"anchor\":\"")?;
+    write_json_escaped(out, anchor)?;
+    out.write_str("\",\"text\":\"")?;
+    write_json_escaped(out, text)?;
+    out.write_str("\"}")
 }
 
 /// Collision-suffix state. Mirror of `RenderState::heading_id_suffixes`
@@ -202,14 +239,14 @@ struct AnchorState {
 /// Document-order, container-aware block walk. Mirrors `collect_toc_entries`
 /// (src/html.rs:1068-1095) — which itself mirrors the block renderer's
 /// recursion — and extends it with paragraph entries.
-fn walk_blocks(
+fn walk_blocks<E>(
     blocks: &[Block],
     state: &mut AnchorState,
     current_anchor: &mut String,
-    entries: &mut Vec<IndexEntry>,
+    emit: &mut impl FnMut(EntryKind, Option<u8>, &str, String) -> Result<(), E>,
     full: bool,
     notes: &mut Notes<'_>,
-) {
+) -> Result<(), E> {
     for block in blocks {
         match block {
             Block::Heading { level, inlines } => {
@@ -217,35 +254,35 @@ fn walk_blocks(
                     notes.references(inlines);
                 }
                 let anchor = heading_id(state, inlines);
-                entries.push(IndexEntry {
-                    kind: EntryKind::Heading,
-                    level: Some(*level),
-                    anchor: anchor.clone(),
-                    text: plain_normalized(inlines),
-                });
+                emit(
+                    EntryKind::Heading,
+                    Some(*level),
+                    &anchor,
+                    plain_normalized(inlines),
+                )?;
                 *current_anchor = anchor;
             }
             Block::Paragraph(inlines) => {
                 if full {
                     notes.references(inlines);
                 }
-                entries.push(IndexEntry {
-                    kind: EntryKind::Paragraph,
-                    level: None,
-                    anchor: current_anchor.clone(),
-                    text: plain_normalized(inlines),
-                });
+                emit(
+                    EntryKind::Paragraph,
+                    None,
+                    current_anchor,
+                    plain_normalized(inlines),
+                )?;
             }
             Block::BlockQuote(inner) => {
-                walk_blocks(inner, state, current_anchor, entries, full, notes)
+                walk_blocks(inner, state, current_anchor, emit, full, notes)?
             }
             Block::List(list) => {
                 for item in &list.items {
-                    walk_blocks(&item.blocks, state, current_anchor, entries, full, notes);
+                    walk_blocks(&item.blocks, state, current_anchor, emit, full, notes)?;
                 }
             }
             Block::CodeBlock { code, .. } | Block::MathBlock(code) if full => {
-                push_content(code, current_anchor, entries);
+                push_content(code, current_anchor, emit)?;
             }
             Block::Table(table) if full => {
                 for row in std::iter::once(&table.head).chain(table.rows.iter()) {
@@ -257,7 +294,7 @@ fn walk_blocks(
                         }
                         push_inlines_to_plain(cell, &mut text);
                     }
-                    push_content(&text, current_anchor, entries);
+                    push_content(&text, current_anchor, emit)?;
                 }
             }
             Block::DefinitionList(items) if full => {
@@ -270,37 +307,44 @@ fn walk_blocks(
                         }
                         push_inlines_to_plain(inlines, &mut text);
                     }
-                    push_content(&text, current_anchor, entries);
+                    push_content(&text, current_anchor, emit)?;
                 }
             }
             Block::HtmlBlock(raw) if full => {
                 let mut text = String::new();
-                crate::safe_html::visit_search_text(raw, true, |part| match part {
-                    Some(part) => text.push_str(part),
-                    None => {
-                        push_content(&text, current_anchor, entries);
-                        text.clear();
+                let mut result = Ok(());
+                crate::safe_html::visit_search_text(raw, true, |part| {
+                    if result.is_ok() {
+                        match part {
+                            Some(part) => text.push_str(part),
+                            None => {
+                                result = push_content(&text, current_anchor, emit);
+                                text.clear();
+                            }
+                        }
                     }
                 });
-                push_content(&text, current_anchor, entries);
+                result?;
+                push_content(&text, current_anchor, emit)?;
             }
             // Definition bodies are emitted only when dequeued after the body.
             Block::FootnoteDefinition { .. } => {}
             _ => {}
         }
     }
+    Ok(())
 }
 
-fn push_content(text: &str, anchor: &str, entries: &mut Vec<IndexEntry>) {
+fn push_content<E>(
+    text: &str,
+    anchor: &str,
+    emit: &mut impl FnMut(EntryKind, Option<u8>, &str, String) -> Result<(), E>,
+) -> Result<(), E> {
     let text = normalized_text(text);
     if !text.is_empty() {
-        entries.push(IndexEntry {
-            kind: EntryKind::Paragraph,
-            level: None,
-            anchor: anchor.to_string(),
-            text,
-        });
+        emit(EntryKind::Paragraph, None, anchor, text)?;
     }
+    Ok(())
 }
 
 // Lazy collection preserves the ordinary no-footnote fast path. Maps and sets
@@ -485,7 +529,7 @@ fn decimal_len_usize(mut value: usize) -> usize {
 /// character. All other characters (including non-ASCII) pass through as
 /// UTF-8, which is valid JSON.
 #[inline(always)]
-fn push_json_escaped(out: &mut String, s: &str) {
+fn write_json_escaped(out: &mut impl Write, s: &str) -> fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let bytes = s.as_bytes();
     let mut clean_start = 0;
@@ -498,25 +542,26 @@ fn push_json_escaped(out: &mut String, s: &str) {
             b'\t' => "\\t",
             b if b < 0x20 => {
                 if clean_start < i {
-                    out.push_str(&s[clean_start..i]);
+                    out.write_str(&s[clean_start..i])?;
                 }
-                out.push_str("\\u00");
-                out.push(char::from(HEX[((b >> 4) & 0xF) as usize]));
-                out.push(char::from(HEX[(b & 0xF) as usize]));
+                out.write_str("\\u00")?;
+                out.write_char(char::from(HEX[((b >> 4) & 0xF) as usize]))?;
+                out.write_char(char::from(HEX[(b & 0xF) as usize]))?;
                 clean_start = i + 1;
                 continue;
             }
             _ => continue,
         };
         if clean_start < i {
-            out.push_str(&s[clean_start..i]);
+            out.write_str(&s[clean_start..i])?;
         }
-        out.push_str(esc);
+        out.write_str(esc)?;
         clean_start = i + 1;
     }
     if clean_start < s.len() {
-        out.push_str(&s[clean_start..]);
+        out.write_str(&s[clean_start..])?;
     }
+    Ok(())
 }
 
 #[cfg(test)]

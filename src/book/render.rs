@@ -568,20 +568,25 @@ fn add_site_bytes(total: &mut usize, bytes: usize) -> Result<()> {
 }
 
 fn json_string(text: &str) -> String {
-    let mut out = String::from("\"");
+    let mut out = String::new();
+    let _ = write_json_string(&mut out, text);
+    out
+}
+
+fn write_json_string(out: &mut impl std::fmt::Write, text: &str) -> std::fmt::Result {
+    out.write_char('"')?;
     for ch in text.chars() {
         match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            ch if ch < ' ' => out.push_str(&format!("\\u{:04x}", ch as u32)),
-            ch => out.push(ch),
-        }
+            '"' => out.write_str("\\\""),
+            '\\' => out.write_str("\\\\"),
+            '\n' => out.write_str("\\n"),
+            '\r' => out.write_str("\\r"),
+            '\t' => out.write_str("\\t"),
+            ch if ch < ' ' => write!(out, "\\u{:04x}", ch as u32),
+            ch => out.write_char(ch),
+        }?;
     }
-    out.push('"');
-    out
+    out.write_char('"')
 }
 
 #[cfg(test)]

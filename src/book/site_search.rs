@@ -2,8 +2,9 @@
 //! A single generated page owns the index; chapter pages contain only a link.
 
 use crate::book::Book;
-use crate::search_index::build_full_search_index;
-use crate::{RenderError, Result, search_index_json};
+use crate::search_index::{visit_index, write_entry, write_index_start};
+use crate::{RenderError, Result};
+use std::fmt::{self, Write};
 
 // Source-path encoding always escapes literal '~' bytes. This host filename
 // cannot collide with a chapter produced by out_name, including search.md.
@@ -19,13 +20,49 @@ fn invalid(message: &str) -> RenderError {
     RenderError::InvalidInput(format!("book_search: {message}"))
 }
 
+// Charge the actual serialized UTF-8 bytes (including JSON escapes) before
+// appending each piece. No chapter-sized array or escaped copy is retained.
+struct BoundedIndex {
+    json: String,
+    max_bytes: usize,
+}
+
+impl Write for BoundedIndex {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if text.len() > self.max_bytes.saturating_sub(self.json.len()) {
+            return Err(fmt::Error);
+        }
+        self.json.push_str(text);
+        Ok(())
+    }
+}
+
+fn byte_limit(_: fmt::Error) -> RenderError {
+    invalid("index exceeds the 32 MiB limit")
+}
+
 /// Reuse the engine's actual emitted heading IDs, not JavaScript slug guesses.
 /// Validate the complete index before publication; never silently truncate it.
 pub(crate) fn index_json(book: &Book) -> Result<String> {
+    index_with_limits(book, MAX_INDEX_BYTES, MAX_ENTRIES)
+}
+
+fn index_with_limits(book: &Book, max_bytes: usize, max_entries: usize) -> Result<String> {
     let sources = super::checked_paths(book)?;
     let mut names = std::collections::BTreeSet::new();
-    let mut count = 0usize;
-    let mut json = String::from("{\"schema\":\"fmd-book-search-index-v1\",\"chapters\":[");
+    let mut remaining = max_entries;
+    let mut out = BoundedIndex {
+        json: String::new(),
+        max_bytes,
+    };
+    out.write_str("{\"schema\":\"fmd-book-search-index-v1\",\"chapters\":[")
+        .map_err(byte_limit)?;
+    let mut take_entry = || {
+        remaining = remaining
+            .checked_sub(1)
+            .ok_or_else(|| invalid("more than 250000 searchable entries"))?;
+        Ok::<_, RenderError>(())
+    };
     for (i, (chapter, source)) in book.chapters.iter().zip(&sources).enumerate() {
         if chapter.out_name != crate::book::out_name(source)
             || chapter.out_name.len() > 255
@@ -33,32 +70,31 @@ pub(crate) fn index_json(book: &Book) -> Result<String> {
         {
             return Err(invalid("invalid or colliding chapter output name"));
         }
-        let index = build_full_search_index(&chapter.doc);
-        count = count
-            .checked_add(index.entries.len())
-            .and_then(|n| n.checked_add(1))
-            .ok_or_else(|| invalid("entry count overflow"))?;
-        if count > MAX_ENTRIES {
-            return Err(invalid("more than 250000 searchable entries"));
-        }
+        take_entry()?; // Chapter title is a row even for an empty chapter.
         if i > 0 {
-            json.push(',');
+            out.write_char(',').map_err(byte_limit)?;
         }
-        let document = search_index_json(&index);
-        let entry = format!(
-            "{{\"source\":{},\"page\":{},\"title\":{},\"index\":{}}}",
-            super::json_string(source),
-            super::json_string(&chapter.out_name),
-            super::json_string(&chapter.title),
-            document,
-        );
-        if entry.len() > MAX_INDEX_BYTES.saturating_sub(json.len() + 2) {
-            return Err(invalid("index exceeds the 32 MiB limit"));
-        }
-        json.push_str(&entry);
+        out.write_str("{\"source\":").map_err(byte_limit)?;
+        super::write_json_string(&mut out, source).map_err(byte_limit)?;
+        out.write_str(",\"page\":").map_err(byte_limit)?;
+        super::write_json_string(&mut out, &chapter.out_name).map_err(byte_limit)?;
+        out.write_str(",\"title\":").map_err(byte_limit)?;
+        super::write_json_string(&mut out, &chapter.title).map_err(byte_limit)?;
+        out.write_str(",\"index\":").map_err(byte_limit)?;
+        write_index_start(&mut out).map_err(byte_limit)?;
+        let mut first = true;
+        visit_index(&chapter.doc, true, &mut |kind, level, anchor, text| {
+            take_entry()?;
+            if !first {
+                out.write_char(',').map_err(byte_limit)?;
+            }
+            first = false;
+            write_entry(&mut out, kind, level, anchor, &text).map_err(byte_limit)
+        })?;
+        out.write_str("]}}").map_err(byte_limit)?;
     }
-    json.push_str("]}");
-    Ok(json)
+    out.write_str("]}").map_err(byte_limit)?;
+    Ok(out.json)
 }
 
 /// Only alter the generated navigation boundary, never arbitrary document HTML.
@@ -181,6 +217,56 @@ mod tests {
         assert!(json.contains("\"page\":\"search.html\""));
         assert_ne!(crate::book::out_name("~fmd-search.md"), PAGE_NAME);
         assert_eq!(index_json(&book).unwrap(), json);
+    }
+
+    #[test]
+    fn admission_counts_title_rows_and_exact_serialized_bytes() {
+        let mut book = book();
+        book.chapters[0].title = "édition \"一\"\n\u{0b}".into();
+        book.chapters[1]
+            .doc
+            .blocks
+            .push(crate::Block::Paragraph(vec![crate::Inline::Text(
+                "tab\t café \\ \" \u{01}".into(),
+            )]));
+        // Construct the v1 wire representation independently with the public
+        // full-index API. Exercise both metadata and entry escaping.
+        let mut entries = 0;
+        let chapters: Vec<_> = book
+            .chapters
+            .iter()
+            .map(|chapter| {
+                let index = crate::search_index::build_full_search_index(&chapter.doc);
+                entries += index.entries.len() + 1;
+                format!(
+                    "{{\"source\":{},\"page\":{},\"title\":{},\"index\":{}}}",
+                    super::super::json_string(&chapter.path),
+                    super::super::json_string(&chapter.out_name),
+                    super::super::json_string(&chapter.title),
+                    crate::search_index_json(&index),
+                )
+            })
+            .collect();
+        let expected = format!(
+            "{{\"schema\":\"fmd-book-search-index-v1\",\"chapters\":[{}]}}",
+            chapters.join(",")
+        );
+        assert_eq!(
+            index_with_limits(&book, expected.len(), entries).unwrap(),
+            expected
+        );
+        assert!(
+            index_with_limits(&book, expected.len() - 1, entries)
+                .unwrap_err()
+                .to_string()
+                .contains("32 MiB")
+        );
+        assert!(
+            index_with_limits(&book, expected.len(), entries - 1)
+                .unwrap_err()
+                .to_string()
+                .contains("250000")
+        );
     }
 
     #[test]

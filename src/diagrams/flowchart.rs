@@ -4,6 +4,7 @@
 //! and semicolons in quoted text are content, not graph structure. A rejected
 //! statement rejects the whole graph so callers can retain its source.
 
+use super::flowchart_style::{Style, StyleSheet};
 use super::{FlowDirection, FlowEdge, FlowNode, NodeShape};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,6 +35,7 @@ pub(super) struct ParsedGraph {
     pub metadata: AccessibleText,
     pub subgraphs: Vec<Subgraph>,
     pub owners: BTreeMap<String, usize>,
+    pub styles: BTreeMap<String, Style>,
 }
 
 #[derive(Default)]
@@ -69,6 +71,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
         source,
         pos: 0,
         explicit_nodes: BTreeSet::new(),
+        styles: StyleSheet::default(),
     };
     let mut graph = Graph {
         dir: FlowDirection::TopToBottom,
@@ -97,6 +100,10 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
     }
     while !parser.rest().is_empty() {
         if parser.accessible_text(&mut metadata)? {
+            parser.separators()?;
+            continue;
+        }
+        if parser.styling()? {
             parser.separators()?;
             continue;
         }
@@ -217,11 +224,19 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
     if populated.iter().any(|populated| !populated) {
         return None;
     }
+    let styles = parser.styles.resolve(
+        graph
+            .order
+            .iter()
+            .map(String::as_str)
+            .chain(subgraphs.iter().map(|group| group.id.as_str())),
+    )?;
     Some(ParsedGraph {
         graph,
         metadata,
         subgraphs,
         owners,
+        styles,
     })
 }
 
@@ -229,6 +244,7 @@ struct Parser<'a> {
     source: &'a str,
     pos: usize,
     explicit_nodes: BTreeSet<String>,
+    styles: StyleSheet,
 }
 
 impl<'a> Parser<'a> {
@@ -315,6 +331,49 @@ impl<'a> Parser<'a> {
         }
         *slot = Some(text);
         Some(true)
+    }
+
+    fn styling(&mut self) -> Option<bool> {
+        if self.keyword("classDef") {
+            let names = self.identifiers()?;
+            let style = Style::parse(self.style_text())?;
+            self.styles.define(&names, &style)?;
+        } else if self.keyword("class") {
+            let targets = self.identifiers()?;
+            let names = self.identifiers()?;
+            if !self.at_end_of_statement() {
+                return None;
+            }
+            self.styles.assign(&targets, &names)?;
+        } else if self.keyword("style") {
+            let targets = self.identifiers()?;
+            let style = Style::parse(self.style_text())?;
+            self.styles.direct(&targets, &style)?;
+        } else {
+            return Some(false);
+        }
+        Some(true)
+    }
+
+    fn style_text(&mut self) -> &'a str {
+        let rest = self.rest();
+        let end = rest.find(['\n', ';']).unwrap_or(rest.len());
+        let end = rest[..end].find("%%").unwrap_or(end);
+        self.pos += end;
+        &rest[..end]
+    }
+
+    fn identifiers(&mut self) -> Option<Vec<String>> {
+        let mut ids = vec![self.identifier()?.to_owned()];
+        self.spaces();
+        while self.take(",") {
+            ids.push(self.identifier()?.to_owned());
+            if ids.len() > MAX_NODES + MAX_SUBGRAPHS {
+                return None;
+            }
+            self.spaces();
+        }
+        Some(ids)
     }
 
     fn separators(&mut self) -> Option<()> {
@@ -434,6 +493,13 @@ impl<'a> Parser<'a> {
         } else {
             (NodeShape::Rectangle, id.to_owned())
         };
+        // Class attachments belong to this occurrence even when a bare ID
+        // already exists. Styles never create nodes or change group ownership.
+        self.spaces();
+        if self.take(":::") {
+            let names = self.identifiers()?;
+            self.styles.assign(&[id.to_owned()], &names)?;
+        }
         if explicit {
             self.explicit_nodes.insert(id.to_owned());
         }

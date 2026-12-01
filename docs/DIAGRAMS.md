@@ -123,7 +123,7 @@ conflict retains the entire source block.
 This subset admits at most 64 groups and 16 nesting levels. Each group must
 contain a node or a populated child group. Invalid or root-level `direction`
 statements, conflicting node/group IDs, repeated group declarations, unnamed
-multiword group headings, collapsed groups and group styling retain the entire
+multiword group headings and collapsed groups retain the entire
 source block.
 Grouped layouts additionally stop at a canvas dimension of 1,000,000 units or
 4 MiB of generated SVG. These limits prevent deeply expanded routing from
@@ -133,10 +133,63 @@ layout and rendering behavior.
 Admission is bounded to 64 KiB of source, 256 nodes, 1024 expanded edges,
 128 UTF-8 bytes per identifier, and 512 bytes per label. Malformed statements,
 exceeded limits, and unsupported constructs retain the **entire source block**.
-This includes style/class/click directives, Mermaid configuration,
+This includes click directives, Mermaid configuration,
 extended shapes, and edge metadata. Labels are single-line plain text, escaped
 for SVG. No part of an unsupported graph is silently discarded or replaced
 with an invented node.
+
+### Node and group styles
+
+`classDef`, `class`, direct `style` statements and inline `:::` attachments
+apply the same bounded presentation styles in HTML, PDF, SVG posters, EPUB and
+browser Flow:
+
+````markdown
+```mermaid
+flowchart LR
+    subgraph Service[Order service]
+        A[Receive]:::active --> B{Ready?}:::active
+    end
+    B --> C([Ship])
+    classDef active fill:#e6f4ff,stroke:#246,color:#123,stroke-width:2px
+    class C active
+    style C fill:#cfc,stroke-dasharray:5 2
+    style Service fill:#f8f8ff,stroke:#666,color:#333
+```
+````
+
+Class definitions and assignments can precede their targets. Use
+`classDef primary,secondary ...` to define several classes, `class A,B primary`
+to assign one to several nodes or group boxes, or `A:::primary` directly on
+any node occurrence, including a chain or `&` operand. Comma-separated class
+names attach several classes to one target. Assignments resolve after all
+node and group declarations; styling references never create graph members or
+change group ownership. Undefined targets or classes retain the entire source.
+
+The supported properties are `fill`, `stroke`, `color` (label ink),
+`stroke-width`, and `stroke-dasharray`. Colors accept `#RGB`, `#RRGGBB`, the
+standard sixteen CSS color names, `grey`, `magenta`, `cyan`, `orange`, and
+`rebeccapurple`. Shape fill and stroke also accept `none` or `transparent`.
+Stroke widths are decimal values from 0 through 8, with optional `px`; zero
+removes the border. Dash arrays accept `none` or one to eight decimal lengths
+from 0 through 128, with optional `px`, separated by spaces or escaped commas
+(`stroke-dasharray:5\,2`). At least one dash length must be positive.
+Completely unpainted shapes, transparent text, alpha colors, CSS functions,
+font changes, selectors, animation and other properties retain the whole source
+instead of producing different content in different outputs.
+
+A `classDef default ...` applies only to targets with no named class assignment.
+Named classes overlay properties in assignment order. Repeated definitions of
+the same class merge properties, with the later value winning. Direct `style`
+statements override class properties regardless of where the class was assigned;
+repeated direct statements also merge properties. Unspecified properties keep
+the diagram theme. Styling changes paint only, preserving layout, labels,
+connections and accessible descriptions.
+
+Styles admit at most 64 distinct class definitions and 1,024 expanded operations
+per diagram. Each defined class, assigned target/class pair and directly styled
+target counts as one operation. Each style declaration list is limited to
+2,048 UTF-8 bytes; the existing source, node, group and edge bounds still apply.
 
 The supported grammar follows the [official Mermaid flowchart syntax](https://mermaid.js.org/syntax/flowchart.html).
 See [the flowchart example](../examples/flowcharts.md) for chains, grouped links,

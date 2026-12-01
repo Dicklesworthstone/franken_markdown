@@ -327,7 +327,7 @@ fn malformed_or_unsupported_statements_preserve_the_entire_source() {
         "B[[Subroutine]]",
         "B[/Slanted/]",
         "subgraph Group\ndirection SIDEWAYS\nB-->C\nend",
-        "classDef blue fill:blue",
+        "classDef blue font-size:24px",
         "click B callback",
         "%%{init: {theme: 'dark'}}%%",
         "B@{ shape: cloud }",

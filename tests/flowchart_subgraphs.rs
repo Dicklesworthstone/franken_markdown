@@ -875,7 +875,7 @@ fn unsupported_or_malformed_group_contracts_refuse_the_entire_graph() {
         "subgraph G[\"unterminated]\nA\nend",
         "subgraph G[title] trailing\nA\nend",
         "subgraph title with spaces\nA\nend",
-        "subgraph G\nA --> B\nend\nclassDef group fill:red",
+        "subgraph G\nA --> B\nend\nclassDef group font-size:24px",
         "subgraph G\nA --> B\nend\nG@{ view: collapsed }",
     ] {
         let code = format!("graph TD\nBefore[Keep entire source]\n{body}\nAfter");

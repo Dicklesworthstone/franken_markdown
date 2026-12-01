@@ -12,6 +12,7 @@ mod er;
 mod flowchart;
 mod flowchart_groups;
 mod flowchart_layers;
+mod flowchart_style;
 mod gantt;
 mod pie;
 mod sequence;
@@ -369,7 +370,7 @@ fn render_flowchart(src: &str) -> Option<RenderedDiagram> {
     let mut parsed = flowchart::parse(src)?;
     let metadata = std::mem::take(&mut parsed.metadata);
     let svg = if parsed.subgraphs.is_empty() {
-        render_flow_graph(parsed.graph, false, &metadata)
+        render_styled_flow_graph(parsed.graph, false, &metadata, &parsed.styles)
     } else {
         flowchart_groups::render(parsed, &metadata)?
     };
@@ -383,6 +384,15 @@ fn render_flow_graph(
     graph: flowchart::Graph,
     state: bool,
     metadata: &flowchart::AccessibleText,
+) -> String {
+    render_styled_flow_graph(graph, state, metadata, &BTreeMap::new())
+}
+
+fn render_styled_flow_graph(
+    graph: flowchart::Graph,
+    state: bool,
+    metadata: &flowchart::AccessibleText,
+    styles: &BTreeMap<String, flowchart_style::Style>,
 ) -> String {
     let flowchart::Graph {
         dir,
@@ -545,11 +555,17 @@ fn render_flow_graph(
         if let Some(node) = nodes.get(id) {
             let cx = node.x + node.width / 2.0;
             let cy = node.y + node.height / 2.0;
+            let shape_style = styles
+                .get(id)
+                .map_or_else(String::new, flowchart_style::Style::shape_attribute);
+            let text_style = styles
+                .get(id)
+                .map_or_else(String::new, flowchart_style::Style::text_attribute);
 
             match node.shape {
                 NodeShape::Rectangle => {
                     svg.push_str(&format!(
-                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rect\" />\n",
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rect\"{shape_style} />\n",
                         SvgNum(node.x),
                         SvgNum(node.y),
                         SvgNum(node.width),
@@ -558,7 +574,7 @@ fn render_flow_graph(
                 }
                 NodeShape::Rounded | NodeShape::Stadium => {
                     svg.push_str(&format!(
-                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rounded\" />\n",
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rounded\"{shape_style} />\n",
                         SvgNum(node.x),
                         SvgNum(node.y),
                         SvgNum(node.width),
@@ -578,14 +594,14 @@ fn render_flow_graph(
                         SvgNum(cy)
                     );
                     svg.push_str(&format!(
-                        "<polygon points=\"{}\" class=\"fmd-node-diamond\" />\n",
+                        "<polygon points=\"{}\" class=\"fmd-node-diamond\"{shape_style} />\n",
                         pts
                     ));
                 }
                 NodeShape::Circle => {
                     let r = (node.width.min(node.height) / 2.0).max(18.0);
                     svg.push_str(&format!(
-                        "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"fmd-node-rounded\" />\n",
+                        "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"fmd-node-rounded\"{shape_style} />\n",
                         SvgNum(cx),
                         SvgNum(cy),
                         SvgNum(r)
@@ -621,7 +637,7 @@ fn render_flow_graph(
                     | NodeShape::StateBar
             ) {
                 svg.push_str(&format!(
-                    "<text x=\"{}\" y=\"{}\" class=\"fmd-node-text\">{}</text>\n",
+                    "<text x=\"{}\" y=\"{}\" class=\"fmd-node-text\"{text_style}>{}</text>\n",
                     SvgNum(cx),
                     SvgNum(cy),
                     escape_svg_text(&node.label)

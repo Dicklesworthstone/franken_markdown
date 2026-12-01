@@ -76,3 +76,36 @@ fn local_group_directions_and_group_endpoints_survive_single_document_and_book_e
         assert!(entry_text(&archive, "OEBPS/content.opf").contains("properties=\"svg\""));
     }
 }
+
+#[test]
+fn class_and_direct_paint_survive_single_document_and_book_epubs() {
+    use franken_markdown::BookInput;
+    use franken_markdown::book::BookRenderer;
+
+    let code = concat!(
+        "flowchart LR\nsubgraph G[Publication]\n",
+        "A[Author]:::ready --> B([Publish])\nend\n",
+        "classDef ready fill:#cfc,stroke:#080,color:#123\n",
+        "style B fill:#fff,stroke:blue,stroke-dasharray:5 2\n",
+        "style G fill:#eef,stroke:#336\n",
+    );
+    let source = format!("# Workflow\n\n```mermaid\n{code}```\n");
+    let diagram = franken_markdown::render_diagram_svg(code, "mermaid").unwrap();
+    assert!(diagram.contains("style=\"fill:#ccffcc;stroke:#008800\""));
+    assert!(diagram.contains("style=\"fill:#112233\""));
+    let single = epub::render_epub(&parse_markdown(&source), &HtmlOptions::default()).unwrap();
+    let book = BookRenderer::new(&[BookInput {
+        path: "workflow.md".into(),
+        source,
+    }])
+    .unwrap()
+    .render_epub()
+    .unwrap();
+    for archive in [single, book] {
+        let chapter = entry_text(&archive, "OEBPS/chapter-1.xhtml");
+        assert_well_formed_xml(&chapter);
+        assert!(chapter.contains(&diagram));
+        assert!(!chapter.contains("language-mermaid"));
+        assert!(entry_text(&archive, "OEBPS/content.opf").contains("properties=\"svg\""));
+    }
+}

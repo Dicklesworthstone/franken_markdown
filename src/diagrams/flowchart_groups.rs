@@ -104,6 +104,7 @@ struct Scene {
     nodes: Vec<FlowNode>,
     edges: Vec<FlowEdge>,
     groups: Vec<Subgraph>,
+    styles: BTreeMap<String, super::flowchart_style::Style>,
     // Endpoint indexes identify real nodes first, then group boundaries.
     endpoint_children: Vec<Child>,
     owners: Vec<usize>,
@@ -153,6 +154,7 @@ impl Scene {
             graph,
             subgraphs,
             owners,
+            styles,
             ..
         } = parsed;
         let ids = graph.order;
@@ -303,6 +305,7 @@ impl Scene {
             nodes,
             edges: graph.edges,
             groups: subgraphs,
+            styles,
             endpoint_children,
             owners,
             parents,
@@ -654,13 +657,21 @@ pub(super) fn render(
     for (index, group) in scene.groups.iter().enumerate() {
         let layout = &scene.containers[index];
         let rect = layout.bounds;
+        let shape_style = scene
+            .styles
+            .get(&group.id)
+            .map_or_else(String::new, super::flowchart_style::Style::shape_attribute);
+        let text_style = scene
+            .styles
+            .get(&group.id)
+            .map_or_else(String::new, super::flowchart_style::Style::text_attribute);
         // Keep shapes and text at the SVG root: the shared Flow inventory
         // deliberately accepts a closed primitive vocabulary, without groups.
-        writeln!(svg, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"6\" class=\"fmd-subgraph-box\" data-subgraph-id=\"{}\"/>",
+        writeln!(svg, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"6\" class=\"fmd-subgraph-box\" data-subgraph-id=\"{}\"{shape_style}/>",
             SvgNum(rect.x), SvgNum(rect.y), SvgNum(rect.width), SvgNum(rect.height), escape_svg_text(&group.id)).ok()?;
         writeln!(
             svg,
-            "<text x=\"{}\" y=\"{}\" class=\"fmd-subgraph-title\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" class=\"fmd-subgraph-title\"{text_style}>{}</text>",
             SvgNum(layout.title.0),
             SvgNum(layout.title.1),
             escape_svg_text(&group.label)
@@ -715,13 +726,28 @@ pub(super) fn render(
         }
     }
     for (index, (node, bounds)) in scene.nodes.iter().zip(&scene.node_bounds).enumerate() {
-        draw_node(&mut svg, &scene.ids[index], node, *bounds)?;
+        draw_node(
+            &mut svg,
+            &scene.ids[index],
+            node,
+            *bounds,
+            scene.styles.get(&scene.ids[index]),
+        )?;
     }
     svg.push_str("</svg>\n");
     (svg.len() <= MAX_SVG_BYTES).then_some(svg)
 }
 
-fn draw_node(svg: &mut String, id: &str, node: &FlowNode, rect: Rect) -> Option<()> {
+fn draw_node(
+    svg: &mut String,
+    id: &str,
+    node: &FlowNode,
+    rect: Rect,
+    style: Option<&super::flowchart_style::Style>,
+) -> Option<()> {
+    let shape_style =
+        style.map_or_else(String::new, super::flowchart_style::Style::shape_attribute);
+    let text_style = style.map_or_else(String::new, super::flowchart_style::Style::text_attribute);
     let (cx, cy) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
     let id = escape_svg_text(id);
     match node.shape {
@@ -731,13 +757,13 @@ fn draw_node(svg: &mut String, id: &str, node: &FlowNode, rect: Rect) -> Option<
             } else {
                 16.0
             };
-            writeln!(svg, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" class=\"fmd-node-rect\" data-node-id=\"{id}\"/>",
+            writeln!(svg, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" class=\"fmd-node-rect\" data-node-id=\"{id}\"{shape_style}/>",
                 SvgNum(rect.x), SvgNum(rect.y), SvgNum(rect.width), SvgNum(rect.height), SvgNum(radius)).ok()?;
         }
         NodeShape::Circle => {
             writeln!(
                 svg,
-                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"fmd-node-rect\" data-node-id=\"{id}\"/>",
+                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"fmd-node-rect\" data-node-id=\"{id}\"{shape_style}/>",
                 SvgNum(cx),
                 SvgNum(cy),
                 SvgNum(rect.width / 2.0)
@@ -747,7 +773,7 @@ fn draw_node(svg: &mut String, id: &str, node: &FlowNode, rect: Rect) -> Option<
         NodeShape::Diamond => {
             writeln!(
                 svg,
-                "<polygon points=\"{},{} {},{} {},{} {},{}\" class=\"fmd-node-rect\" data-node-id=\"{id}\"/>",
+                "<polygon points=\"{},{} {},{} {},{} {},{}\" class=\"fmd-node-rect\" data-node-id=\"{id}\"{shape_style}/>",
                 SvgNum(cx),
                 SvgNum(rect.y),
                 SvgNum(rect.x + rect.width),
@@ -763,7 +789,7 @@ fn draw_node(svg: &mut String, id: &str, node: &FlowNode, rect: Rect) -> Option<
     }
     writeln!(
         svg,
-        "<text x=\"{}\" y=\"{}\" class=\"fmd-node-text\">{}</text>",
+        "<text x=\"{}\" y=\"{}\" class=\"fmd-node-text\"{text_style}>{}</text>",
         SvgNum(cx),
         SvgNum(cy),
         escape_svg_text(&node.label)

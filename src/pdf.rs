@@ -58,6 +58,7 @@ mod inline_image;
 mod inline_math_fit;
 mod joint_pagination;
 mod jpeg_color;
+mod jpeg_icc;
 mod jpeg_orientation;
 pub(crate) mod language;
 mod list_geometry;
@@ -6228,6 +6229,13 @@ struct JpegHeader {
 /// metadata; missing or conflicting conventions retain the alt-text fallback.
 /// Lossless, arithmetic-coded and hierarchical frames remain unsupported.
 fn parse_jpeg_header(bytes: &[u8]) -> Option<JpegHeader> {
+    parse_jpeg_header_with_segments(bytes, |_, _| {})
+}
+
+fn parse_jpeg_header_with_segments<'a>(
+    bytes: &'a [u8],
+    mut observe_segment: impl FnMut(u8, &'a [u8]),
+) -> Option<JpegHeader> {
     if !bytes.starts_with(&[0xFF, 0xD8]) {
         return None;
     }
@@ -6272,7 +6280,9 @@ fn parse_jpeg_header(bytes: &[u8]) -> Option<JpegHeader> {
         if seg_end > bytes.len() {
             return None;
         }
-        metadata.observe(marker, &bytes[seg_start..seg_end]);
+        let payload = &bytes[seg_start..seg_end];
+        metadata.observe(marker, payload);
+        observe_segment(marker, payload);
         match marker {
             // Huffman baseline / extended sequential / progressive frames.
             0xC0..=0xC2 => {
@@ -24062,21 +24072,9 @@ fn serialize(
         .map(|(idx, image)| (image.key.as_str(), idx))
         .collect();
 
-    // The archival path currently qualifies device colours only with sRGB.
-    // A used CMYK image needs a matching source profile; neither dropping the
-    // figure nor identifying this uncalibrated result as PDF/A is acceptable.
-    // Check final resources so unused mappings and skipped chrome do not fail.
-    if pdf_a.mode.is_a2b()
-        && images
-            .iter()
-            .any(|image| image.color == PdfImageColor::Cmyk)
-    {
-        return Err(crate::pdfa::pdfa_reject(
-            "pdf_a_cmyk_image",
-            "PDF/A-2b currently uses an sRGB output profile and cannot include CMYK JPEG images; \
-             convert the image to RGB before export or omit --pdf-a",
-        ));
-    }
+    // Resolve colour calibration only for final resources. Unused image mappings
+    // and skipped page furniture do not participate in archival preflight.
+    let image_profiles = jpeg_icc::Profiles::collect(&images, pdf_a.mode.is_a2b())?;
 
     let mut serialized = serialize_pages(
         lines,
@@ -24109,6 +24107,7 @@ fn serialize(
         &serialized.outlines,
         &subsets,
         &images,
+        &image_profiles,
         opts,
         page,
         pdf_a,
@@ -35297,6 +35296,7 @@ fn build_pdf(
     outlines: &[OutlineEntry],
     faces: &[EmbeddedFace<'_>],
     images: &[PdfImageData],
+    image_profiles: &jpeg_icc::Profiles,
     opts: &PdfOptions,
     page_geom: PageGeom,
     pdf_a: crate::PdfASettings,
@@ -35442,7 +35442,8 @@ fn build_pdf(
     let icc_obj = pdfa_base;
     let output_intent_obj = pdfa_base + 1;
     let metadata_obj = pdfa_base + 2;
-    let total_objs = info_obj + n_smask + n_pdfa;
+    let image_profile_base = pdfa_base + n_pdfa;
+    let total_objs = info_obj + n_smask + n_pdfa + image_profiles.by_bytes.len();
 
     let outline_root_ref = if outline_count == 0 {
         String::new()
@@ -35736,7 +35737,13 @@ fn build_pdf(
         buf.extend_from_slice(b" /Height ");
         append_decimal_usize(&mut buf, image.height_px as usize);
         buf.extend_from_slice(b" /ColorSpace ");
-        buf.extend_from_slice(image.color.color_space().as_bytes());
+        if let Some(profile) = image_profiles.by_image.get(&k) {
+            buf.extend_from_slice(b"[/ICCBased ");
+            append_pdf_object_ref_bytes(&mut buf, image_profile_base + profile);
+            buf.push(b']');
+        } else {
+            buf.extend_from_slice(image.color.color_space().as_bytes());
+        }
         buf.extend_from_slice(b" /BitsPerComponent 8 /Filter ");
         buf.extend_from_slice(filter_name.as_bytes());
         if image.filter == PdfImageStreamFilter::FlatePngPredictor {
@@ -35962,6 +35969,16 @@ fn build_pdf(
             metadata_obj,
             &format!("<< /Type /Metadata /Subtype /XML /Length {} >>", xmp.len()),
             &xmp,
+        );
+    }
+
+    for (profile, index) in &image_profiles.by_bytes {
+        append_pdf_stream_obj(
+            &mut buf,
+            &mut offsets,
+            image_profile_base + index,
+            &format!("<< /N 4 /Length {} >>", profile.len()),
+            profile,
         );
     }
 

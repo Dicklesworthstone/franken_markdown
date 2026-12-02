@@ -467,3 +467,216 @@ fn archival_export_refuses_used_uncalibrated_cmyk_without_dropping_content() {
         );
     }
 }
+
+// The LUT and header come from the CC0 1.0 Universal Compact ICC Profiles
+// collection by Clinton Ingram (saucecontrol), CGATS001Compat-v2-micro.icc.
+// https://github.com/saucecontrol/Compact-ICC-Profiles/blob/master/profiles/CGATS001Compat-v2-micro.icc
+// Upstream Git blob b5a73495bfc7509837b300800d8197d94e83fab7. Its compact
+// description overlaps later tags. This fixture expands the zero-filled
+// description tail, lays tags out separately and clears reserved v2 header bytes.
+// The colour lookup table, media white point and CC0 copyright tag are exact.
+const CMYK_ICC: &[u8] = include_bytes!("fixtures/CGATS001Compat-v2-repacked.icc");
+
+fn tagged_jpeg(jpeg: &[u8], parts: &[(u8, u8, &[u8])]) -> Vec<u8> {
+    let mut result = jpeg[..2].to_vec();
+    for &(sequence, count, part) in parts {
+        result.extend_from_slice(&[0xff, 0xe2]);
+        result.extend_from_slice(&u16::try_from(16 + part.len()).unwrap().to_be_bytes());
+        result.extend_from_slice(b"ICC_PROFILE\0");
+        result.extend_from_slice(&[sequence, count]);
+        result.extend_from_slice(part);
+    }
+    result.extend_from_slice(&jpeg[2..]);
+    result
+}
+
+fn calibrated_image<'a>(pdf: &'a [u8], jpeg: &[u8], transform: u8, expected: &[u8]) -> &'a str {
+    let (image, samples) = images(pdf)
+        .into_iter()
+        .find(|(_, data)| *data == jpeg)
+        .unwrap();
+    assert_eq!(samples, jpeg);
+    assert!(image.contains("/Decode [1 0 1 0 1 0 1 0]"));
+    assert!(image.contains(&format!("/ColorTransform {transform}")));
+    let tail = image.split_once("/ColorSpace [/ICCBased ").unwrap().1;
+    let (object, _) = tail.split_once(" 0 R]").unwrap();
+    let marker = format!("\n{object} 0 obj\n");
+    let start = pdf
+        .windows(marker.len())
+        .position(|s| s == marker.as_bytes())
+        .unwrap()
+        + marker.len();
+    let (dict, profile) = stream(&pdf[start..]);
+    assert!(dict.starts_with("<< /N 4 /Length "));
+    assert_eq!(profile, expected);
+    object
+}
+
+#[test]
+fn cmyk_and_ycck_reassemble_source_profiles_and_share_their_pdf_color_space() {
+    let source = "![Offset CMYK](a.jpg)\n\n![Progressive YCCK](b.jpg)";
+    let (first, tail) = CMYK_ICC.split_at(2);
+    let (second, third) = tail.split_at(160);
+    let parts = [(3, 3, third), (1, 3, first), (2, 3, second)];
+    let cases = fixtures();
+    let cmyk = tagged_jpeg(&cases[0].2, &parts);
+    let ycck = tagged_jpeg(&cases[3].2, &[(1, 1, CMYK_ICC)]);
+    let opts = PdfOptions {
+        image_assets: vec![
+            PdfImageAsset::new("a.jpg", cmyk.clone()),
+            PdfImageAsset::new("b.jpg", ycck.clone()),
+        ],
+        ..PdfOptions::default()
+    };
+    let ordinary = render_pdf(source, &opts).unwrap();
+    for pdf in [
+        ordinary.clone(),
+        render_pdf_pdfa(source, &opts, PdfASettings::a2b()).unwrap(),
+        render_pdf_pdfa(source, &opts, PdfASettings::a2b_strict()).unwrap(),
+    ] {
+        assert_eq!(images(&pdf).len(), 2);
+        assert_eq!(
+            calibrated_image(&pdf, &cmyk, 0, CMYK_ICC),
+            calibrated_image(&pdf, &ycck, 1, CMYK_ICC)
+        );
+        assert_eq!(
+            pdf.windows(16).filter(|part| *part == b"<< /N 4 /Length ").count(),
+            1
+        );
+    }
+    for emission in [PdfPageEmission::Monolithic, PdfPageEmission::Chunked] {
+        let pdf = render_pdf_document_emitted(
+            &parse_markdown(source),
+            &opts,
+            PdfEmitOptions {
+                emission,
+                ..PdfEmitOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(pdf, ordinary);
+    }
+}
+
+#[test]
+fn invalid_or_unusable_icc_metadata_preserves_ordinary_color_and_archival_refusal() {
+    let bytes = &fixtures()[0].2;
+    let (a, b) = CMYK_ICC.split_at(300);
+    let mut invalid = vec![
+        tagged_jpeg(bytes, &[(1, 2, a)]),
+        tagged_jpeg(bytes, &[(1, 2, a), (1, 2, b)]),
+        tagged_jpeg(bytes, &[(1, 2, a), (2, 3, b)]),
+        tagged_jpeg(bytes, &[(0, 1, CMYK_ICC)]),
+    ];
+    let offset = u32::from_be_bytes(CMYK_ICC[172..176].try_into().unwrap());
+    let lut_offset = usize::try_from(offset).unwrap();
+    for (offset, value) in [
+        (3, 0),              // mismatching declared profile size
+        (8, 5),              // unsupported ICC version
+        (12, b'l'),          // unusable device class
+        (16, b'R'),          // mismatched source channels
+        (20, b'C'),          // device space instead of a PCS
+        (27, 13),            // invalid creation month
+        (39, 0),             // invalid header signature
+        (46, 1),             // reserved profile flag
+        (62, 1),             // reserved device-attribute bit
+        (84, 1),             // v2 reserves the v4 profile-ID location
+        (155, 8),            // textType header with no text or terminator
+        (192, 0xff),         // profile description is seven-bit ASCII
+        (284, 0xff),         // copyright payload is seven-bit ASCII
+        (168, b'B'),         // missing source transform
+        (175, 255),          // unaligned tag offset
+        (179, 255),          // tag extends beyond end of file
+        (lut_offset + 13, 3), // nonidentity matrix for CMYK input
+        (lut_offset + 8, 3), // RGB table in a CMYK profile
+        (lut_offset + 10, 255), // truncated four-dimensional table
+    ] {
+        let mut broken = CMYK_ICC.to_vec();
+        broken[offset] = value;
+        invalid.push(tagged_jpeg(bytes, &[(1, 1, &broken)]));
+    }
+    for jpeg in invalid {
+        let opts = options(jpeg.clone());
+        let source = "![CMYK press proof](photo.jpg)";
+        let pdf = render_pdf(source, &opts).unwrap();
+        assert_jpeg(&pdf, &jpeg, 0);
+        assert_archival_refusal(source, &opts);
+    }
+}
+
+#[test]
+fn output_device_profiles_can_share_forward_and_reverse_lut8_tables_by_intent() {
+    // A small synthetic four-colour printer with linear curves. It exercises
+    // the printer profile's three intents and valid shared tag data offsets.
+    fn lut8(inputs: u8, outputs: u8) -> Vec<u8> {
+        let mut data = vec![0; 48];
+        data[..4].copy_from_slice(b"mft1");
+        data[8..12].copy_from_slice(&[inputs, outputs, 2, 0]);
+        for i in [12, 28, 44] {
+            data[i..i + 4].copy_from_slice(&65536u32.to_be_bytes());
+        }
+        for _ in 0..inputs {
+            data.extend(0..=255);
+        }
+        for vertex in 0..(1u8 << inputs) {
+            for channel in 0..outputs {
+                let ink = (vertex >> (channel % inputs)) & 1;
+                data.push(ink * 255);
+            }
+        }
+        for _ in 0..outputs {
+            data.extend(0..=255);
+        }
+        data
+    }
+
+    let tags = [
+        (*b"desc", 0), (*b"cprt", 1), (*b"wtpt", 2),
+        (*b"A2B0", 3), (*b"A2B1", 3), (*b"A2B2", 3),
+        (*b"B2A0", 4), (*b"B2A1", 4), (*b"B2A2", 4), (*b"gamt", 5),
+    ];
+    let mut profile = CMYK_ICC[..128].to_vec();
+    profile[12..16].copy_from_slice(b"prtr");
+    profile.extend_from_slice(&u32::try_from(tags.len()).unwrap().to_be_bytes());
+    profile.resize(132 + 12 * tags.len(), 0);
+    let mut extents = Vec::new();
+    for payload in [
+        CMYK_ICC[180..275].to_vec(), CMYK_ICC[276..288].to_vec(), CMYK_ICC[288..308].to_vec(),
+        lut8(4, 3), lut8(3, 4), lut8(3, 1),
+    ] {
+        extents.push((profile.len(), payload.len()));
+        profile.extend(payload);
+        profile.resize(profile.len().next_multiple_of(4), 0);
+    }
+    for (i, (tag, payload)) in tags.into_iter().enumerate() {
+        let pos = 132 + 12 * i;
+        let (offset, len) = extents[payload];
+        profile[pos..pos + 4].copy_from_slice(&tag);
+        profile[pos + 4..pos + 8].copy_from_slice(&u32::try_from(offset).unwrap().to_be_bytes());
+        profile[pos + 8..pos + 12].copy_from_slice(&u32::try_from(len).unwrap().to_be_bytes());
+    }
+    let len = u32::try_from(profile.len()).unwrap();
+    profile[..4].copy_from_slice(&len.to_be_bytes());
+    let jpeg = tagged_jpeg(&fixtures()[0].2, &[(1, 1, &profile)]);
+    let source = "![Printer profile](photo.jpg)";
+    let pdf = render_pdf_pdfa(source, &options(jpeg.clone()), PdfASettings::a2b_strict()).unwrap();
+    calibrated_image(&pdf, &jpeg, 0, &profile);
+
+    // Only XYZ PCS input can use a nonidentity matrix on reverse/gamut LUTs.
+    for table in [4, 5] {
+        let mut altered = profile.clone();
+        altered[extents[table].0 + 13] = 2;
+        let jpeg = tagged_jpeg(&fixtures()[0].2, &[(1, 1, &altered)]);
+        assert_archival_refusal(source, &options(jpeg));
+
+        altered[20..24].copy_from_slice(b"XYZ ");
+        let jpeg = tagged_jpeg(&fixtures()[0].2, &[(1, 1, &altered)]);
+        let pdf = render_pdf_pdfa(source, &options(jpeg.clone()), PdfASettings::a2b_strict()).unwrap();
+        calibrated_image(&pdf, &jpeg, 0, &altered);
+    }
+
+    // The output-class gate requires a source transform for every intent.
+    profile[132 + 5 * 12..136 + 5 * 12].copy_from_slice(b"fake");
+    let jpeg = tagged_jpeg(&fixtures()[0].2, &[(1, 1, &profile)]);
+    assert_archival_refusal(source, &options(jpeg));
+}

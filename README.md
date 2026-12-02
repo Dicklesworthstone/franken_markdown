@@ -1333,9 +1333,11 @@ Honest about what the renderer does not do yet.
   and YCCK images retain their original JPEG bytes, correct colour polarity,
   and EXIF orientation, including images inside SVGs and running page bands.
   Four-channel JPEGs with missing or conflicting colour metadata retain the
-  existing image fallback. PDF/A-2b export currently uses an sRGB output profile
-  and rejects used CMYK images with `pdf_a_cmyk_image`; convert those images to
-  RGB before archival export. Unused image mappings do not cause rejection.
+  existing image fallback. A complete embedded ICC v2 CMYK input or output
+  profile with supported 8-bit or 16-bit lookup tables supplies the image's
+  colour space in ordinary and PDF/A-2b output. Archival export still rejects
+  used CMYK images without a supported profile with `pdf_a_cmyk_image`. Supply
+  a profiled image or convert it to RGB. Unused mappings do not cause rejection.
 - **GIF images retain their animation in HTML, SVG and EPUB.** File renders,
   batch jobs and books load local `.gif` assets, and explicit image mappings
   also accept GIF87a/GIF89a bytes under extensionless destination keys. HTML,

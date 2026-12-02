@@ -894,7 +894,7 @@ export function createBookBindings(loadBookClass) {
       }
       bookTextBytes(json, BOOK_SOURCE_DIAGNOSTICS_MAX_BYTES);
       const bytes = new TextEncoder().encode(json);
-      const report = parseBookSourceDiagnosticsReport(bytes);
+      const report = parseBookSourceDiagnosticsReport(bytes, this.#chapterPaths);
       if (report.chapters.length !== raw.chapterCount) {
         throw updateError("INVALID_BOOK_SOURCE_DIAGNOSTICS", "Parser diagnostics do not match the retained chapter count.");
       }
@@ -921,8 +921,10 @@ export function createBookBindings(loadBookClass) {
       if (!json) throw new Error("book link checker returned an empty report");
       const bytes = new TextEncoder().encode(json),
         sourceLength = raw.sourceLength;
-      const report = validateBookLinkReportBytes(bytes);
-      if (report.chapters.length !== raw.chapterCount) throw invalidLinkReport();
+      const report = validateBookLinkReportBytes(bytes, this.#chapterPaths);
+      if (report.chapters.length !== raw.chapterCount) {
+        throw updateError("INVALID_LINK_REPORT", "Link findings do not match the retained chapter count.");
+      }
       return Object.freeze({
         format: "book-links",
         mimeType: "application/json",

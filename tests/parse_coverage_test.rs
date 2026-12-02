@@ -788,12 +788,16 @@ fn pipe_table_with_alignments_renders_styled_cells() {
 }
 
 #[test]
-fn empty_delimiter_cells_keep_the_existing_table_shape() {
+fn empty_delimiter_cells_preserve_literal_paragraphs() {
     let out = html("| a | b | c |\n| - || - |\n| 1 | 2 | 3 |");
 
-    assert!(out.contains("<table>"), "{out}");
-    assert!(out.contains("<tr><th>a</th><th>b</th><th>c</th></tr>"));
-    assert!(out.contains("<tr><td>1</td><td>2</td><td>3</td></tr>"));
+    // Each delimiter cell needs its own hyphen. The old permissive table
+    // classification could silently truncate later pipe-separated prose.
+    assert!(!out.contains("<table>"), "{out}");
+    assert!(
+        out.contains("<p>| a | b | c |\n| - || - |\n| 1 | 2 | 3 |</p>"),
+        "{out}"
+    );
 }
 
 #[test]

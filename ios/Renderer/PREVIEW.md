@@ -14,7 +14,10 @@ fragment navigation within the current chapter reuses its generated HTML. An
 explicit rebuild preserves the selected source across edits and reordering. If
 that source was removed, it chooses the nearest remaining chapter. Navigation
 to a source removed during capture fails instead of opening its old numeric slot.
-External, unresolved, query-bearing and unsafe destinations never navigate.
+Chapter links with queries, such as `end.html?mode=read#summary`, open the known
+chapter and fragment. Query text is ignored; it never triggers a resource request
+or changes the preview's settings. A `?` after `#` remains part of the fragment.
+External, unresolved and unsafe destinations never navigate.
 The editor and its selection are unchanged.
 
 This is a **restricted HTML-site reading preview**, not a PDF-pagination or EPUB

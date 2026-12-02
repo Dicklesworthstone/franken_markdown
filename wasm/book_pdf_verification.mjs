@@ -2,6 +2,7 @@
 // destination binding and source provenance remain owned by the Rust renderer.
 import { bookTextBytes, validateBookLinkReportBytes } from "./book_link_report.mjs";
 import { validatePdfVerificationReport } from "./render_typography.mjs";
+import { canonicalBookSourcePaths } from "./book_source_diagnostics.mjs";
 
 export const BOOK_PDF_VERIFICATION_MAX_BYTES = 8 * 1024 * 1024;
 const decodedReports = new WeakSet();
@@ -18,27 +19,7 @@ function text(value, maximum) {
  * accessing files. Host captures can contain dot segments or backslashes;
  * report chapter paths must be the canonical names produced by Rust. */
 export function canonicalBookPdfVerificationPaths(paths) {
-  if (!Array.isArray(paths) || !paths.length || paths.length > 4096) throw invalid();
-  const seen = new Set();
-  let sourceBytes = 0;
-  return Object.freeze(paths.map(value => {
-    text(value, 64 * 1024 * 1024);
-    sourceBytes += bookTextBytes(value);
-    if (sourceBytes > 64 * 1024 * 1024) throw invalid();
-    if (!value || /^[\\/]/.test(value) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)
-        || /[\x00-\x1f\x7f-\x9f]/.test(value)) throw invalid();
-    const path = value.replaceAll("\\", "/"), parts = [];
-    if (path.endsWith("/")) throw invalid();
-    for (const part of path.split("/")) {
-      if (part === "..") { if (!parts.length) throw invalid(); parts.pop(); }
-      else if (part && part !== ".") parts.push(part);
-    }
-    const canonical = parts.join("/");
-    text(canonical, 4096);
-    if (!canonical || seen.has(canonical)) throw invalid();
-    seen.add(canonical);
-    return canonical;
-  }));
+  return canonicalBookSourcePaths(paths, invalid);
 }
 
 function failure(value) {

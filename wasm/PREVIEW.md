@@ -14,7 +14,10 @@ fragment navigation within the current chapter reuses its generated HTML. An
 explicit rebuild preserves the selected source across edits and reordering. If
 that source was removed, it chooses the nearest remaining chapter. Navigation
 to a source removed during capture fails instead of opening its old numeric slot.
-Unresolved, query-bearing chapter links and unsafe destinations remain inert.
+Chapter links with queries, such as `end.html?mode=read#summary`, open the known
+chapter and fragment. Query text is ignored; it never triggers a resource request
+or changes the preview's settings. A `?` after `#` remains part of the fragment.
+Unresolved chapter links and unsafe destinations remain inert.
 Absolute HTTP(S), `mailto:` and `tel:` links instead show their complete canonical
 destination outside the isolated frame. Choose the separate **Open website**,
 **Open email app** or **Open phone app** button to activate that destination. Link

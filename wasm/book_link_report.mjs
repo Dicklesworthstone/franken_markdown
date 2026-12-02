@@ -1,6 +1,6 @@
 // Shared bounded book-text and navigation-report admission. Independent of
 // retained sessions and PDF verification so browser module imports stay acyclic.
-import { createBookSourceLocationReader } from "./book_source_diagnostics.mjs";
+import { canonicalBookSourcePaths, createBookSourceLocationReader } from "./book_source_diagnostics.mjs";
 
 const MAX_CHAPTERS = 4096;
 const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
@@ -47,6 +47,7 @@ function invalidLinkReport() {
  * the existing 4 MiB base-report budget, on either worker endpoint. */
 export function validateBookLinkReportBytes(bytes, expectedPaths) {
   const invalid = invalidLinkReport;
+  if (expectedPaths !== undefined) expectedPaths = canonicalBookSourcePaths(expectedPaths, invalid);
   const maximum = BOOK_LINK_REPORT_MAX_BYTES;
   if (
     !(bytes instanceof Uint8Array) ||

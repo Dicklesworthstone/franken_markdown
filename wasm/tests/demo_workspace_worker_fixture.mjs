@@ -43,6 +43,14 @@ Object.defineProperty(renderHtmlConfiguredMetadata, 'length', {value: 23});
 export function renderPdfConfiguredProfiled(...args) { return renderPdfConfiguredMulti(...args); }
 Object.defineProperty(renderPdfConfiguredProfiled, 'length', {value: 40});
 `;
+const appearanceBinding = String.raw`
+export function renderHtmlConfiguredAppearance(...args) {
+  return result('<html><head></head><body><p data-appearance="' + args[23] + '">' + escape(args[0]) + '</p></body></html>');
+}
+Object.defineProperty(renderHtmlConfiguredAppearance, 'length', {value: 24});
+export function renderPdfConfiguredAppearance(...args) { return renderPdfConfiguredMulti(...args); }
+Object.defineProperty(renderPdfConfiguredAppearance, 'length', {value: 41});
+`;
 const pageBinding = String.raw`
 export function renderPdfConfiguredPage(...args) { return renderPdfConfiguredMulti(...args); }
 Object.defineProperty(renderPdfConfiguredPage, 'length', {value: 29});
@@ -56,7 +64,7 @@ globalThis.fetch = async (url, options) => {
     return new Response(Uint8Array.from([0, 97, 115, 109, 1, 0, 0, 0]));
   if (url.pathname.endsWith("/pkg/franken_markdown.js"))
     return new Response(workerData?.oldPackage ? "export default async function init() {}"
-      : binding + (workerData?.unprofiled ? "" : profiledBinding) + (workerData?.unpaged ? "" : pageBinding));
+      : binding + (workerData?.unprofiled ? "" : profiledBinding) + (workerData?.withoutAppearance ? "" : appearanceBinding) + (workerData?.unpaged ? "" : pageBinding));
   throw new Error(`Unexpected runtime fetch: ${url}`);
 };
 await import("../demo/demo_workspace_worker_entry.js");

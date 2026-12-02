@@ -48,8 +48,10 @@ test("PDF and workspace defaults keep their original option shape", async t => {
   const f = fixture(t);
   await finish(f, f.controller.downloadPdf());
   assert.equal(Object.hasOwn(f.renders[0].options, "page"), false);
+  assert.equal(Object.hasOwn(f.renders[0].options, "appearance"), false);
   const pending = f.controller.prepareWorkspace(), call = f.workspaces[0];
   assert.equal(Object.hasOwn(call.options, "page"), false);
+  assert.equal(Object.hasOwn(call.options, "appearance"), false);
   call.resolve(f.output(call)); assert.equal(await pending, true);
 });
 
@@ -125,7 +127,7 @@ test("fresh publication and cancellation preserve completed HTML and PDF output"
 });
 
 for (const [id, value] of [["markdown", "New source"], ["profile", "commonmark-gfm"],
-  ["author", "Another author"], ["pdf-page-size", "a4"], ["pdf-margin-bottom", "20"]]) {
+  ["author", "Another author"], ["appearance", "dark"], ["pdf-page-size", "a4"], ["pdf-margin-bottom", "20"]]) {
   test(`${id} edit retires an in-flight publication and ignores its late output`, async t => {
     const f = fixture(t), pending = f.controller.prepareEpub(), call = f.renders[0];
     f.input(value, id); assert.equal(call.controls.signal.aborted, true); assert.equal(call.client.disposed, true);
@@ -251,12 +253,14 @@ function verificationFixture(t, { missing = false } = {}) {
 
 test("main demo verifies the same PDF inputs as export and downloads the complete report", async t => {
   const f = verificationFixture(t);
+  f.input("charcoal", "appearance");
   f.input("# Guide"); f.input("commonmark-gfm", "profile"); f.input("a4", "pdf-page-size");
   f.input("landscape", "pdf-orientation"); f.input("24", "pdf-margin-left");
   await f.controller.importImages([new File(["pixels"], "image.png")]);
   const pdf = f.controller.downloadPdf(), published = f.exports[0];
   published.resolve(f.output(published)); assert.equal(await pdf, true);
   const verified = f.controller.verifyPdf(), call = f.checks[0];
+  assert.equal(call.options.appearance, "charcoal");
   assert.equal(call.source, published.source); assert.deepEqual(call.options, published.options);
   assert.equal(call.options.pdfImages.length, 2); assert.equal(call.options.page.margins.leftPt, 24);
   assert.equal(f.els["verify-pdf"].disabled, true);
@@ -295,4 +299,18 @@ test("invalid PDF geometry and incompatible verification packages preserve the s
   assert.equal(await f.controller.verifyPdf(), false);
   assert.match(f.els["publication-status"].textContent, /UNSUPPORTED_WASM_PACKAGE/);
   assert.equal(f.els.markdown.value, "# Original"); assert.equal(f.urls.length, 0);
+});
+
+test("the selected appearance follows the source through preview, every publication and editable workspace", async t => {
+  const f = fixture(t);
+  for (const appearance of ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"]) {
+    f.input(appearance, "appearance");
+    for (const method of ["renderPreview", "downloadPdf", "prepareEpub", "prepareSvg"]) {
+      const call = await finish(f, f.controller[method]());
+      assert.equal(call.options.appearance, appearance, method);
+    }
+    const pending = f.controller.prepareWorkspace(), call = f.workspaces.at(-1);
+    assert.equal(call.options.appearance, appearance);
+    call.resolve(f.output(call)); assert.equal(await pending, true);
+  }
 });

@@ -40,6 +40,13 @@ until a fresh preview completes; page suspension and disposal release its Blob
 URL. The preview stays sandboxed; source HTML uses the safe-markup sanitizer
 unless raw HTML is explicitly enabled for trusted input.
 
+The **Publication appearance** selector applies the same palette to the HTML
+preview and download, PDF export and verification, EPUB, SVG, and the editable
+workspace. Choose Light, Dark, Charcoal or either high-contrast palette to fix
+document colors. Automatic allows HTML to follow the reader’s system when
+**Dark CSS** is enabled. Renderer default preserves the legacy package behavior.
+Custom CSS still replaces the HTML and EPUB stylesheet.
+
 ### Publish EPUB, SVG and configured PDFs
 
 Expand **EPUB, SVG and PDF layout** to prepare an EPUB ebook or a single SVG

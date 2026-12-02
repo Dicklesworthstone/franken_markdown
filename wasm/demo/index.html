@@ -398,6 +398,19 @@
                 </select>
               </label>
               <label class="field wide">
+                Publication appearance
+                <select id="appearance" aria-describedby="appearance-help">
+                  <option value="">Renderer default</option>
+                  <option value="auto">Automatic</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                  <option value="charcoal">Charcoal</option>
+                  <option value="high-contrast-light">High-contrast light</option>
+                  <option value="high-contrast-dark">High-contrast dark</option>
+                </select>
+                <span id="appearance-help">Choose a palette for the preview, publications and editable workspace. Dark CSS controls whether automatic HTML colors follow the reader’s system setting. Custom CSS replaces the HTML and EPUB stylesheet.</span>
+              </label>
+              <label class="field wide">
                 Markdown dialect
                 <select id="profile" aria-describedby="profile-help">
                   <option value="">Renderer default</option>

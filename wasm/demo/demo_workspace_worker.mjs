@@ -2,6 +2,7 @@
 // This does not change document-worker's lightweight interactive-html format.
 import { FlowWorkerError, OwnedWorkerRpc, serveOwnedWorker } from "../worker_transport.mjs";
 import { normalizePdfPage } from "../pdf_page.mjs";
+import { appearanceReceipt, normalizeAppearance } from "../render_typography.mjs";
 
 export const DEMO_WORKSPACE_LIMITS = Object.freeze({
   sourceBytes: 4 * 1024 * 1024, imageBytes: 8 * 1024 * 1024,
@@ -46,7 +47,8 @@ function byteView(value, maximum) {
 }
 function input(source, options) {
   const sourceLength = text(source, DEMO_WORKSPACE_LIMITS.sourceBytes, "Markdown");
-  const captured = record(options, ["font", "darkMode", "profile", "title", "author", "codeLineNumbers", "metadataEpochSeconds", "pdfImages", "allowRawHtml", "customCss", "page"], "workspace option");
+  const captured = record(options, ["font", "darkMode", "appearance", "profile", "title", "author", "codeLineNumbers", "metadataEpochSeconds", "pdfImages", "allowRawHtml", "customCss", "page"], "workspace option");
+  if (captured.appearance !== undefined) captured.appearance = normalizeAppearance(captured.appearance);
   if (captured.page !== undefined) captured.page = normalizePdfPage(captured.page);
   if (captured.customCss !== undefined) {
     text(captured.customCss, 1024 * 1024, "Custom CSS");
@@ -88,10 +90,11 @@ function input(source, options) {
   if (charge > DEMO_WORKSPACE_LIMITS.requestBytes) fail("WORKSPACE_INPUT_LIMIT", "Workspace request exceeds 64 MiB.");
   return { source, sourceLength, options: captured, charge };
 }
-function output(value, sourceLength, maximum) {
+function output(value, sourceLength, maximum, appearance) {
   if (!value || value.format !== "interactive-html" || value.mimeType !== "text/html;charset=utf-8" || value.extension !== "html"
     || value.sourceLength !== sourceLength || !(value.bytes instanceof Uint8Array) || !Array.isArray(value.diagnostics) || value.diagnostics.length > 2048)
     fail("WORKER_PROTOCOL_ERROR", "Invalid native workspace output.");
+  const palette = appearanceReceipt(value, appearance);
   const bytes = byteView(value.bytes, maximum), diagnostics = [];
   let size = 0;
   for (const finding of value.diagnostics) {
@@ -105,7 +108,7 @@ function output(value, sourceLength, maximum) {
     diagnostics.push({ severity: finding.severity, start: finding.start, end: finding.end, message: finding.message,
       ...(finding.code === undefined ? {} : { code: finding.code }) });
   }
-  return { format: "interactive-html", mimeType: "text/html;charset=utf-8", extension: "html", sourceLength, bytes, diagnostics };
+  return { format: "interactive-html", mimeType: "text/html;charset=utf-8", extension: "html", sourceLength, bytes, diagnostics, ...palette };
 }
 function outputLimit(value) {
   if (!Number.isSafeInteger(value) || value < 1 || value > DEMO_WORKSPACE_LIMITS.outputBytes)
@@ -166,7 +169,7 @@ export function createDemoWorkspaceWorker(options = {}) {
         }
         return rpc.request("prepare-workspace", captured.charge, () => initialPayload ?? preparePayload(), controls, (state, value) => {
           if (state !== null) fail("WORKER_PROTOCOL_ERROR", "Unexpected workspace worker state.");
-          output(value, captured.sourceLength, maximum);
+          output(value, captured.sourceLength, maximum, captured.options.appearance);
         }).then(value => Object.freeze({ ...value,
           blob: () => new Blob([value.bytes], { type: value.mimeType }),
           text: () => new TextDecoder("utf-8", { fatal: true }).decode(value.bytes),
@@ -186,7 +189,7 @@ export function installDemoWorkspaceWorker(endpoint, loadExporter) {
     try {
       const exporter = await loadExporter();
       const rendered = await exporter.render(captured.source, captured.options);
-      const value = output(rendered, captured.sourceLength, maximum);
+      const value = output(rendered, captured.sourceLength, maximum, captured.options.appearance);
       // Do not detach storage owned by the exporter, even for a subarray.
       value.bytes = value.bytes.slice();
       return { state: null, value, transfer: [value.bytes.buffer] };

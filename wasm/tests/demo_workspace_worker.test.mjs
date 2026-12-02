@@ -102,6 +102,7 @@ test("active cancellation terminates a physical worker waiting for runtime and c
 for (const [name, source, options, code] of [
   ["custom CSS", "Source", { customCss: "body{color:red}" }, "UNSUPPORTED_WORKSPACE_SETTINGS"],
   ["raw HTML trust", "Source", { allowRawHtml: true }, "UNSUPPORTED_WORKSPACE_SETTINGS"],
+  ["invalid appearance", "Source", { appearance: "sepia" }, "INVALID_OPTIONS"],
   ["invalid paper geometry", "Source", { page: { size: "a4", margins: 300 } }, "INVALID_OPTIONS"],
   ["unknown native settings", "Source", { arbitraryRuntime: "https://example.invalid/" }, "UNSUPPORTED_WORKSPACE_SETTINGS"],
   ["oversized source", "x".repeat(limits.sourceBytes + 1), {}, "WORKSPACE_INPUT_LIMIT"],
@@ -226,4 +227,25 @@ test("workspace server independently refuses an unknown dialect before loading r
     assert.equal(messages.length, 1);
     assert.equal(messages[0].ok, false);
   } finally { close(); }
+});
+
+test("physical workspace worker retains the requested palette in the initial preview and offline options", async t => {
+  const f = threaded(t), options = { appearance: "high-contrast-dark" };
+  const pending = f.client.prepare("Colored text", options);
+  options.appearance = "light";
+  const result = await pending, html = result.text();
+  assert.equal(result.appearance, "high-contrast-dark");
+  assert.equal(jsonBlock(html, "fmd-native-runtime").options.appearance, result.appearance);
+  assert.match(html, /data-appearance=&quot;high-contrast-dark&quot;/);
+});
+
+test("a workspace engine without palette support refuses an explicitly selected appearance", async t => {
+  const f = threaded(t, { withoutAppearance: true });
+  await assert.rejects(f.client.prepare("Colors", { appearance: "dark" }), { code: "UNSUPPORTED_WASM_PACKAGE" });
+});
+
+test("an exporter that drops the requested palette cannot publish a workspace", async t => {
+  const f = fixture(t); // This exporter acknowledges no explicit appearance.
+  await assert.rejects(f.client.prepare("Colors", { appearance: "light" }), { code: "UNSUPPORTED_WASM_PACKAGE" });
+  assert.equal(f.calls.length, 1);
 });

@@ -108,6 +108,7 @@ export function createDemoController(doc, win, factory = createWorkerRenderer, {
       if (!els[key]) throw new Error(`franken_markdown demo is missing required element ${selector}`);
     }
   }
+  els.appearance = doc.querySelector("#appearance");
   const verifyPdfButton = publishing && doc.querySelector("#verify-pdf");
   let alive = true, suspended = false, composing = false, generation = 0;
   let timer = null, lastPdfUrl = null, lastHtmlUrl = null, preparedHtml = null, observed = null;
@@ -125,7 +126,7 @@ export function createDemoController(doc, win, factory = createWorkerRenderer, {
   const directorySupported = "webkitdirectory" in els.imageFolder;
   const clients = { html: null, pdf: null }, jobs = { html: null, pdf: null }, listeners = [];
   const fields = ["markdown", "font", "darkMode", "profile", "title", "author", "customCss", "allowHtml", "lineNumbers",
-    ...(publishing ? Object.keys(pageFields) : [])];
+    ...(els.appearance ? ["appearance"] : []), ...(publishing ? Object.keys(pageFields) : [])];
   const raw = () => Object.fromEntries(fields.map(key =>
     [key, key === "allowHtml" || key === "lineNumbers" ? els[key].checked
       // Number inputs can display an unfinished value while value is empty.
@@ -517,6 +518,7 @@ export function createDemoController(doc, win, factory = createWorkerRenderer, {
   }
   function options(kind, snapshot, images) {
     const common = { font: snapshot.font, darkMode: snapshot.darkMode,
+      ...(snapshot.appearance ? { appearance: snapshot.appearance } : {}),
       ...(snapshot.profile === "" ? {} : { profile: snapshot.profile }),
       ...(images.length ? { pdfImages: images } : {}) };
     const title = snapshot.title.trim() || undefined;

@@ -41,6 +41,45 @@ fn sum_rows(lines: &[Line]) -> std::result::Result<i64, PdfPaginationFailure> {
     })
 }
 
+pub(in crate::pdf) fn separator_height(
+    lines: &[Line],
+    notes: &PageNotes,
+) -> std::result::Result<i64, PdfPaginationFailure> {
+    measured(fragment_height(std::slice::from_ref(
+        &lines[notes.separator],
+    )))
+}
+
+/// Lower bound on the occupied height of an introduction and its subject's
+/// first legal rows. Every newly cited note must place at least this prefix on
+/// the same page. A longer legal fragment can have a smaller *ending* ink
+/// guard, so omit that guard. Pending continuations and optional extensions
+/// likewise cannot prove a body keep impossible. Round each row exactly as
+/// the integer continuation planner does before summing.
+pub(in crate::pdf) fn mandatory_heights(
+    lines: &[Line],
+    notes: &PageNotes,
+    body: Range<usize>,
+) -> Option<(i64, i64)> {
+    let height = lines[body.clone()].iter().try_fold(0_i64, |sum, row| {
+        sum.checked_add(row_height(row).ok()?.max(1))
+    })?;
+    let mut reserved = 0_i64;
+    for (_, range) in notes.notes_in(body.start, body.end) {
+        let start = range.start;
+        let end = if lines[start].flow.split_note {
+            minimum_fragment_end(lines, start, range.end)
+        } else {
+            range.end
+        };
+        let prefix = measured(top_guard(&lines[start])).ok()?;
+        reserved = reserved
+            .checked_add(prefix)?
+            .checked_add(sum_rows(&lines[start..end]).ok()?.max(1))?;
+    }
+    Some((height, reserved))
+}
+
 /// Every continued-note unit is one physical row. Explicit source paragraph
 /// spans let the exact planner validate complete topology and enforce local
 /// minima even when semantic keeps cross paragraph and nonprose boundaries.
@@ -176,9 +215,7 @@ fn evaluate_measured(
         break_costs: vec![Some(0); body.len() + 1],
         forced: vec![false; body.len() + 1],
         notes: Vec::with_capacity(notes.first_refs.len()),
-        separator: measured(fragment_height(std::slice::from_ref(
-            &lines[notes.separator],
-        )))?,
+        separator: separator_height(lines, notes)?,
     };
     let mut start = 0;
     let mut previous_keeps_next = false;
@@ -555,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn continued_recovery_cannot_relax_protected_seams_or_note_only_infeasibility() {
+    fn continued_recovery_cannot_relax_protected_seams() {
         for protected in [true, false] {
             let (mut lines, page) = recovery_fixture(12);
             for line in &mut lines[..2] {
@@ -572,10 +609,13 @@ mod tests {
                 heading_keep_recovery::plan_continued(&lines, &notes, page, failed.usage).is_none()
             );
         }
+    }
 
+    #[test]
+    fn mandatory_first_fragment_can_prove_a_body_keep_impossible() {
         let (mut lines, page) = recovery_fixture(12);
-        // The body chain fits without notes. Its mandatory note makes the
-        // hard plan impossible, outside this conservative recovery contract.
+        // The 90pt chain fits without its note. Its mandatory opening pair
+        // alone takes 20pt before the separator.
         lines[2].size = 50.0;
         let notes = PageNotes::scan(&lines).unwrap();
         let failed = evaluate(&lines, &notes, page, None);
@@ -585,6 +625,21 @@ mod tests {
                 HeightPaginationError::NoFeasibleLayout { .. }
             ))
         ));
+        let plan =
+            heading_keep_recovery::plan_continued(&lines, &notes, page, failed.usage).unwrap();
+        let pages = &plan.continuation.as_ref().unwrap().pages;
+        assert_eq!(pages[0].body, 0..2);
+        assert_eq!(
+            pages[0].allocation.fragments[0].start,
+            notes.first_refs[0].1.start
+        );
+        assert!(pages[0].allocation.fragments[0].len() >= 2);
+        assert_eq!(pages[1].body.start, 2);
+
+        // Counting the whole 120pt note here would relax a perfectly legal
+        // chain. Optional rows and pending fragments are never admission evidence.
+        lines[2].size = 20.0;
+        assert!(evaluate(&lines, &notes, page, None).result.is_ok());
         assert!(
             heading_keep_recovery::plan_continued(&lines, &notes, page, failed.usage).is_none()
         );

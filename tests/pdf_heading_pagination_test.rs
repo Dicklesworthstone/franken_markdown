@@ -960,6 +960,70 @@ fn continued_footnotes_retain_measured_heading_recovery_and_every_note_fragment(
 }
 
 #[test]
+fn first_citation_reservation_recovers_a_keep_that_fits_without_notes() {
+    use franken_markdown::{PdfPaginationStrategy, render_pdf_reported};
+
+    let source = "# ALPHA[^n]\n\n## BETA\n\n![Figure](chart.svg)\n";
+    let note = (0..24)
+        .map(|i| format!("NOTE{i:02}"))
+        .collect::<Vec<_>>()
+        .join("  \n    ");
+    let cited = format!("{source}\n[^n]: {note}\n");
+    let mut options = small_options();
+    // Both headings and the 90pt figure fit this body, including on the grid.
+    // The note opening is the extra space that makes the original keep impossible.
+    options.theme.page.size.height_pt = 265.0;
+    options.split_footnotes = true;
+    options.image_assets.push(PdfImageAsset::new(
+        "chart.svg",
+        br##"<svg width="80" height="120" viewBox="0 0 80 120"><rect width="80" height="120" fill="#eee"/></svg>"##.to_vec(),
+    ));
+    for grid in [None, Some(BaselineGrid::from_points(1.0).unwrap())] {
+        options.theme.page.baseline_grid = grid;
+        options.strict_pagination = true;
+        let uncited = render_pdf_reported(&source.replace("[^n]", ""), &options).unwrap();
+        assert!(uncited.pagination.page_breaks.is_exact());
+        assert_eq!(painted_pages(&uncited.bytes).len(), 1);
+        assert_eq!(
+            render_pdf(&cited, &options).unwrap_err().code(),
+            "pagination_infeasible"
+        );
+
+        options.strict_pagination = false;
+        options.optimal_pagination = true;
+        let recovered = render_pdf_reported(&cited, &options).unwrap();
+        assert_eq!(
+            recovered.pagination.page_breaks.strategy,
+            PdfPaginationStrategy::RelaxedHeight
+        );
+        let pages = painted_pages(&recovered.bytes);
+        assert_eq!(page_of(&pages, "ALPHA"), page_of(&pages, "NOTE00"));
+        assert_eq!(page_of(&pages, "NOTE01"), 0);
+        assert_eq!(page_of(&pages, "BETA"), 0);
+        assert!(pages[0].figure_transforms.is_empty());
+        assert_eq!(pages[1].figure_transforms.len(), 1);
+        let mut last = 0;
+        for i in 0..24 {
+            let word = format!("NOTE{i:02}");
+            let page = page_of(&pages, &word);
+            assert!(page >= last);
+            assert_eq!(pages[page].text.matches(&word).count(), 1);
+            last = page;
+        }
+        assert!(last > 0);
+        assert_eq!(
+            recovered,
+            render_pdf_document_reported(
+                &parse_markdown(&cited),
+                &options,
+                PdfEmitOptions::monolithic()
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
 fn optimal_heading_recovery_preserves_an_indivisible_three_line_paragraph() {
     use franken_markdown::PdfPaginationStrategy;
 

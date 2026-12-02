@@ -234,13 +234,14 @@ Successful recovery reports `RelaxedHeight` (`relaxed_height` in JSON), retains
 the original `infeasible` reason, and returns false from `is_exact()`. Its
 `pagination_infeasible` warning describes the relaxed keep.
 Strict requests still return the original typed error. Continued-note layouts
-also retain measured planning when a body introduction chain cannot fit even
-without any note reservation. This conservative lower bound never treats a
-pending note as removable: the continuation planner still places every mandatory
-first fragment, preserves FIFO continuations and note widow/orphan rules, and
-certifies the final body/note allocation. Its one retry shares the original
-search's node, work and retained-range budgets. An otherwise fitting body chain
-made infeasible only by notes is outside this recovery policy.
+include the separator once and the mandatory opening rows of notes first
+cited inside the measured chain. Those rows must appear on the citation page.
+Optional note rows, ending ink guards that can change with extension, and
+pending continuations contribute no weight to the impossibility test.
+The continuation planner places every mandatory first fragment, preserves FIFO
+continuations and note widow/orphan rules, and certifies the final body/note
+allocation. Its one retry shares the original
+search's node, work and retained-range budgets.
 Other failure kinds and unsuccessful recovery retain their existing behavior.
 Optional paragraph alternatives still use the hard
 original constraints and report their result separately. A recovered plan

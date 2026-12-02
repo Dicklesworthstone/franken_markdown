@@ -6,8 +6,8 @@
 //! introductions after accounting for all protected internal boundaries. At each admitted break both
 //! parts fit separately. Only the preceding keep becomes a priced preference.
 //! One bounded replan covers all admitted boundaries. Strict requests never
-//! enter this recovery path. Continued notes admit only chains that cannot fit
-//! even without notes and retain the first search's consumed resource budgets.
+//! enter this recovery path. With continued notes, only mandatory fresh note
+//! fragments count toward admission, and the retry shares the initial budgets.
 
 use super::*;
 use crate::pagination::height::{BlockPolicy, BlockVariant};
@@ -105,8 +105,24 @@ fn boundaries(
     reservation_prefix: LayoutUnit,
     reserve: impl Fn(usize) -> f32,
 ) -> Option<Vec<usize>> {
+    measured_boundaries(
+        lines,
+        page,
+        i64::from(reservation_prefix.milli_points()),
+        |start, end, policy| {
+            let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
+            Measured::prefix(&variant, first_fragment_len(&variant, policy))
+        },
+    )
+}
+
+fn measured_boundaries(
+    lines: &[Line],
+    page: PageGeom,
+    prefix: i64,
+    measure: impl Fn(usize, usize, BlockPolicy) -> Option<Measured>,
+) -> Option<Vec<usize>> {
     let capacity = i64::from(joint_pagination::options(page).page_capacity.milli_points());
-    let prefix = i64::from(reservation_prefix.milli_points());
     let mut result = Vec::new();
     let mut units = Vec::<(usize, Measured)>::new();
     let mut start = 0;
@@ -119,8 +135,7 @@ fn boundaries(
         ) && policy.keep_together
             && policy.keep_with_next;
         if introduces || !units.is_empty() {
-            let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
-            let measured = Measured::prefix(&variant, first_fragment_len(&variant, policy))?;
+            let measured = measure(start, end, policy)?;
             if pdf_split_is_hard_forbidden(lines, start)
                 && let Some((last, unit)) = units.last_mut()
             {
@@ -155,8 +170,8 @@ pub(super) fn plan(
 }
 
 /// A continued note's reservation depends on pending fragments, so it cannot
-/// use the indivisible-note accounting above. Zero reservation is a conservative
-/// lower bound: admit only body keeps that fail even on an otherwise empty page.
+/// use the indivisible-note accounting above. A first citation always owns its
+/// mandatory initial rows, regardless of pending notes on earlier pages.
 /// The continuation planner still has to fit every actual mandatory fragment,
 /// keep all note/body rules and certify the final physical allocations.
 pub(super) fn plan_continued(
@@ -165,7 +180,15 @@ pub(super) fn plan_continued(
     page: PageGeom,
     used: crate::pagination::continuation::Usage,
 ) -> Option<PageBreakPlan> {
-    let relaxed = boundaries(&lines[..notes.body_end], page, LayoutUnit::ZERO, |_| 0.0)?;
+    let body = &lines[..notes.body_end];
+    let prefix = split_footnotes::exact::separator_height(lines, notes).ok()?;
+    let relaxed = measured_boundaries(body, page, prefix, |start, end, policy| {
+        let variant = joint_pagination::block_variant(body, start, end, 0, |_| 0.0);
+        let count = first_fragment_len(&variant, policy);
+        let (height, reserved) =
+            split_footnotes::exact::mandatory_heights(lines, notes, start..start + count)?;
+        Some(Measured { height, reserved })
+    })?;
     if relaxed.is_empty() {
         return None;
     }

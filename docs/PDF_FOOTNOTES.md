@@ -217,13 +217,13 @@ These rules cover note-only tails and baseline grids.
 `--pdf-strict-pagination` requires a successful exact plan and
 returns a typed error for an impossible layout or an exhausted search budget.
 Best-effort optimal mode first tries a narrowly scoped measured recovery when a
-body heading or short-introduction chain cannot fit with its subject even on a
-page without notes. Only those impossible body keeps become finite penalties;
-the continuation allocator, note paragraph minima and final physical allocation
-checks remain unchanged. This retry shares the failed search's node, work and
+body heading or short-introduction chain cannot fit with its subject and the
+mandatory opening fragments of notes first cited by that chain. The solver
+assigns a finite penalty to each admitted break and verifies all note
+constraints and final physical allocations. This retry shares the failed search's node, work and
 retained-range budgets. Success reports `relaxed_height` with the original
-infeasibility, never an exact plan. An otherwise fitting body chain made
-infeasible only by notes is outside this recovery policy. Other failures use the
+infeasibility. The impossibility test excludes pending notes and optional
+extensions of newly cited notes. Other failures use the
 note-aware greedy fallback, which also retains continued-note keeps and
 paragraph minima without claiming exact body pagination.
 

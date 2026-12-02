@@ -198,3 +198,34 @@ test('pipe-shaped continuations cannot interrupt an open paragraph or discard it
     assert.doesNotMatch(withBoundary, /href="\/guide"/);
   }
 });
+
+test('GFM splits unescaped code and math pipes before resolving cell contents', () => {
+  const source = header + '| `A|B` | [tail](/tail) |\n| $P(A|B)$ | [math](/math) |\n'
+    + '| `A\\|B` | [kept](/ok) |';
+  const gfm = context.parseMarkdownClient(source, undefined, 'commonmark-gfm');
+  assert.match(gfm, /<td>`A<\/td><td>B`<\/td>/);
+  assert.match(gfm, /<td>\$P\(A<\/td><td>B\)\$<\/td>/);
+  assert.match(gfm, /<code>A\|B<\/code><\/td><td><a href="\/ok">kept<\/a>/);
+  assert.doesNotMatch(gfm, /href="\/(?:tail|math)"/);
+  for (const profile of [undefined, 'gfm-plus']) {
+    const extended = context.parseMarkdownClient(source, undefined, profile);
+    assert.match(extended, /<code>A\|B<\/code><\/td><td><a href="\/tail">/);
+    assert.match(extended, /href="\/math"/);
+    assert.match(extended, /href="\/ok"/);
+  }
+});
+
+test('GFM header width preserves reference-shaped prose inside containers', () => {
+  for (const [prefix, continuation] of [['', ''], ['- ', '  '], ['> ', '> ']]) {
+    const source = prefix + '| `A|B` | Info |\n' + continuation + '|---|---|\n'
+      + continuation + '[ref]: /manual\n\n[ref]';
+    const gfm = context.parseMarkdownClient(source, undefined, 'commonmark-gfm');
+    assert.doesNotMatch(gfm, /<table|href="\/manual"/);
+    assert.match(gfm, /\[ref\]: \/manual/);
+    for (const profile of [undefined, 'gfm-plus']) {
+      const extended = context.parseMarkdownClient(source, undefined, profile);
+      assert.match(extended, /<table>/);
+      assert.match(extended, /<a href="\/manual">ref<\/a>/);
+    }
+  }
+});

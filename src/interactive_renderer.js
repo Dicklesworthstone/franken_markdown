@@ -1975,13 +1975,15 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     // This protects the native extension for unescaped code pipes without
     // repeatedly searching every remaining suffix of an adversarial row.
     const codeRuns = new Map();
-    for (let i = 0; i < line.length;) {
-      charge();
-      if (line[i] === '`') {
-        const end = runEnd(line, i, '`'), size = end - i;
-        if (!codeRuns.has(size)) { allocate(); codeRuns.set(size, []); }
-        allocate(); codeRuns.get(size).push(i); i = end;
-      } else i++;
+    if (extensions) {
+      for (let i = 0; i < line.length;) {
+        charge();
+        if (line[i] === '`') {
+          const end = runEnd(line, i, '`'), size = end - i;
+          if (!codeRuns.has(size)) { allocate(); codeRuns.set(size, []); }
+          allocate(); codeRuns.get(size).push(i); i = end;
+        } else i++;
+      }
     }
     const cells = [];
     let math;
@@ -1989,7 +1991,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     while (i < line.length) {
       charge();
       if (line[i] === '\\') { i += i + 1 < line.length ? 2 : 1; continue; }
-      if (line[i] === '`') {
+      if (extensions && line[i] === '`') {
         const end = runEnd(line, i, '`'), size = end - i, runs = codeRuns.get(size) || [];
         let low = 0, high = runs.length;
         while (low < high) {
@@ -2000,7 +2002,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         }
         i = low < runs.length ? runs[low] + size : end; continue;
       }
-      if (line[i] === '$') {
+      if (extensions && line[i] === '$') {
         const width = runEnd(line, i, '$') - i;
         if (width > 2) { i += width - 2; continue; }
         const end = (math ??= mathDelimiters(line, true))(i, width);

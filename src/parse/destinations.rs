@@ -410,7 +410,7 @@ pub(crate) fn transclusion_code_ranges_with_profile(
     let (lines, refs, _, consumed) = collect_link_references_tracked(
         lines,
         Some(&mut tracker),
-        profiler.definition_lists,
+        profiler.profile,
         &mut profiler.lazy_line_padding,
     );
     profiler.destinations = Some(tracker);

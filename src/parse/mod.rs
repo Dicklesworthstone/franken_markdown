@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
+use crate::Profile;
 use crate::ast::{Align, Block, Document, Inline, List, ListItem, Table};
 use crate::scanner::{ParserLineScan, scan_markdown_line};
 use crate::span::{ParseDiagnostic, SourceSpan, Spanned, SpannedDocument};
@@ -516,10 +517,9 @@ impl LiteralTabs {
 struct ParseProfiler {
     enabled: bool,
     stages: Vec<ParseStageSummary>,
-    // Select source grammar before block ownership and inline parsing. An
-    // already-parsed definition list cannot recover delimiters spanning its
-    // separately parsed terms/definitions when a render profile changes.
-    definition_lists: bool,
+    // Select the grammar before deciding where blocks and table cells end.
+    // Render-time normalization cannot recover source consumed by another cell.
+    profile: Profile,
     // Reuse only outer inline handoffs. Recursive link/image/strike text is
     // parsed in place on the parent's char buffer and participates in
     // link-containment checks, so it intentionally bypasses this per-parse
@@ -553,7 +553,7 @@ impl ParseProfiler {
         Self {
             enabled: false,
             stages: Vec::new(),
-            definition_lists: true,
+            profile: Profile::GfmPlus,
             inline_cache: InlineParseCache::default(),
             inline_parse_depth: 0,
             inline_work: InlineWorkBudget::default(),
@@ -571,7 +571,7 @@ impl ParseProfiler {
         Self {
             enabled: true,
             stages: Vec::new(),
-            definition_lists: true,
+            profile: Profile::GfmPlus,
             inline_cache: InlineParseCache::default(),
             inline_parse_depth: 0,
             inline_work: InlineWorkBudget::default(),
@@ -586,7 +586,7 @@ impl ParseProfiler {
     }
 
     fn with_profile(mut self, profile: Option<crate::Profile>) -> Self {
-        self.definition_lists = profile != Some(crate::Profile::CommonMarkGfm);
+        self.profile = profile.unwrap_or(Profile::GfmPlus);
         self
     }
 
@@ -776,7 +776,7 @@ fn parse_document_inner(src: &str, profiler: &mut ParseProfiler) -> Document {
         collect_link_references_tracked(
             lines,
             profiler.destinations.as_mut(),
-            profiler.definition_lists,
+            profiler.profile,
             &mut profiler.lazy_line_padding,
         )
     } else {
@@ -1063,11 +1063,15 @@ fn looks_like_reference_definition(line: &str) -> bool {
 
 #[cfg(test)]
 fn collect_link_references(lines: Vec<&str>) -> (Vec<&str>, ReferenceMap, bool, bool) {
-    let (lines, refs, kept_reference_candidate, consumed) =
-        collect_link_references_tracked(lines, None, true, &mut LazyLinePadding::default());
+    let (lines, refs, kept_reference_candidate, consumed) = collect_link_references_tracked(
+        lines,
+        None,
+        Profile::GfmPlus,
+        &mut LazyLinePadding::default(),
+    );
     let rebuilt_lines = !consumed.is_empty();
     let kept = if rebuilt_lines {
-        strip_consumed_references(&lines, &consumed)
+        strip_consumed_references(Profile::GfmPlus, &lines, &consumed)
     } else {
         lines
     };
@@ -1077,7 +1081,7 @@ fn collect_link_references(lines: Vec<&str>) -> (Vec<&str>, ReferenceMap, bool, 
 fn collect_link_references_tracked<'a>(
     lines: Vec<&'a str>,
     tracker: Option<&mut destinations::DestinationTracker>,
-    definition_lists: bool,
+    profile: Profile,
     padding: &mut LazyLinePadding,
 ) -> (Vec<&'a str>, ReferenceMap, bool, ConsumedReferenceLines) {
     let mut consumed = ConsumedReferenceLines::new();
@@ -1087,13 +1091,17 @@ fn collect_link_references_tracked<'a>(
         Some(&mut consumed),
         &mut refs,
         tracker,
-        definition_lists,
+        profile,
         padding,
     );
     (lines, refs, kept_reference_candidate, consumed)
 }
 
-fn strip_consumed_references<'a>(lines: &[&'a str], consumed: &[Range<usize>]) -> Vec<&'a str> {
+fn strip_consumed_references<'a>(
+    profile: Profile,
+    lines: &[&'a str],
+    consumed: &[Range<usize>],
+) -> Vec<&'a str> {
     let consumed_line_count: usize = consumed
         .iter()
         .map(|range| range.end.saturating_sub(range.start))
@@ -1103,7 +1111,7 @@ fn strip_consumed_references<'a>(lines: &[&'a str], consumed: &[Range<usize>]) -
 
     for range in consumed {
         kept.extend_from_slice(&lines[cursor..range.start]);
-        if consumed_reference_run_separates_tables(lines, range) {
+        if consumed_reference_run_separates_tables(profile, lines, range) {
             kept.push("");
         }
         cursor = range.end;
@@ -1113,11 +1121,15 @@ fn strip_consumed_references<'a>(lines: &[&'a str], consumed: &[Range<usize>]) -
     kept
 }
 
-fn consumed_reference_run_separates_tables(lines: &[&str], range: &Range<usize>) -> bool {
-    table_ends_at(lines, range.start) && table_body_row_starts_at(lines, range.end)
+fn consumed_reference_run_separates_tables(
+    profile: Profile,
+    lines: &[&str],
+    range: &Range<usize>,
+) -> bool {
+    table_ends_at(profile, lines, range.start) && table_body_row_starts_at(lines, range.end)
 }
 
-fn table_ends_at(lines: &[&str], end: usize) -> bool {
+fn table_ends_at(profile: Profile, lines: &[&str], end: usize) -> bool {
     if end < 2 || end > lines.len() {
         return false;
     }
@@ -1135,7 +1147,7 @@ fn table_ends_at(lines: &[&str], end: usize) -> bool {
 
     let mut start = first_row;
     while start + 1 < end {
-        if let Some(used) = table_extent(&lines[start..end]) {
+        if let Some(used) = table_extent(profile, &lines[start..end]) {
             if start + used == end {
                 return true;
             }
@@ -1153,7 +1165,7 @@ fn table_body_row_starts_at(lines: &[&str], start: usize) -> bool {
 
 fn collect_link_reference_metadata(
     lines: &[&str],
-    definition_lists: bool,
+    profile: Profile,
     padding: &mut LazyLinePadding,
 ) -> (ConsumedReferenceLines, ReferenceMap) {
     let mut consumed = ConsumedReferenceLines::new();
@@ -1162,7 +1174,7 @@ fn collect_link_reference_metadata(
         lines,
         Some(&mut consumed),
         &mut refs,
-        definition_lists,
+        profile,
         padding,
     );
     (consumed, refs)
@@ -1235,9 +1247,9 @@ fn footnote_body_lines<'a>(lines: &[&'a str], content: &'a str) -> (Vec<&'a str>
 /// Preserve the established whitespace of plain, single-paragraph notes. Rich
 /// bodies keep their physical lines so fences, tables, lists, and paragraph
 /// boundaries reach the block parser intact.
-fn footnote_body_is_plain_paragraph(lines: &[&str]) -> bool {
+fn footnote_body_is_plain_paragraph(profile: Profile, lines: &[&str]) -> bool {
     !inline_lines_need_physical_breaks(lines)
-        && table_extent(lines).is_none()
+        && table_extent(profile, lines).is_none()
         && lines.iter().all(|line| {
             let trimmed = trim_start_space_tab(line);
             !trimmed.contains("]:")
@@ -1289,7 +1301,7 @@ fn collect_link_reference_metadata_into(
     lines: &[&str],
     consumed: Option<&mut ConsumedReferenceLines>,
     refs: &mut ReferenceMap,
-    definition_lists: bool,
+    profile: Profile,
     padding: &mut LazyLinePadding,
 ) -> bool {
     collect_link_reference_metadata_into_tracked(
@@ -1297,7 +1309,7 @@ fn collect_link_reference_metadata_into(
         consumed,
         refs,
         None,
-        definition_lists,
+        profile,
         padding,
     )
 }
@@ -1307,7 +1319,7 @@ fn collect_link_reference_metadata_into_tracked(
     consumed: Option<&mut ConsumedReferenceLines>,
     refs: &mut ReferenceMap,
     tracker: Option<&mut destinations::DestinationTracker>,
-    definition_lists: bool,
+    profile: Profile,
     padding: &mut LazyLinePadding,
 ) -> bool {
     collect_link_reference_metadata_at_depth(
@@ -1315,7 +1327,7 @@ fn collect_link_reference_metadata_into_tracked(
         consumed,
         refs,
         tracker,
-        definition_lists,
+        profile,
         0,
         padding,
     )
@@ -1326,7 +1338,7 @@ fn collect_link_reference_metadata_at_depth(
     mut consumed: Option<&mut ConsumedReferenceLines>,
     refs: &mut ReferenceMap,
     mut tracker: Option<&mut destinations::DestinationTracker>,
-    definition_lists: bool,
+    profile: Profile,
     depth: usize,
     padding: &mut LazyLinePadding,
 ) -> bool {
@@ -1364,7 +1376,7 @@ fn collect_link_reference_metadata_at_depth(
                 .get(i + 1)
                 .is_some_and(|delimiter| line.contains('|') || delimiter.contains('|'));
         let continued_table = (follows_definition && possible_table)
-            .then(|| table_extent_with(&lines[i..], |line| *line))
+            .then(|| table_extent_with(profile, &lines[i..], |line| *line))
             .flatten();
         // The footnote extension can follow a definition-only prefix. Keep
         // ordinary prose, hanging code indentation and admitted lazy lines out
@@ -1471,6 +1483,7 @@ fn collect_link_reference_metadata_at_depth(
             let checkpoint = tracker.as_ref().map_or(0, |tracker| tracker.checkpoint());
             let padding_checkpoint = padding.checkpoint();
             let (inner, used) = split_blockquote_lines_tracked(
+                profile,
                 &lines[i..],
                 tracker.as_deref_mut(),
                 Some(padding),
@@ -1485,7 +1498,7 @@ fn collect_link_reference_metadata_at_depth(
                     None,
                     refs,
                     tracker.as_deref_mut(),
-                    definition_lists,
+                    profile,
                     depth + 1,
                     padding,
                 );
@@ -1524,7 +1537,7 @@ fn collect_link_reference_metadata_at_depth(
                     None,
                     refs,
                     tracker.as_deref_mut(),
-                    definition_lists,
+                    profile,
                     depth + 1,
                     padding,
                 );
@@ -1540,7 +1553,7 @@ fn collect_link_reference_metadata_at_depth(
         // the rows are absorbed as ordinary continuation via line_is_paragraph_text.
         if possible_table
             && let Some(extent) =
-                continued_table.or_else(|| table_extent_with(&lines[i..], |line| *line))
+                continued_table.or_else(|| table_extent_with(profile, &lines[i..], |line| *line))
         {
             i += extent.lines;
             // Padding exhaustion preserves the first unadmitted row as prose.
@@ -1568,6 +1581,7 @@ fn collect_link_reference_metadata_at_depth(
             let checkpoint = tracker.as_ref().map_or(0, |tracker| tracker.checkpoint());
             let padding_checkpoint = padding.checkpoint();
             let split = split_list_items_with_first_marker_tracked(
+                profile,
                 &lines[i..],
                 marker,
                 tracker.as_deref_mut(),
@@ -1584,7 +1598,7 @@ fn collect_link_reference_metadata_at_depth(
                         None,
                         refs,
                         tracker.as_deref_mut(),
-                        definition_lists,
+                        profile,
                         depth + 1,
                         padding,
                     );
@@ -1628,7 +1642,8 @@ fn collect_link_reference_metadata_at_depth(
                 // After reference parsing rejects it, the same source may be
                 // a valid definition-list term. Share that parser's boundary
                 // scan rather than diagnosing syntax another block owns.
-                && (!definition_lists || definition_list_term_line_count(&lines[i..]).is_none())
+                && (profile == Profile::CommonMarkGfm
+                    || definition_list_term_line_count(&lines[i..]).is_none())
             {
                 tracker.malformed_reference(line);
             }
@@ -1725,8 +1740,8 @@ fn reference_collector_ordered_marker_candidate(bytes: &[u8]) -> bool {
 /// reference-definition collection can skip a table's rows — a table is a
 /// distinct block, so a following definition is at a block boundary, not a
 /// paragraph continuation.
-fn table_extent(lines: &[&str]) -> Option<usize> {
-    table_extent_with(lines, |line| *line).map(|extent| extent.lines)
+fn table_extent(profile: Profile, lines: &[&str]) -> Option<usize> {
+    table_extent_with(profile, lines, |line| *line).map(|extent| extent.lines)
 }
 
 struct TableExtent {
@@ -1734,7 +1749,11 @@ struct TableExtent {
     padding_exhausted: bool,
 }
 
-fn table_extent_with<T>(lines: &[T], text: impl Fn(&T) -> &str) -> Option<TableExtent> {
+fn table_extent_with<T>(
+    profile: Profile,
+    lines: &[T],
+    text: impl Fn(&T) -> &str,
+) -> Option<TableExtent> {
     if lines.len() < 2 {
         return None;
     }
@@ -1744,7 +1763,7 @@ fn table_extent_with<T>(lines: &[T], text: impl Fn(&T) -> &str) -> Option<TableE
         return None;
     }
     let delimiter_cols = validated_table_delimiter_cell_count(delimiter)?;
-    let cols = split_table_row_cell_count(header);
+    let cols = split_table_row_cell_count(profile, header);
     if cols == 0 || delimiter_cols != cols {
         return None;
     }
@@ -1755,7 +1774,7 @@ fn table_extent_with<T>(lines: &[T], text: impl Fn(&T) -> &str) -> Option<TableE
         if !is_table_row_source(line) {
             break;
         }
-        if !body.admit_columns(split_table_row_cell_count(line)) {
+        if !body.admit_columns(split_table_row_cell_count(profile, line)) {
             return Some(TableExtent {
                 lines: i,
                 padding_exhausted: true,
@@ -1901,7 +1920,7 @@ fn parse_blocks_bounded(
     let consumed = if lines.iter().any(|line| line.contains("]:")) {
         collect_link_reference_metadata(
             lines,
-            profiler.definition_lists,
+            profiler.profile,
             &mut profiler.lazy_line_padding,
         )
         .0
@@ -1909,7 +1928,7 @@ fn parse_blocks_bounded(
         Vec::new()
     };
     if profiler.block_depth >= MAX_BLOCK_NESTING_DEPTH {
-        let kept = strip_consumed_references(lines, &consumed);
+        let kept = strip_consumed_references(profiler.profile, lines, &consumed);
         let text = kept.join("\n");
         let trimmed = trim_unicode_ws(&text);
         if trimmed.is_empty() {
@@ -2271,7 +2290,7 @@ fn parse_blocks_with_refs_profiled(
             let checkpoint = profiler.destination_checkpoint();
             let (body, used) = footnote_body_lines(&lines[i..], content);
             let byte_len = body.iter().map(|line| line.len()).sum();
-            let inner_blocks = if footnote_body_is_plain_paragraph(&body) {
+            let inner_blocks = if footnote_body_is_plain_paragraph(profiler.profile, &body) {
                 let mut text = String::new();
                 let mut parts = profiler.destinations.is_some().then(Vec::new);
                 for (index, line) in body.iter().enumerate() {
@@ -2321,6 +2340,7 @@ fn parse_blocks_with_refs_profiled(
             let checkpoint = profiler.destination_checkpoint();
             let tab_checkpoint = profiler.literal_tabs.checkpoint();
             let (inner, used) = split_blockquote_lines_tracked(
+                profiler.profile,
                 &lines[i..],
                 profiler.destinations.as_mut(),
                 Some(&mut profiler.lazy_line_padding),
@@ -2443,7 +2463,7 @@ fn parse_blocks_with_refs_profiled(
             continue;
         }
         if allow_paragraph_extensions
-            && profiler.definition_lists
+            && profiler.profile == Profile::GfmPlus
             && let Some((dl, used)) = parse_definition_list_profiled(&lines[i..], refs, profiler)
         {
             let started = profiler.checkpoint();
@@ -3538,13 +3558,14 @@ fn blockquote_marker_start(line: &str) -> bool {
 /// Both semantic parsing and reference collection use this split. Copied tab
 /// expansion and escaped lazy markers retain their original source coordinates.
 fn split_blockquote_lines_tracked<'a>(
+    profile: Profile,
     lines: &[&'a str],
     mut tracker: Option<&mut destinations::DestinationTracker>,
     mut padding: Option<&mut LazyLinePadding>,
     mut tabs: Option<&mut LiteralTabs>,
 ) -> (Vec<std::borrow::Cow<'a, str>>, usize) {
     let mut inner = Vec::new();
-    let mut tail = ContainerTail::default();
+    let mut tail = ContainerTail::new(profile);
     let mut used = 0;
     for &line in lines {
         let stripped = if blockquote_marker_start(line) {
@@ -4286,8 +4307,8 @@ enum TailLeaf {
 /// for prose, while looking only at indentation rejects hanging paragraphs.
 /// Each line visits at most the parser's bounded container depth; no accumulated
 /// container body is reparsed to decide whether a lazy line belongs to it.
-#[derive(Default)]
 struct ContainerTail {
+    profile: Profile,
     containers: Vec<TailContainer>,
     leaf: TailLeaf,
     // Follow the definition grammar incrementally, without retaining and
@@ -4297,6 +4318,15 @@ struct ContainerTail {
 }
 
 impl ContainerTail {
+    fn new(profile: Profile) -> Self {
+        Self {
+            profile,
+            containers: Vec::new(),
+            leaf: TailLeaf::Boundary,
+            reference_scan: None,
+        }
+    }
+
     /// A blank belongs to a direct nested list only when the following line
     /// stays inside one of its items or begins a sibling of the same list.
     /// Merely having an open nested list is insufficient: a dedented paragraph
@@ -4475,7 +4505,7 @@ impl ContainerTail {
                 return;
             }
             TailLeaf::Table(mut body) if is_table_row_source(line) => {
-                self.leaf = if body.admit_columns(split_table_row_cell_count(line)) {
+                self.leaf = if body.admit_columns(split_table_row_cell_count(self.profile, line)) {
                     TailLeaf::Table(body)
                 } else {
                     // Match the parser's lossless padding fallback, including
@@ -4564,7 +4594,8 @@ impl ContainerTail {
                 }
             }
             self.leaf = TailLeaf::Paragraph {
-                table_columns: is_table_row_source(line).then(|| split_table_row_cell_count(line)),
+                table_columns: is_table_row_source(line)
+                    .then(|| split_table_row_cell_count(self.profile, line)),
                 table_has_pipe: line.contains('|'),
             };
         }
@@ -4572,6 +4603,7 @@ impl ContainerTail {
 }
 
 fn split_list_items_with_first_marker_tracked<'a>(
+    profile: Profile,
     lines: &[&'a str],
     first: Marker<'a>,
     mut tracker: Option<&mut destinations::DestinationTracker>,
@@ -4595,7 +4627,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
         };
         let item_origin = lines[i];
         let mut item_lines: Vec<std::borrow::Cow<'a, str>> = vec![m.rest.clone()];
-        let mut tail = ContainerTail::default();
+        let mut tail = ContainerTail::new(profile);
         tail.observe(split_task_marker(m.rest.as_ref()).1);
         i += 1;
 
@@ -4756,6 +4788,7 @@ fn parse_list_profiled_with_first_marker(
     let checkpoint = profiler.destination_checkpoint();
     let tab_checkpoint = profiler.literal_tabs.checkpoint();
     let split = split_list_items_with_first_marker_tracked(
+        profiler.profile,
         lines,
         first,
         profiler.destinations.as_mut(),
@@ -4911,29 +4944,30 @@ fn validated_table_delimiter_alignments(line: &str) -> Option<Vec<Align>> {
 #[cfg(test)]
 fn split_table_row(line: &str) -> Vec<&str> {
     let mut cells = Vec::new();
-    split_table_row_into(line, &mut cells);
+    split_table_row_into(Profile::GfmPlus, line, &mut cells);
     cells
 }
 
-fn split_table_row_cell_count(line: &str) -> usize {
+fn split_table_row_cell_count(profile: Profile, line: &str) -> usize {
     let mut count = 0;
-    visit_table_row_cells(line, |_| count += 1);
+    visit_table_row_cells(profile, line, |_| count += 1);
     count
 }
 
-fn split_table_row_into<'a>(line: &'a str, cells: &mut Vec<&'a str>) {
+fn split_table_row_into<'a>(profile: Profile, line: &'a str, cells: &mut Vec<&'a str>) {
     cells.clear();
-    visit_table_row_cells(line, |cell| cells.push(cell));
+    visit_table_row_cells(profile, line, |cell| cells.push(cell));
 }
 
-fn visit_table_row_cells<'a>(line: &'a str, mut emit: impl FnMut(&'a str)) {
+fn visit_table_row_cells<'a>(profile: Profile, line: &'a str, mut emit: impl FnMut(&'a str)) {
     let t = trim_space_tab(line);
     let t = t.strip_prefix('|').unwrap_or(t);
-    if !t
-        .as_bytes()
-        .iter()
-        .any(|b| matches!(b, b'`' | b'\\' | b'$'))
-    {
+    // GFM splits cells before parsing their inline content, even inside code
+    // spans or formulas. GFM-Plus also supports protected, unescaped pipes.
+    let needs_scanner = t.as_bytes().iter().any(|byte| {
+        *byte == b'\\' || (profile == Profile::GfmPlus && matches!(byte, b'`' | b'$'))
+    });
+    if !needs_scanner {
         for cell in t.strip_suffix('|').unwrap_or(t).split('|') {
             emit(trim_unicode_ws(cell));
         }
@@ -4945,20 +4979,22 @@ fn visit_table_row_cells<'a>(line: &'a str, mut emit: impl FnMut(&'a str)) {
     // with many unmatched lengths cannot repeatedly rescan the remaining row.
     let bytes = t.as_bytes();
     let mut code_runs: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        if bytes[pos] == b'`' {
-            let len = ascii_run_len(bytes, pos, b'`');
-            code_runs.entry(len).or_default().push(pos);
-            pos += len;
-        } else {
-            pos += 1;
+    if profile == Profile::GfmPlus {
+        let mut pos = 0;
+        while pos < bytes.len() {
+            if bytes[pos] == b'`' {
+                let len = ascii_run_len(bytes, pos, b'`');
+                code_runs.entry(len).or_default().push(pos);
+                pos += len;
+            } else {
+                pos += 1;
+            }
         }
     }
     // Math uses the same delimiter admission rules as the inline parser. Its
     // closing runs are indexed once: many unmatched dollars must not repeatedly
     // rescan the row, or prevent a later formula from protecting its own pipes.
-    let math_runs = MathDelimiterIndex::new(bytes);
+    let math_runs = (profile == Profile::GfmPlus).then(|| MathDelimiterIndex::new(bytes));
     let mut cell_start = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
@@ -4966,7 +5002,7 @@ fn visit_table_row_cells<'a>(line: &'a str, mut emit: impl FnMut(&'a str)) {
             // Escapes apply outside code. Inside code the next same-length
             // run closes even when immediately preceded by a backslash.
             i += usize::from(i + 1 < bytes.len()) + 1;
-        } else if bytes[i] == b'`' {
+        } else if profile == Profile::GfmPlus && bytes[i] == b'`' {
             let len = ascii_run_len(bytes, i, b'`');
             let close = code_runs
                 .get(&len)
@@ -4976,7 +5012,9 @@ fn visit_table_row_cells<'a>(line: &'a str, mut emit: impl FnMut(&'a str)) {
             } else {
                 i += len;
             }
-        } else if bytes[i] == b'$' {
+        } else if bytes[i] == b'$'
+            && let Some(math_runs) = &math_runs
+        {
             let len = ascii_run_len(bytes, i, b'$');
             if len > 2 {
                 // The inline tokenizer treats the leading dollars of a longer
@@ -5060,7 +5098,7 @@ fn parse_table_profiled(
     align: Vec<Align>,
 ) -> Option<(Table, TableExtent)> {
     let mut header = Vec::new();
-    split_table_row_into(lines[0], &mut header);
+    split_table_row_into(profiler.profile, lines[0], &mut header);
     let cols = header.len();
     if cols == 0 || align.len() != cols {
         return None;
@@ -5075,7 +5113,7 @@ fn parse_table_profiled(
     let mut i = 2;
     let mut padding_exhausted = false;
     while i < lines.len() && is_table_row_source(lines[i]) {
-        split_table_row_into(lines[i], &mut row_cells);
+        split_table_row_into(profiler.profile, lines[i], &mut row_cells);
         if !body.admit_columns(row_cells.len()) {
             padding_exhausted = true;
             break;
@@ -9315,16 +9353,16 @@ mod refdef_paragraph_tests {
         assert!(table_body_row_starts_at(&["| h |", "plain"], 1));
         assert!(table_body_row_starts_at(&["| h |", "| c |"], 1));
 
-        assert!(table_extent(&["| h |"]).is_none());
-        assert_eq!(table_extent(&["plain", "| --- |"]), Some(2));
-        assert!(table_extent(&["| h |", "not delimiter"]).is_none());
-        assert!(table_extent(&["| h | h2 |", "| --- |"]).is_none());
+        assert!(table_extent(crate::Profile::GfmPlus, &["| h |"]).is_none());
+        assert_eq!(table_extent(crate::Profile::GfmPlus, &["plain", "| --- |"]), Some(2));
+        assert!(table_extent(crate::Profile::GfmPlus, &["| h |", "not delimiter"]).is_none());
+        assert!(table_extent(crate::Profile::GfmPlus, &["| h | h2 |", "| --- |"]).is_none());
         assert_eq!(
-            table_extent(&["| h |", "| --- |", "| c |", "after"]),
+            table_extent(crate::Profile::GfmPlus, &["| h |", "| --- |", "| c |", "after"]),
             Some(4)
         );
-        assert!(table_ends_at(&["| h |", "| --- |", "| c |"], 3));
-        assert!(!table_ends_at(&["| h |"], 2));
+        assert!(table_ends_at(crate::Profile::GfmPlus, &["| h |", "| --- |", "| c |"], 3));
+        assert!(!table_ends_at(crate::Profile::GfmPlus, &["| h |"], 2));
 
         assert!(line_is_paragraph_text(" indented paragraph"));
         assert!(!line_is_paragraph_text("    indented code"));
@@ -9455,10 +9493,10 @@ mod refdef_paragraph_tests {
         // It must mirror the actual parse entry guard: the header or delimiter
         // must contain an explicit pipe. Otherwise setext shapes
         // like `Title\n---` look like one-column tables to the helper alone.
-        assert_eq!(table_extent(&["Title", "---"]), None);
-        assert_eq!(table_extent(&["Title", "---", "| body |"]), None);
-        assert_eq!(table_extent(&["| Title |", "| --- |"]), Some(2));
-        assert_eq!(table_extent(&["Title", "| --- |"]), Some(2));
+        assert_eq!(table_extent(crate::Profile::GfmPlus, &["Title", "---"]), None);
+        assert_eq!(table_extent(crate::Profile::GfmPlus, &["Title", "---", "| body |"]), None);
+        assert_eq!(table_extent(crate::Profile::GfmPlus, &["| Title |", "| --- |"]), Some(2));
+        assert_eq!(table_extent(crate::Profile::GfmPlus, &["Title", "| --- |"]), Some(2));
     }
 
     #[test]
@@ -9472,9 +9510,9 @@ mod refdef_paragraph_tests {
             "| c | d |",
         ];
 
-        assert!(table_ends_at(&lines, 4));
-        assert!(!table_ends_at(&lines, 1));
-        assert!(!table_ends_at(&lines, 5));
+        assert!(table_ends_at(crate::Profile::GfmPlus, &lines, 4));
+        assert!(!table_ends_at(crate::Profile::GfmPlus, &lines, 1));
+        assert!(!table_ends_at(crate::Profile::GfmPlus, &lines, 5));
     }
 
     #[test]
@@ -10485,11 +10523,11 @@ mod table_row_split_tests {
             r"alpha | a \| b | c",
             "||",
         ] {
-            split_table_row_into(line, &mut scratch);
+            split_table_row_into(crate::Profile::GfmPlus, line, &mut scratch);
             assert_eq!(scratch, split_table_row(line), "row shape drifted: {line}");
         }
 
-        split_table_row_into("left | right", &mut scratch);
+        split_table_row_into(crate::Profile::GfmPlus, "left | right", &mut scratch);
         assert_eq!(scratch, vec!["left", "right"]);
     }
 
@@ -10507,7 +10545,7 @@ mod table_row_split_tests {
             "alpha | ``a|b`` | c",
         ] {
             assert_eq!(
-                split_table_row_cell_count(line),
+                split_table_row_cell_count(crate::Profile::GfmPlus, line),
                 split_table_row(line).len(),
                 "row cell count drifted: {line}"
             );

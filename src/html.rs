@@ -526,6 +526,8 @@ struct RenderState<'a> {
     /// EPUB semantics are opt-in at the publication boundary, never inferred
     /// from authored classes, hrefs, or footnote-looking body text.
     epub_notes: bool,
+    /// Actual emitted citations per EPUB endnote, including citations in later notes.
+    epub_citation_counts: Vec<usize>,
     /// Lazy source-owned anchor allocation reserves every emitted heading
     /// and legacy note target before choosing a collision-free alternative.
     note_anchors: Option<epub_notes::Anchors>,
@@ -2270,15 +2272,43 @@ fn push_footnotes_section<'a>(state: &mut RenderState<'a>, out: &mut String, opt
     // (GFM: notes can cite other notes) is appended and emitted too. Cloning
     // `footnote_order` first dropped those nested ids: `href="#fn-2"` with
     // no matching `<li>`.
-    let mut idx = 0usize;
-    while idx < state.footnote_order.len() {
-        push_footnote(state, out, opts, idx);
-        idx += 1;
+    if state.epub_notes {
+        // A later note can cite an earlier one, even in a cycle. Finish the
+        // actual body walk before writing return links. Each body is rendered
+        // once and held only until its list item is appended to the chapter.
+        let mut bodies = Vec::new();
+        while bodies.len() < state.footnote_order.len() {
+            let idx = bodies.len();
+            let mut body = String::new();
+            push_footnote_body(state, &mut body, opts, idx);
+            bodies.push(body);
+        }
+        for (idx, body) in bodies.into_iter().enumerate() {
+            out.push_str(&body);
+            let count = state.epub_citation_counts[idx];
+            for occurrence in 1..=count {
+                push_note_backlink(state, out, idx + 1, occurrence, count);
+            }
+            out.push_str("\n</li>\n");
+        }
+    } else {
+        let mut idx = 0usize;
+        while idx < state.footnote_order.len() {
+            push_footnote_body(state, out, opts, idx);
+            push_note_backlink(state, out, idx + 1, 1, 1);
+            out.push_str("\n</li>\n");
+            idx += 1;
+        }
     }
     out.push_str("</ol>\n</section>\n");
 }
 
-fn push_footnote(state: &mut RenderState<'_>, out: &mut String, opts: &HtmlOptions, idx: usize) {
+fn push_footnote_body(
+    state: &mut RenderState<'_>,
+    out: &mut String,
+    opts: &HtmlOptions,
+    idx: usize,
+) {
     let id = state.footnote_order[idx].clone();
     let number = idx + 1;
     // Copy only the document-owned slice before mutably rendering state.
@@ -2301,6 +2331,15 @@ fn push_footnote(state: &mut RenderState<'_>, out: &mut String, opts: &HtmlOptio
     }
     out.push('>');
     render_blocks(blocks, out, opts, state);
+}
+
+fn push_note_backlink(
+    state: &RenderState<'_>,
+    out: &mut String,
+    number: usize,
+    occurrence: usize,
+    count: usize,
+) {
     out.push_str(" <a class=\"footnote-backref\" href=\"#");
     push_fragment_identifier(state.id_prefix, out);
     if let Some(anchor) = state
@@ -2313,15 +2352,34 @@ fn push_footnote(state: &mut RenderState<'_>, out: &mut String, opts: &HtmlOptio
         out.push_str("fnref-");
         push_u64(out, number as u64);
     }
+    push_citation_suffix(out, occurrence);
     out.push('"');
     if state.epub_notes {
         out.push_str(
             " epub:type=\"backlink\" role=\"doc-backlink\" aria-label=\"Back to reference ",
         );
-        push_u64(out, number as u64);
+        push_usize(out, number);
+        if count > 1 {
+            out.push_str(", occurrence ");
+            push_usize(out, occurrence);
+        }
         out.push('"');
     }
-    out.push_str(">\u{21a9}</a>\n</li>\n");
+    out.push_str(">\u{21a9}");
+    if count > 1 {
+        push_usize(out, occurrence);
+    }
+    out.push_str("</a>");
+}
+
+// Renderer-generated heading slugs and first-citation IDs contain no dots.
+// Appending the occurrence to the allocated first ID keeps each return
+// target distinct, even when a heading owns the usual fnref-N spelling.
+fn push_citation_suffix(out: &mut String, occurrence: usize) {
+    if occurrence > 1 {
+        out.push('.');
+        push_usize(out, occurrence);
+    }
 }
 
 /// Render one footnote reference. Outside links, its superscript number links
@@ -2335,8 +2393,18 @@ fn render_footnote_ref(id: &str, out: &mut String, state: &mut RenderState<'_>) 
         out.push(']');
         return;
     };
+    let occurrence = if state.epub_notes {
+        if first {
+            state.epub_citation_counts.push(0);
+        }
+        let count = &mut state.epub_citation_counts[number - 1];
+        *count += 1;
+        *count
+    } else {
+        1
+    };
     out.push_str("<sup class=\"footnote-ref\"");
-    if first {
+    if first || state.epub_notes {
         out.push_str(" id=\"");
         push_escaped_attr(state.id_prefix, out);
         if let Some(anchor) = state
@@ -2349,6 +2417,7 @@ fn render_footnote_ref(id: &str, out: &mut String, state: &mut RenderState<'_>) 
             out.push_str("fnref-");
             push_u64(out, number as u64);
         }
+        push_citation_suffix(out, occurrence);
         out.push('"');
     }
     out.push('>');

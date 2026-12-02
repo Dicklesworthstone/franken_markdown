@@ -36,8 +36,14 @@ The mappings follow the W3C
 Numbering follows first-reference order. Repeated citations share one note;
 references discovered inside notes are emitted too, including finite cycles.
 The first definition wins, unreferenced definitions remain omitted, and
-undefined references remain literal text. Every return link addresses the
-first citation's anchor.
+undefined references remain literal text. An endnote cited several times provides a numbered return link for each occurrence,
+including citations inside other notes. Each link has a distinct accessible name.
+A note cited just once retains its original return link.
+
+The first occurrence keeps its allocated return identifier. Later occurrences add
+`.2`, `.3`, and so on to that identifier. For example, a third citation of note 5
+can be reached at `#fnref-5.3`. The suffix also works when a heading has already
+claimed the note’s usual return identifier.
 
 Generated note and return identifiers retain their familiar `fn-ID` and
 `fnref-N` spellings when available. Before choosing alternatives, the renderer

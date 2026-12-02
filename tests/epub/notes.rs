@@ -97,7 +97,7 @@ fn assert_notes(chapter: &str, notes: usize, references: usize) {
     let links = tags(chapter, "a");
     let mut note_targets = BTreeSet::new();
     let mut count = 0;
-    let mut backrefs = 0;
+    let mut backrefs = BTreeSet::new();
     for link in links {
         match attr(link, "epub:type") {
             Some("noteref") => {
@@ -108,7 +108,6 @@ fn assert_notes(chapter: &str, notes: usize, references: usize) {
                 note_targets.insert(target);
             }
             Some("backlink") => {
-                backrefs += 1;
                 assert_eq!(attr(link, "role"), Some("doc-backlink"));
                 assert!(
                     attr(link, "aria-label")
@@ -117,12 +116,18 @@ fn assert_notes(chapter: &str, notes: usize, references: usize) {
                 );
                 let target = fragment(attr(link, "href").unwrap());
                 assert_eq!(attr(ids[&target], "class"), Some("footnote-ref"));
+                assert!(backrefs.insert(target), "duplicate return destination");
             }
             _ => {}
         }
     }
     assert_eq!(count, references);
-    assert_eq!(backrefs, notes);
+    let citations = tags(chapter, "sup")
+        .into_iter()
+        .filter(|tag| attr(tag, "class") == Some("footnote-ref"))
+        .map(|tag| xml_text(attr(tag, "id").expect("each citation owns a return target")))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(backrefs, citations);
     assert!(note_targets.len() <= notes);
 }
 
@@ -157,6 +162,20 @@ fn repeated_nested_and_cyclic_notes_have_source_owned_publication_semantics() {
                 .map(|t| attr(t, "id").unwrap())
                 .collect();
             assert_eq!(labels, ["fn-second", "fn-first", "fn-third"]);
+            let second = chapter
+                .split_once("id=\"fn-second\"")
+                .unwrap()
+                .1
+                .split_once("</li>")
+                .unwrap()
+                .0;
+            for (occurrence, target) in ["fnref-1", "fnref-1.2", "fnref-1.3"].iter().enumerate() {
+                let number = occurrence + 1;
+                assert!(second.contains(&format!(
+                    "href=\"#{target}\" epub:type=\"backlink\" role=\"doc-backlink\" aria-label=\"Back to reference 1, occurrence {number}\">↩{number}</a>"
+                )));
+            }
+            assert!(!second.contains("href=\"#fnref-2\""));
             assert!(chapter.contains("[^missing]"));
             assert!(!chapter.contains("Duplicate must be absent"));
             assert!(!chapter.contains("Unused must be absent"));

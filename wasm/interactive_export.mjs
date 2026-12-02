@@ -90,7 +90,7 @@ function captureRuntime(input) {
 }
 
 function captureOptions(input) {
-  const allowed = new Set(['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance',
+  const allowed = new Set(['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance', 'customCss',
     'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'toc', 'tocDepth',
     'pdfImages', 'fontAssets', 'allowRawHtml', 'page', 'typography', 'optimalPagination',
     'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt', 'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'running']);
@@ -107,6 +107,11 @@ function captureOptions(input) {
   const {font = 'sans', darkMode = 'auto', fontScale = 1, title, author, lang,
     metadataEpochSeconds, pageNumbers = false, codeLineNumbers = false,
     toc = false, tocDepth, pdfImages = [], fontAssets = [], allowRawHtml = false, page, running} = input;
+  const css = Object.getOwnPropertyDescriptor(input, 'customCss');
+  if ((css && !Object.hasOwn(css, 'value')) || (!css && 'customCss' in input))
+    throw new TypeError('customCss must be an own data property');
+  const customCss = css?.value;
+  if (customCss !== undefined) textSize(customCss, MiB, 'customCss');
   const geometry = pdfPageGeometry(page);
   const pdfSettings = {};
   if (running !== undefined) pdfSettings.running = normalizePdfRunning(running);
@@ -175,6 +180,7 @@ function captureOptions(input) {
   return {
     options: {font, darkMode, fontScale, title, author, lang, metadataEpochSeconds,
       pageNumbers, codeLineNumbers, toc, tocDepth, ...pdfSettings,
+      ...(customCss === undefined ? {} : {customCss}),
       ...(profile === undefined ? {} : {profile}),
       ...(appearance === undefined ? {} : {appearance}),
       ...(geometry.length ? {pageGeometry: Array.from(geometry)} : {})},

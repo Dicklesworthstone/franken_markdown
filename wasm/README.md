@@ -137,9 +137,8 @@ change document settings, save source/projects and export HTML or PDF offline.
 Preparing the file does not automatically download it or replace the normal
 HTML/PDF preview and downloads.
 
-Custom CSS and **Allow raw HTML** are not supported by the native workspace.
-Preparation reports how to change these settings instead of silently dropping
-them. The controls retain those choices until you change them. Image access
+The workspace preserves custom CSS for HTML and EPUB. Turn off **Allow raw HTML** before preparing it.
+Image access
 comes only from the explicit selection below the editor; preparing a workspace
 does not look for other files or fetch image URLs from Markdown. Supplied unused
 image bindings remain available for later edits. There is no custom font picker

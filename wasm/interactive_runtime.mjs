@@ -102,7 +102,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     }
     return json;
   }
-  const settingKeys = ['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance',
+  const settingKeys = ['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance', 'customCss',
     'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'toc', 'tocDepth', 'pageGeometry',
     'typography', 'optimalPagination', 'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt',
     'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'running'];
@@ -191,6 +191,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     for (const key of ['pageNumbers', 'codeLineNumbers', 'toc']) {
       if (typeof value[key] !== 'boolean') throw new TypeError(key + ' must be boolean');
     }
+    settingsText(value.customCss, 1024 * 1024, 'customCss');
     settingsText(value.title, 65536, 'title'); settingsText(value.author, 65536, 'author'); settingsText(value.lang, 1024, 'lang');
     if (value.metadataEpochSeconds !== undefined && (!Number.isSafeInteger(value.metadataEpochSeconds) || value.metadataEpochSeconds < 0)) {
       throw new RangeError('metadataEpochSeconds must be a nonnegative safe integer');
@@ -780,7 +781,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     // still initialize, recover their source and export other supported formats.
     const metadata = settings.author !== undefined && settings.author !== '';
     const bytes = take(htmlBinding(settings, metadata)(
-      source(markdown), settings.font, mode, settings.title, undefined, false, scale,
+      source(markdown), settings.font, mode, settings.title, settings.customCss, false, scale,
       ...fontBytes, weights, images.destinations, images.flat, images.lengths,
       settings.lang, settings.toc, settings.tocDepth,
       ...(settings.appearance !== undefined ? [undefined, undefined, settings.profile, settings.author, settings.appearance]
@@ -791,7 +792,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
     // Only generated styles are transformed; Markdown/code remains data.
     // Native HTML supports auto/light; a manual dark view forces its dark
     // media rules without changing the user's OS or leaking CSS into the UI.
-    if (display.theme === 'dark' && [undefined, 'auto'].includes(settings.appearance)) html = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+    if (!settings.customCss && display.theme === 'dark' && [undefined, 'auto'].includes(settings.appearance)) html = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
       (_, open, css, close) => open + css.replace(/@media\s*\(prefers-color-scheme:\s*dark\)/g, '@media all') + close);
     // The first head item governs even resources appearing early in output.
     // Documents are safe-parsed, and the preview additionally permits no
@@ -852,7 +853,7 @@ export function createNativeWorkspaceRenderer(bindings, payload) {
       ), {code: 'UNSUPPORTED_WASM_PACKAGE'});
       return take(render(
         source(markdown), options.font, options.darkMode, options.title, options.lang,
-        options.fontScale, undefined, options.toc, options.tocDepth,
+        options.fontScale, options.customCss, options.toc, options.tocDepth,
         images.destinations, images.flat, images.lengths, ...fontBytes, weights,
         ...(options.appearance !== undefined ? [undefined, options.profile, options.author, options.appearance]
           : hasMetadata ? [undefined, options.profile, options.author]

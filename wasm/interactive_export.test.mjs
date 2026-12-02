@@ -144,7 +144,7 @@ test('missing required ABI functions fail before publishing an exporter',async()
 
 test('unsupported options and invalid scalar settings cannot be silently discarded',async()=>{
   const {exporter,calls}=await setup();
-  for(const options of [null,[],{allowRawHtml:true},{allowRawHtml:1},{customCss:'x'},{page:{size:'a4'}},
+  for(const options of [null,[],{allowRawHtml:true},{allowRawHtml:1},{customCss:42},{page:{size:'a4'}},
     {font:'system'},{darkMode:'dark'},{fontScale:NaN},{fontScale:0},{fontScale:4},{fontScale:'large'},
     {metadataEpochSeconds:-1},{metadataEpochSeconds:1.5},{metadataEpochSeconds:Number.MAX_SAFE_INTEGER+1},
     {tocDepth:0},{tocDepth:7},{tocDepth:1.5},{pageNumbers:'yes'},{codeLineNumbers:1},{toc:null},{title:42},{lang:'\ud800'}]) {

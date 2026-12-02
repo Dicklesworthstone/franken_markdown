@@ -50,7 +50,7 @@ test('metadata omission, epoch zero and exact metadata newlines survive the publ
   }
 });
 test('unsafe and unsupported creation settings fail instead of silently losing options', () => {
-  for (const options of [{allowRawHtml: true}, {customCss: 'body{}'}, {running: {unknown: true}}, {wasm: new Uint8Array([1])}, {fontScale: 'lg'}])
+  for (const options of [{allowRawHtml: true}, {customCss: false}, {running: {unknown: true}}, {wasm: new Uint8Array([1])}, {fontScale: 'lg'}])
     assert.throws(() => api.createNativeSourceProject('', options));
 });
 test('renderProject uses only the exporter-selected engine and preserves its full input', async () => {
@@ -138,4 +138,17 @@ test('legacy two-argument PDF registrar and host validation remain unchanged', (
     assert.throws(() => runtime.installPdfProof({}), /lossless/);
     runtime.installPdfProof({source: () => '', ready: () => true, download() {}});
   } finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
+});
+
+test('source projects round-trip exact custom styles and reject oversized, malformed and accessor input', () => {
+  const css = '/* Café */\r\n p::after { content: "</style>"; }\n';
+  const output = api.createNativeSourceProject('# Edited', {customCss: css});
+  const {source, options} = api.readNativeSourceProject(output.bytes);
+  assert.equal(options.customCss, css);
+  assert.deepEqual(api.createNativeSourceProject(source, options).bytes, output.bytes);
+  for (const value of ['雪'.repeat(350000), '\ud800', false])
+    assert.throws(() => api.createNativeSourceProject(source, {customCss: value}));
+  let called = false;
+  assert.throws(() => api.createNativeSourceProject(source, {get customCss() { called = true; return css; }}));
+  assert.equal(called, false);
 });

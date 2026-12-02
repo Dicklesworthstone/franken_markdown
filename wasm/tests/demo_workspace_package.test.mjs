@@ -52,7 +52,7 @@ for (const name of ["check-wasm-package.sh", "dsr-wasm-package.sh"]) {
     }
     const module = await import(pathToFileURL(join(stage, "demo/demo_workspace_worker.mjs")));
     const client = module.createDemoWorkspaceWorker({ workerFactory() { throw new Error("Admission must precede worker startup"); } });
-    await assert.rejects(client.prepare("Source", { customCss: "p{}" }), { code: "UNSUPPORTED_WORKSPACE_SETTINGS" });
+    await assert.rejects(client.prepare("Source", { allowRawHtml: true }), { code: "UNSUPPORTED_WORKSPACE_SETTINGS" });
     client.dispose();
     const runtime = await import(pathToFileURL(join(stage, "demo/demo_workspace_runtime.mjs")));
     assert.equal(runtime.DEMO_WORKSPACE_RUNTIME_LIMITS.wasmBytes, 64 * 1024 * 1024);

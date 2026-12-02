@@ -7,7 +7,7 @@ import {normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt,
 
 const MiB = 1024 * 1024;
 const slots = ['body-regular', 'body-bold', 'body-italic', 'body-bold-italic', 'mono-regular'];
-const fields = ['font', 'darkMode', 'title', 'lang', 'profile', 'appearance', 'fontScale', 'toc', 'tocDepth',
+const fields = ['font', 'darkMode', 'title', 'lang', 'profile', 'appearance', 'customCss', 'fontScale', 'toc', 'tocDepth',
   'author', 'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'pdfImages', 'fontAssets',
   'typography', 'optimalPagination', 'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt',
   'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'page', 'running'];
@@ -67,6 +67,11 @@ function capture(markdown, runtime, input) {
     throw Object.assign(new TypeError('appearance must be an own data property'), {code: 'INVALID_OPTIONS'});
   }
   const appearance = normalizeAppearance(palette?.value);
+  const css = Object.getOwnPropertyDescriptor(input, 'customCss');
+  if ((css && !Object.hasOwn(css, 'value')) || (!css && 'customCss' in input))
+    throw new TypeError('customCss must be an own data property');
+  const customCss = css?.value;
+  if (customCss !== undefined) textBytes(customCss, MiB, 'customCss');
   const source = String(markdown);
   const sourceLength = textBytes(source, 32 * MiB, 'source');
   const { bindings, wasm } = runtime;
@@ -76,13 +81,14 @@ function capture(markdown, runtime, input) {
   if (wasmView.length < 8 || ![0, 97, 115, 109, 1, 0, 0, 0].every((byte, i) => wasmView[i] === byte)) {
     throw new TypeError('WASM must contain a version-1 WebAssembly module');
   }
-  const captured = Object.fromEntries(fields.map(key => [key, key === 'profile' ? profile : key === 'appearance' ? appearance : input[key]]));
+  const captured = Object.fromEntries(fields.map(key => [key, key === 'profile' ? profile : key === 'appearance' ? appearance : key === 'customCss' ? customCss : input[key]]));
   const options = {
     font: captured.font ?? 'sans', darkMode: captured.darkMode ?? 'auto',
     title: captured.title, lang: captured.lang, fontScale: captured.fontScale ?? 1,
     toc: captured.toc ?? false, tocDepth: captured.tocDepth,
     author: captured.author, metadataEpochSeconds: captured.metadataEpochSeconds,
     pageNumbers: captured.pageNumbers ?? false, codeLineNumbers: captured.codeLineNumbers ?? false,
+    ...(customCss === undefined ? {} : {customCss}),
     ...(profile === undefined ? {} : {profile}),
     ...(appearance === undefined ? {} : {appearance}),
   };
@@ -192,7 +198,7 @@ export async function renderOfflineWorkspace(markdown, runtime, options = {}) {
     throw Object.assign(new Error('Rebuild the matching WASM package: its interactive controller lacks background preview support'),
       {code: 'UNSUPPORTED_WASM_PACKAGE'});
   }
-  if (prepared.payload.options.profile !== undefined || prepared.payload.options.appearance !== undefined) {
+  if (prepared.payload.options.profile !== undefined || prepared.payload.options.appearance !== undefined || prepared.payload.options.customCss) {
     // This one-shot helper has not rendered the selected native dialect yet.
     // Replace only the verified shell preview, leaving exact source and controls
     // intact. A failed native startup must not leave a different grammar visible.
@@ -211,7 +217,9 @@ export async function renderOfflineWorkspace(markdown, runtime, options = {}) {
       throw Object.assign(new Error('Rebuild the matching WASM package: its interactive shell lacks a verified source preview'),
         {code: 'UNSUPPORTED_WASM_PACKAGE'});
     }
-    const notice = prepared.payload.options.appearance === undefined
+    const notice = prepared.payload.options.customCss
+      ? '<p role="status">Preview pending: the document stylesheet will apply when the engine is ready.</p>'
+      : prepared.payload.options.appearance === undefined
       ? '<p role="status">Preview pending: the selected Markdown dialect will render when the document engine is ready.</p>'
       : '<p role="status">Preview pending: the selected document appearance will render when the document engine is ready.</p>';
     html = html.slice(0, previewStart + previewOpen.length) + notice + html.slice(previewEnd);

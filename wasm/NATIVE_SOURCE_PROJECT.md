@@ -130,8 +130,8 @@ await writeFile('./revised.workspace.html', workspace.bytes);
 options as `exporter.render`, using its normalization and resource admission.
 It is synchronous and returns `bytes`, `sourceLength`, `text()`, `blob()` and
 `filename()`, with MIME `application/json` and format `native-source-project`.
-Unsupported switches, such as custom CSS and raw-HTML passthrough, fail rather
-than silently disappearing from the project. Source-project output is data,
+The project retains the exact `customCss` stylesheet, up to 1 MiB UTF-8, for HTML
+and EPUB publication. Raw-HTML passthrough remains unavailable. Source-project output is data,
 not a new native rendering format or an extension of `FmdOutputFormat`.
 
 An explicit `appearance` preset, including `auto`, is retained as document data.

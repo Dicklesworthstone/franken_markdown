@@ -33,7 +33,6 @@ renderOfflineWorkspace('source',{bindings:'x',wasm:new URL('https://example.inva
 renderOfflineWorkspace('source',runtime,{allowRawHtml:true});
 // @ts-expect-error Workspace captures numeric typography, not coercible presets.
 renderOfflineWorkspace('source',runtime,{fontScale:'large'});
-// @ts-expect-error Unsupported custom CSS must not disappear silently.
 renderOfflineWorkspace('source',runtime,{customCss:'body {}'});
 // @ts-expect-error Only the implemented archival profile can be requested.
 renderOfflineWorkspace('source',runtime,{pdfA:'3b'});

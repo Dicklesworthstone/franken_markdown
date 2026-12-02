@@ -47,8 +47,7 @@ Open `demo/index.html`, expand **Editable workspace to keep offline**, then use
 uses a separate cancellable worker and only the fixed `pkg/franken_markdown.js`
 and `pkg/franken_markdown_bg.wasm` shipped with that demo. It includes current
 source, supported demo settings and already authorized local image bindings;
-it does not grant ambient file access or fetch Markdown image URLs. Custom CSS
-and raw HTML are explicitly refused. See the [demo workflow and limits](./README.md#download-an-editable-offline-workspace).
+it does not grant ambient file access or fetch Markdown image URLs. The workspace retains custom CSS for HTML and EPUB. Preparing it requires raw HTML to be disabled. See the [demo workflow and limits](./README.md#download-an-editable-offline-workspace).
 
 The result has the standard render helpers (`bytes`, `text()`, `blob()`,
 `filename()`), diagnostics, UTF-8 source length, HTML extension and
@@ -248,8 +247,9 @@ Supported options are `profile`, `appearance`, `font`, `darkMode`, numeric `font
 `optimalPagination`, `strictPagination`, `footnoteBacklinks`, `splitFootnotes`,
 `baselineGridPt`, `microtype`, `microtypeProtrusion`, `fitToPages`, `pdfA` and
 `pdfAStrict`. The reusable exporter admits `allowRawHtml: false`; both workspace
-APIs retain the safe Markdown policy. Other options, including custom CSS, are
-rejected. Viewing zoom is distinct from PDF typography.
+APIs retain the safe Markdown policy. Set `customCss` to a replacement HTML and
+EPUB stylesheet of up to 1 MiB in UTF-8. It survives source-project and workspace
+save/reopen, including subsequent edits. PDF and SVG use the native layout engine. Viewing zoom is distinct from PDF typography.
 
 `page` uses the same contract as direct, worker and flow PDF exports: Letter,
 A4, A5, US Legal, Tabloid or explicit width/height in points, portrait/landscape orientation, and

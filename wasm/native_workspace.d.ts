@@ -10,7 +10,7 @@ export interface FmdNativeWorkspaceRuntime {
 }
 
 /** Settings supported by both the saved workspace and its native render backend.
- * Unsupported settings throw, including customCss and raw HTML passthrough.
+ * The saved workspace parses Markdown with raw HTML disabled.
  */
 export interface FmdNativeWorkspaceOptions extends Pick<FmdPdfRenderOptions,
   'font' | 'darkMode' | 'title' | 'author' | 'lang' | 'metadataEpochSeconds' | 'profile' | 'appearance' |
@@ -19,6 +19,8 @@ export interface FmdNativeWorkspaceOptions extends Pick<FmdPdfRenderOptions,
   'microtype' | 'microtypeProtrusion' | 'fitToPages' | 'pdfA' | 'pdfAStrict' | 'running'> {
   /** Numeric uniform scale from 0.5 through 3; view zoom remains independent. */
   fontScale?: number;
+  /** Replacement HTML and EPUB stylesheet, up to 1 MiB in UTF-8. */
+  customCss?: string;
   allowRawHtml?: false;
   /** Paper dimensions, orientation and margins in PDF points. Requires matching
    * page-capable (or baseline-grid) bindings; settings survive saving and reopening.

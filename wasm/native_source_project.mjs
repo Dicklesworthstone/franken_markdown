@@ -7,7 +7,7 @@ export function createNativeSourceProjectCodec(overrides = {}) {
     totalAssetBytes: 128 * MiB, imageCount: 4096, destinationBytes: 8192,
     totalDestinationBytes: 65536, outputBytes: 256 * MiB};
   const slots = ['body-regular', 'body-bold', 'body-italic', 'body-bold-italic', 'mono-regular'];
-  const settingKeys = ['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance',
+  const settingKeys = ['font', 'darkMode', 'fontScale', 'title', 'author', 'lang', 'profile', 'appearance', 'customCss',
     'metadataEpochSeconds', 'pageNumbers', 'codeLineNumbers', 'toc', 'tocDepth', 'pageGeometry',
     'typography', 'optimalPagination', 'strictPagination', 'footnoteBacklinks', 'splitFootnotes', 'baselineGridPt',
     'microtype', 'microtypeProtrusion', 'fitToPages', 'pdfA', 'pdfAStrict', 'running'];
@@ -114,7 +114,7 @@ export function createNativeSourceProjectCodec(overrides = {}) {
     if (!Number.isFinite(value.fontScale) || value.fontScale < 0.5 || value.fontScale > 3) invalid('fontScale must be 0.5..3');
     for (const key of ['pageNumbers', 'codeLineNumbers', 'toc'])
       if (typeof value[key] !== 'boolean') invalid(key + ' must be boolean');
-    for (const [key, maximum] of [['title', 65536], ['author', 65536], ['lang', 1024]])
+    for (const [key, maximum] of [['title', 65536], ['author', 65536], ['lang', 1024], ['customCss', MiB]])
       if (value[key] !== undefined) textSize(value[key], maximum, key);
     if (value.metadataEpochSeconds !== undefined && (!Number.isSafeInteger(value.metadataEpochSeconds) || value.metadataEpochSeconds < 0)) invalid('Invalid explicit metadata epoch');
     if (value.tocDepth !== undefined && (!Number.isInteger(value.tocDepth) || value.tocDepth < 1 || value.tocDepth > 6)) invalid('tocDepth must be 1..6');

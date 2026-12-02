@@ -345,7 +345,7 @@ test('invalid options, duplicates, malformed strings and binary inputs fail befo
     [{font:'unknown'},/font/], [{darkMode:'dark'},/darkMode/], [{fontScale:NaN},/fontScale/],
     [{fontScale:4},/fontScale/], [{toc:'yes'},/boolean/], [{tocDepth:7},/tocDepth/],
     [{metadataEpochSeconds:-1},/metadata/], [{title:'\ud800'},/surrogate/],
-    [{allowRawHtml:true},/Unsupported/], [{customCss:'body{}'},/Unsupported/],
+    [{allowRawHtml:true},/Unsupported/], [{customCss:'雪'.repeat(350000)},/UTF-8 limit/],
     [{pdfImages:[{destination:'x',bytes:Uint8Array.of(1)},{destination:' x ',bytes:Uint8Array.of(2)}]},/unique/],
     [{pdfImages:[{destination:'a\n.png',bytes:Uint8Array.of(1)}]},/control/],
     [{fontAssets:[{slot:'bad',bytes:Uint8Array.of(1)}]},/slot/],
@@ -419,4 +419,16 @@ test('one-shot paper and running options use their shared admission before initi
   const f=pdfBindings(null);delete f.bindings.renderPdfConfiguredRunning;
   createNativeWorkspaceRenderer(f.bindings,p).pdf('Source');
   assert.equal(f.calls[0].name,'renderPdfConfiguredMulti');assert.equal(f.calls[0].args.length,27);
+});
+
+test('one-shot workspaces capture their stylesheet before initialization and isolate it from the editor shell', async () => {
+  reset();
+  const css = '/* Café */\r\nmain{color:teal}';
+  const options = {customCss: css};
+  const output = renderOfflineWorkspace('Text', runtime(), options);
+  options.customCss = 'p{color:red}';
+  const workspace = await output;
+  assert.equal(payload(workspace).options.customCss, css);
+  assert.deepEqual(state.calls.find(call => call.kind === 'render').options, {title: undefined, lang: undefined});
+  assert.match(workspace.text(), /Preview pending: the document stylesheet/);
 });

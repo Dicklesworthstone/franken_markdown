@@ -52,8 +52,7 @@ function input(source, options) {
   if (captured.page !== undefined) captured.page = normalizePdfPage(captured.page);
   if (captured.customCss !== undefined) {
     text(captured.customCss, 1024 * 1024, "Custom CSS");
-    if (captured.customCss.trim()) fail("UNSUPPORTED_WORKSPACE_SETTINGS", "Editable workspaces cannot preserve custom CSS. Clear Custom CSS before preparing the workspace.");
-    delete captured.customCss;
+    if (!captured.customCss.trim()) delete captured.customCss;
   }
   if (captured.allowRawHtml !== undefined && captured.allowRawHtml !== false)
     fail("UNSUPPORTED_WORKSPACE_SETTINGS", "Editable workspaces require safe Markdown. Turn off Allow raw HTML before preparing the workspace.");

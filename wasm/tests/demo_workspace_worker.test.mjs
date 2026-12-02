@@ -100,7 +100,7 @@ test("active cancellation terminates a physical worker waiting for runtime and c
 });
 
 for (const [name, source, options, code] of [
-  ["custom CSS", "Source", { customCss: "body{color:red}" }, "UNSUPPORTED_WORKSPACE_SETTINGS"],
+  ["oversized custom CSS", "Source", { customCss: "雪".repeat(350000) }, "WORKSPACE_INPUT_LIMIT"],
   ["raw HTML trust", "Source", { allowRawHtml: true }, "UNSUPPORTED_WORKSPACE_SETTINGS"],
   ["invalid appearance", "Source", { appearance: "sepia" }, "INVALID_OPTIONS"],
   ["invalid paper geometry", "Source", { page: { size: "a4", margins: 300 } }, "INVALID_OPTIONS"],
@@ -158,7 +158,7 @@ test("server validates request methods and data before loading executable runtim
   endpoint.postMessage = message => messages.push(message);
   const close = installDemoWorkspaceWorker(endpoint, () => { loaded++; });
   for (const [id, method, args] of [[1, "fetch", ["https://example.invalid/"]],
-    [2, "prepare-workspace", ["Source", { customCss: "p{}" }, 1000]],
+    [2, "prepare-workspace", ["Source", { customCss: false }, 1000]],
     [3, "prepare-workspace", ["Source", { page: { margins: 400 } }, 1000]]]) {
     const event = new Event("message"); Object.defineProperty(event, "data", { value: { protocol: WORKER_PROTOCOL, id, method, args } });
     endpoint.dispatchEvent(event); await new Promise(resolve => setImmediate(resolve));
@@ -248,4 +248,15 @@ test("an exporter that drops the requested palette cannot publish a workspace", 
   const f = fixture(t); // This exporter acknowledges no explicit appearance.
   await assert.rejects(f.client.prepare("Colors", { appearance: "light" }), { code: "UNSUPPORTED_WASM_PACKAGE" });
   assert.equal(f.calls.length, 1);
+});
+
+test("physical workspace worker retains an author's stylesheet and preserves omitted defaults", async t => {
+  const f = threaded(t);
+  const css = "/* 雪 */\r\nbody { color: teal; }\n";
+  const options = { customCss: css };
+  const pending = f.client.prepare("Source", options);
+  options.customCss = "p{color:red}";
+  assert.equal(jsonBlock((await pending).text(), "fmd-native-runtime").options.customCss, css);
+  const ordinary = await f.client.prepare("Next", { customCss: "  " });
+  assert.equal(Object.hasOwn(jsonBlock(ordinary.text(), "fmd-native-runtime").options, "customCss"), false);
 });

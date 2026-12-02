@@ -315,3 +315,21 @@ test('boot engine gates capabilities and cancels stale EPUB/SVG results before p
   await delay(0); complete({format: 'svg', diagnostics: []});
   assert.equal((await successful).format, 'svg'); assert.equal(starts, 3);
 });
+
+test('saved edits carry the author stylesheet through HTML and EPUB without changing PDF or SVG', async t => {
+  const payload = state(), bindings = fixtureBindings();
+  const original = '/* Café */\r\n@media (prefers-color-scheme: dark){p{color:white}}';
+  payload.options.customCss = original;
+  const renderer = createNativeWorkspaceRenderer(bindings, payload);
+  renderer.stageSettings({title: 'Edited'}).commit();
+  const reopened = JSON.parse(JSON.stringify(payload));
+  assert.equal(reopened.options.customCss, original);
+  const {api} = client(t, reopened);
+  for (const format of ['html', 'epub', 'pdf', 'svg']) {
+    const result = await api.exportDocument(format, '# Edited', reopened);
+    const args = resultArgs(result);
+    if (format === 'html') assert.equal(args[4], original);
+    else if (format === 'epub') assert.equal(args[6], original);
+    else assert.equal(args.includes(original), false, format);
+  }
+});

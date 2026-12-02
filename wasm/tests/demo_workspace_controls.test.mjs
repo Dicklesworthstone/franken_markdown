@@ -177,13 +177,13 @@ for (const boundary of ["result conversion", "URL creation", "worker release"]) 
   assert.doesNotMatch(f.els["workspace-status"].textContent, /workspace ready/);
 });
 
-for (const [id, value, expected] of [["custom-css", "p{color:red}", /Clear Custom CSS/], ["allow-html", true, /Turn off Allow raw HTML/]])
+for (const [id, value, expected, code] of [["custom-css", "雪".repeat(350000), /Custom CSS exceeds/, "WORKSPACE_INPUT_LIMIT"], ["allow-html", true, /Turn off Allow raw HTML/, "UNSUPPORTED_WORKSPACE_SETTINGS"]])
   test(`unsupported ${id} settings remain visible and cannot be silently dropped`, async t => {
     let starts = 0;
     const f = fixture(t, { workspaceFactory: () => createDemoWorkspaceWorker({ workerFactory: () => { starts++; throw new Error("Must not start"); } }) });
     f.input(id, value);
     assert.equal(await f.controller.prepareWorkspace(), false); assert.equal(starts, 0);
-    assert.match(f.els["workspace-status"].textContent, /UNSUPPORTED_WORKSPACE_SETTINGS/);
+    assert(f.els["workspace-status"].textContent.includes(code));
     assert.match(f.els["workspace-status"].textContent, expected);
     assert.equal(id === "allow-html" ? f.els[id].checked : f.els[id].value, value);
     assert.equal(f.urls.length, 0);

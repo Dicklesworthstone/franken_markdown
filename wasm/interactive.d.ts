@@ -12,8 +12,7 @@ export interface FmdOfflineRuntime {
 }
 
 /** Settings captured before initialization and retained across saved generations.
- * Other render options are rejected, not silently discarded. Raw HTML and custom
- * CSS are not enabled in this offline, safe-parsed workspace API.
+ * Other render options are rejected, not silently discarded. The saved workspace parses Markdown with raw HTML disabled.
  */
 export interface FmdOfflineWorkspaceOptions extends Pick<FmdPdfRenderOptions,
   'font' | 'darkMode' | 'title' | 'lang' | 'toc' | 'tocDepth' | 'author' | 'profile' | 'appearance' |
@@ -22,6 +21,8 @@ export interface FmdOfflineWorkspaceOptions extends Pick<FmdPdfRenderOptions,
   'microtype' | 'microtypeProtrusion' | 'fitToPages' | 'pdfA' | 'pdfAStrict' | 'page' | 'running'> {
   /** Numeric 0.5..3 (default 1). View zoom is separate from PDF typography. */
   fontScale?: number;
+  /** Replacement HTML and EPUB stylesheet, up to 1 MiB in UTF-8. */
+  customCss?: string;
 }
 
 /** Embed a native editable runtime into one offline HTML document. Requires a

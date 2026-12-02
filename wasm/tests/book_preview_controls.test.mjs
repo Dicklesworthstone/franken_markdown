@@ -279,6 +279,25 @@ test("messages from other origins, windows, old channels and external links cann
   assert.equal(h.el["preview-frame"].srcdoc, before);
   assert.match(h.el["preview-status"].textContent, /No navigation/);
 });
+test("query-bearing chapter links navigate the captured book without opening their query", async (t) => {
+  const h = setup(t, { external: true });
+  await built(h);
+  const original = structuredClone(h.files);
+  h.message({ kind: "link", href: "two.html?next=https://example.org/other.html#two" });
+  assert.equal(h.el["preview-pages"].value, "1");
+  assert.match(h.el["preview-frame"].srcdoc, /,"two"\);<\/script>/);
+  assert.equal(h.el["preview-frame"].srcdoc.includes("example.org"), false);
+  assert.equal(h.el["preview-external"].hidden, true);
+  h.message({ kind: "link", href: "?mode=read#two%3Fdetails" });
+  assert.equal(h.el["preview-pages"].value, "1");
+  assert.match(h.el["preview-frame"].srcdoc, /,"two\?details"\);<\/script>/);
+  h.message({ kind: "link", href: "index.html?mode=read#one" });
+  assert.equal(h.el["preview-pages"].value, "0");
+  assert.match(h.el["preview-frame"].srcdoc, /,"one"\);<\/script>/);
+  assert.equal(h.jobs.length, 1);
+  assert.equal(h.opened.length, 0);
+  assert.deepEqual(h.files, original);
+});
 test("edits clear existing content immediately and stale worker completions cannot replace newer previews", async (t) => {
   const h = setup(t);
   await built(h);

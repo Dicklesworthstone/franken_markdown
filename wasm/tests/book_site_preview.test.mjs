@@ -11,6 +11,7 @@ import {
   renderBookSessionChapterPreview,
   resolveBookPreviewLink,
 } from "../book_site_preview.mjs";
+import { resolveBookPreviewLink as resolveAppleBookPreviewLink } from "../../ios/Renderer/book_site_preview.mjs";
 
 const encode = (value) => new TextEncoder().encode(value);
 function checksum(bytes) {
@@ -294,7 +295,6 @@ test("navigation uses only engine-attested flat pages and decoded fragments", as
     "../end.html",
     "././end.html",
     "%65nd.html",
-    "end.html?x",
     "end.html#%00",
     "end.html#%zz",
     "missing.html",
@@ -303,6 +303,60 @@ test("navigation uses only engine-attested flat pages and decoded fragments", as
     assert.equal(resolveBookPreviewLink(preview, chapter.page, href), null, href);
   }
 });
+
+for (const [host, resolve] of [
+  ["WASM", resolveBookPreviewLink],
+  ["Apple bundle", resolveAppleBookPreviewLink],
+]) {
+  test(`${host}: query-bearing chapter links use only the attested page and fragment`, async () => {
+    const preview = await decodeBookSiteArchive(archive(entries()));
+    for (const [href, path, fragment] of [
+      ["end.html?mode=read#end", other.page, "end"],
+      ["./end.html?mode=read#%E4%B8%AD", other.page, "中"],
+      ["end.html?x", other.page, ""],
+      ["end.html?", other.page, ""],
+      ["?mode=read#start", chapter.page, "start"],
+      ["?mode=read", chapter.page, ""],
+      ["index.html?mode=read#start", chapter.page, "start"],
+      ["./index.html?mode=read", chapter.page, ""],
+      ["end.html?next=https://example.org/missing.html#end", other.page, "end"],
+      ["end.html?opaque=%zz%00%2f%3f#end", other.page, "end"],
+      ["end.html?one?two#end?literal", other.page, "end?literal"],
+      ["end.html#end?literal", other.page, "end?literal"],
+      ["end.html?mode=read#end%3Fencoded", other.page, "end?encoded"],
+    ]) {
+      assert.deepEqual(resolve(preview, chapter.page, href), { path, fragment }, href);
+    }
+    assert.deepEqual(resolve(preview, other.page, "?mode=read#end"), {
+      path: other.page, fragment: "end",
+    });
+    assert.deepEqual(resolve(preview, other.page, "index.html?mode=read"), {
+      path: chapter.page, fragment: "",
+    });
+    for (const href of [
+      "https://example.org/end.html?mode=read#end",
+      "//example.org/end.html?mode=read#end",
+      "javascript:alert(1)?end.html",
+      "data:text/html,end.html?mode=read",
+      "../end.html?mode=read#end",
+      "././end.html?mode=read#end",
+      "%65nd.html?mode=read#end",
+      "end.html%3Fmode=read#end",
+      "end.html%3f?mode=read#end",
+      "missing.html?end.html#end",
+      "~fmd-search.html?q=end",
+      "end.html?mode=read#%zz",
+      "end.html?mode=read#%00",
+      "end.html?mode=read\\x",
+      "end.html?mode=read\n",
+      `end.html?${"q".repeat(8192)}`,
+      `end.html?mode=read#${"x".repeat(4097)}`,
+    ]) {
+      assert.equal(resolve(preview, chapter.page, href), null, href.slice(0, 120));
+    }
+    assert.equal(resolve(preview, "missing.html", "?mode=read#end"), null);
+  });
+}
 
 for (const method of [0, 8])
   test(`method ${method}: current search-enabled sites retain only chapter pages`, async () => {

@@ -287,13 +287,16 @@ export function parseBookPreview(value) {
   return checkedPreview(parsed);
 }
 
-/** Resolve only exact output names supplied by Rust. Never follow external,
- * data, script, parent-directory, query-string or escaped-path destinations.
+/** Resolve only exact output names supplied by Rust. Query text is opaque and
+ * does not change the selected chapter. Never follow external, data, script,
+ * parent-directory or escaped-path destinations.
  */
 export function resolveBookPreviewLink(preview, current, href) {
   if (typeof href !== "string" || href.length > 8192 || /[\x00-\x20\x7f\\]/.test(href)) return null;
   const split = href.indexOf("#"),
-    rawPath = split < 0 ? href : href.slice(0, split);
+    beforeFragment = split < 0 ? href : href.slice(0, split),
+    query = beforeFragment.indexOf("?"),
+    rawPath = query < 0 ? beforeFragment : beforeFragment.slice(0, query);
   const path = rawPath.startsWith("./") ? rawPath.slice(2) : rawPath;
   if (/[/%?:]/.test(path) || path === "." || path === "..") return null;
   const page =

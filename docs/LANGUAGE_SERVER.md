@@ -174,9 +174,9 @@ cannot identify the origin link in a different document.
 
 ## Clickable file, image and web destinations
 
-`textDocument/documentLink` makes explicit Markdown link/image destinations and
-reference-definition URLs clickable, including targets that the editor has not
-opened. The server advertises `documentLinkProvider` with
+`textDocument/documentLink` makes Markdown link/image destinations, reference-definition
+URLs, autolinks and supported HTML URL attributes clickable, including targets
+that the editor has not opened. The server advertises `documentLinkProvider` with
 `resolveProvider: false`; every returned link already carries its absolute
 target URI.
 
@@ -196,9 +196,11 @@ inside lists, quotes, tables and notes. They address the original UTF-16 source
 and exclude an angle destination's surrounding `<` and `>`. Markdown entities
 and escapes remain in the clickable source while the URI uses their decoded
 meaning. Accepted unused or shadowed reference definitions retain their own
-clickable URL. Reference-use labels, bare/angle autolinks and raw HTML attributes
-are outside this provider's scope; code, titles and abandoned link parses never
-acquire clickable ranges. Same-document fragments continue to use the existing
+clickable URL. CommonMark angle autolinks and GFM bare web and email addresses
+select their visible spelling. A bare `www.example.org` opens
+`http://www.example.org`. An email address opens its `mailto:` target.
+Reference-use labels, code, titles and abandoned link parses keep their existing
+text behavior. Same-document fragments continue to use the existing
 heading/footnote go-to-definition provider.
 
 Requests use the current synchronized buffer. A rejected edit returns

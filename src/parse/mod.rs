@@ -69,7 +69,7 @@ pub fn destination_spans_with_profile(
 }
 
 /// Return the source range and decoded URL of each clickable Markdown
-/// destination, reference definition, or supported HTML href/src attribute.
+/// destination, autolink, reference definition, or supported HTML href/src attribute.
 /// Ranges select the URL spelling in this exact source, excluding delimiters.
 /// These locations support navigation. Mutation requires separate ownership
 /// checks because a reference definition may be unused or shared.
@@ -77,7 +77,7 @@ pub fn document_link_targets_with_profile(
     source: &str,
     profile: Option<crate::Profile>,
 ) -> impl Iterator<Item = (Range<usize>, String)> + '_ {
-    resource_destination_spans_with_profile(source, profile)
+    destinations::document_link_spans(source, profile)
         .into_iter()
         .filter_map(move |span| {
             let mut range = span.token.range;
@@ -5711,12 +5711,11 @@ fn parse_inlines_chars_with_refs_profiled(
                     parse_autolink(bytes, i, &mut profiler.inline_work)
                 {
                     if let Some(tracker) = &mut profiler.destinations {
-                        tracker.navigation_reference(&dest, None);
-                        let start = if bytes[i] == '<' { i + 1 } else { i };
-                        let end = if bytes[i] == '<' { next - 1 } else { next };
+                        let token = i + 1..next - 1;
+                        tracker.autolink(bytes, token.clone(), &dest);
                         tracker.reading_token(
                             bytes,
-                            start..end,
+                            token,
                             InlineSourceKind::Text,
                             &label,
                             crate::span::ProvenanceRelation::Literal,
@@ -5893,12 +5892,11 @@ fn parse_inlines_chars_with_refs_profiled(
                 }
                 if let Some((label, dest, next)) = bare_autolink {
                     if let Some(tracker) = &mut profiler.destinations {
-                        tracker.navigation_reference(&dest, None);
-                        let start = if bytes[i] == '<' { i + 1 } else { i };
-                        let end = if bytes[i] == '<' { next - 1 } else { next };
+                        let token = i..next;
+                        tracker.autolink(bytes, token.clone(), &dest);
                         tracker.reading_token(
                             bytes,
-                            start..end,
+                            token,
                             InlineSourceKind::Text,
                             &label,
                             crate::span::ProvenanceRelation::Literal,

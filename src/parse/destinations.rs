@@ -218,7 +218,7 @@ pub(crate) fn destination_spans_with_profile(
     if !source.contains('[') {
         return Vec::new();
     }
-    tracked_destinations(source, false, profile)
+    tracked_destinations(source, DestinationCollection::Markdown, profile)
         .into_iter()
         .filter(|span| span.syntax == DestinationSyntax::Markdown)
         .map(|span| span.token)
@@ -293,19 +293,46 @@ pub(crate) fn resource_destination_spans_with_profile(
     if !source.contains(['[', '<']) {
         return Vec::new();
     }
-    tracked_destinations(source, true, profile)
+    tracked_destinations(source, DestinationCollection::Resources, profile)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DestinationCollection {
+    Markdown,
+    Resources,
+    DocumentLinks,
+}
+
+pub(super) fn document_link_spans(
+    source: &str,
+    profile: Option<crate::Profile>,
+) -> Vec<SourceDestination> {
+    if !source
+        .as_bytes()
+        .iter()
+        .enumerate()
+        .any(|(index, ch)| match ch {
+            b'[' | b'<' | b'@' => true,
+            b':' => inline_http_scheme_before_colon(source.as_bytes(), index),
+            b'.' => inline_www_prefix_before_dot(source.as_bytes(), index),
+            _ => false,
+        })
+    {
+        return Vec::new();
+    }
+    tracked_destinations(source, DestinationCollection::DocumentLinks, profile)
 }
 
 fn tracked_destinations(
     source: &str,
-    html: bool,
+    collection: DestinationCollection,
     profile: Option<crate::Profile>,
 ) -> Vec<SourceDestination> {
     let normalized = normalized::NormalizedSource::new(source);
     let source = normalized.as_str();
     let mut profiler = ParseProfiler::disabled().with_profile(profile);
     let mut tracker = DestinationTracker::new(source);
-    tracker.html = html;
+    tracker.collection = collection;
     profiler.destinations = Some(tracker);
     let _document = parse_document_inner(source, &mut profiler);
     let mut spans = profiler
@@ -555,7 +582,7 @@ pub(super) struct DestinationTracker {
     chars: Vec<CharMap>,
     spans: Vec<SourceDestination>,
     labels: Option<Vec<ReferenceLabelSpan>>,
-    html: bool,
+    collection: DestinationCollection,
     /// Present only for the transclusion code query.
     container_fences: Option<Vec<Range<usize>>>,
     inline_code: Option<Vec<Range<usize>>>,
@@ -576,7 +603,7 @@ impl DestinationTracker {
             chars: Vec::new(),
             spans: Vec::new(),
             labels: None,
-            html: false,
+            collection: DestinationCollection::Markdown,
             container_fences: None,
             inline_code: None,
             directive_lines: Vec::new(),
@@ -871,6 +898,15 @@ impl DestinationTracker {
         if let (Some(index), Some(capture)) = (index, &mut self.reading) {
             capture.consume_delimiter(index, count, opener);
         }
+    }
+
+    // The displayed spelling is also the link label. It can be selected for
+    // navigation, but editing it as an ordinary destination would change text.
+    pub(super) fn autolink(&mut self, chars: &[char], token: Range<usize>, dest: &str) {
+        if self.collection == DestinationCollection::DocumentLinks {
+            self.record(chars, token.clone(), dest);
+        }
+        self.navigation_link(chars, token, dest);
     }
 
     pub(super) fn navigation_link(&mut self, chars: &[char], token: Range<usize>, dest: &str) {
@@ -1365,7 +1401,7 @@ impl DestinationTracker {
     /// Invoked only after the Markdown parser accepts a real HTML node. Code,
     /// escaped tags, titles and failed speculative parses cannot supply URLs.
     pub(super) fn inline_html(&mut self, chars: &[char], start: usize, html: &str) {
-        if !self.html && self.navigation.is_none() {
+        if self.collection == DestinationCollection::Markdown && self.navigation.is_none() {
             return;
         }
         let mut link_index = 0;
@@ -1383,7 +1419,7 @@ impl DestinationTracker {
                 }
                 link_index += 1;
             }
-            if self.html
+            if self.collection != DestinationCollection::Markdown
                 && !self.record_token(
                     chars,
                     begin..end,
@@ -1405,7 +1441,7 @@ impl DestinationTracker {
     }
 
     pub(super) fn block_html(&mut self, html: &str, lines: &[&str]) {
-        if !self.html && self.navigation.is_none() {
+        if self.collection == DestinationCollection::Markdown && self.navigation.is_none() {
             return;
         }
         let mut offset = 0;
@@ -1441,7 +1477,7 @@ impl DestinationTracker {
                 }
                 link_index += 1;
             }
-            if self.html
+            if self.collection != DestinationCollection::Markdown
                 && let Some((range, syntax)) = mapped
             {
                 self.spans.push(SourceDestination {

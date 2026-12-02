@@ -200,18 +200,63 @@ fn actual_parser_tokens_keep_unicode_crlf_nested_and_reference_ranges() {
 }
 
 #[test]
-fn literal_html_code_titles_abandoned_links_and_autolinks_do_not_acquire_ranges() {
+fn code_titles_and_abandoned_links_do_not_acquire_ranges() {
     let source = concat!(
         "`[code](wrong.md)`\n\n```md\n[x](wrong.md)\n```\n\n",
         "<!-- <a href=\"wrong.md\"> -->\n\n`<img src=wrong.md>`\n\n",
         "[bad](unterminated\n\n[bad]: <foo<bar>\n\n",
         "[good](right.md \"[title](wrong.md)\")\n\n",
-        "https://example.test/bare <https://example.test/angle>\n\n",
+        "`https://example.test/bare` ![<https://example.test/angle>](command:skip)\n\n",
         "[bad](javascript:alert(1)) [bad](command:run)\n"
     );
     let result = links(source);
     assert_eq!(result.len(), 1, "{result:?}");
     assert_eq!(pointed_source(source, &result[0]), "right.md");
+}
+
+#[test]
+fn autolinks_select_authored_text_and_use_the_resolved_target_policy() {
+    let source = concat!(
+        "😀 See <file:///manual/guide/Café.md#here> and <a+b@example.test>.\r\n\r\n",
+        "> - WWW.example.test/path, **https://example.test/nonascii/é**.\r\n\r\n",
+        "MAILTO:dev@example.test user@example.test `<file:///ignored>` ",
+        "<command:ignored> <javascript:ignored> xmpp:test@example.org\n",
+    );
+    let result = links(source);
+    let actual: Vec<_> = result
+        .iter()
+        .map(|link| {
+            (
+                pointed_source(source, link),
+                link.get("target").unwrap().as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            (
+                "file:///manual/guide/Café.md#here",
+                "file:///manual/guide/Caf%C3%A9.md#here"
+            ),
+            ("a+b@example.test", "mailto:a+b@example.test"),
+            ("WWW.example.test/path", "http://WWW.example.test/path"),
+            (
+                "https://example.test/nonascii/é",
+                "https://example.test/nonascii/%C3%A9"
+            ),
+            ("MAILTO:dev@example.test", "MAILTO:dev@example.test"),
+            ("user@example.test", "mailto:user@example.test"),
+        ]
+    );
+
+    // Bare forms on their own have no bracket marker to trigger collection.
+    for literal in ["WWW.example.org", "HTTPS://example.org", "dev@example.org"] {
+        let result = links(literal);
+        assert_eq!(result.len(), 1);
+        assert_eq!(pointed_source(literal, &result[0]), literal);
+        assert!(franken_markdown::parse::destination_spans(literal).is_empty());
+    }
 }
 
 #[test]

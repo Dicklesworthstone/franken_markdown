@@ -131,6 +131,53 @@ fn literal_image_and_abandoned_outer_links_cannot_steal_a_real_link_location() {
 }
 
 #[test]
+fn autolinks_in_an_include_select_the_visible_address_at_each_occurrence() {
+    let part = concat!(
+        "😀 `<https://example.org>`\r\n\r\n",
+        "> - <https://example.org> then https://example.org.\r\n",
+        "> - <dev@example.org> and **WWW.example.org**\r\n",
+    );
+    let book = BookRenderer::from_sources(
+        &[input("start.md", "{{#include parts/list.md}}\n")],
+        &[input("parts/list.md", part)],
+    )
+    .unwrap();
+    let report = book.verify_pdf().unwrap();
+    assert_eq!(report.destinations.len(), 4);
+    let mut previous = part.find("> -").unwrap();
+    for (index, literal) in [
+        "https://example.org",
+        "https://example.org",
+        "dev@example.org",
+        "WWW.example.org",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let start = previous + part[previous..].find(literal).unwrap();
+        previous = start + literal.len();
+        let destination = &report.destinations[index];
+        assert_eq!(destination.status, "unchecked");
+        assert_eq!(
+            destination.source.precision,
+            LinkSourcePrecision::Destination
+        );
+        let BookSourceLocation::Mapped(ranges) = &destination.source.source else {
+            panic!("an included autolink must retain its visible source address");
+        };
+        assert_eq!(
+            ranges,
+            &[BookSourceRange {
+                path: "parts/list.md".into(),
+                start,
+                end: previous,
+                kind: BookSourceRangeKind::Exact,
+            }]
+        );
+    }
+}
+
+#[test]
 fn published_note_order_uses_each_note_body_and_ignores_unused_definitions() {
     let source = "# Start\n\nCall[^a]\n\n[^unused]: [hidden](#absent)\n\n[^b]: [second](#absent)\n\n[^a]: [first](#absent) nested[^b]\n";
     let book = BookRenderer::new(&[input("start.md", source)]).unwrap();

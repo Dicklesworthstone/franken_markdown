@@ -1,5 +1,7 @@
 // Bounded native book-index admission. Text and destinations remain data;
 // this module neither parses Markdown nor opens a chapter or external URL.
+import { canonicalBookSourcePaths } from "./book_source_diagnostics.mjs";
+
 export const BOOK_SEARCH_INDEX_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_CHAPTERS = 4096, MAX_ENTRIES = 250000;
 const owned = new WeakSet();
@@ -30,8 +32,10 @@ export function parseBookSearchIndex(bytes, expectedPaths) {
   catch { invalid(); }
   if (!value || value.schema !== "fmd-book-search-index-v1" || !Array.isArray(value.chapters)
       || value.chapters.length < 1 || value.chapters.length > MAX_CHAPTERS) invalid();
-  if (expectedPaths !== undefined && (!Array.isArray(expectedPaths)
-      || expectedPaths.length !== value.chapters.length || expectedPaths.some(path => !sourcePath(path)))) invalid();
+  if (expectedPaths !== undefined) {
+    expectedPaths = canonicalBookSourcePaths(expectedPaths, failure);
+    if (expectedPaths.length !== value.chapters.length) invalid();
+  }
   const paths = new Set(), pages = new Set();
   let count = 0;
   const chapters = value.chapters.map((chapter, i) => {
@@ -65,8 +69,11 @@ export function parseBookSearchIndex(bytes, expectedPaths) {
 // Reuse only this receiver's already-admitted immutable object. Custom adapters
 // may instead provide bytes, which callers decode through the same public gate.
 export function admittedBookSearchIndex(value, expectedPaths) {
-  return owned.has(value) && Array.isArray(expectedPaths)
-    && value.chapters.length === expectedPaths.length
-    && value.chapters.every((chapter, index) => chapter.source === expectedPaths[index])
-    ? value : null;
+  if (!owned.has(value)) return null;
+  try {
+    const paths = canonicalBookSourcePaths(expectedPaths, failure);
+    return value.chapters.length === paths.length
+      && value.chapters.every((chapter, index) => chapter.source === paths[index])
+      ? value : null;
+  } catch { return null; }
 }

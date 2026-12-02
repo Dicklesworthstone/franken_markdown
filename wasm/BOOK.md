@@ -121,7 +121,7 @@ import {
 
 const result = await checkBookSourceDiagnostics(chapters, { includeSources });
 const report = parseBookSourceDiagnosticsReport(result.bytes,
-  chapters.map(chapter => chapter.path)); // canonical book-relative paths
+  chapters.map(chapter => chapter.path)); // captured book-relative paths
 for (const chapter of report.chapters) {
   for (const diagnostic of chapter.diagnostics) {
     console.log(chapter.path, diagnostic.code, diagnostic.start, diagnostic.end);
@@ -136,6 +136,16 @@ the AST and diagnostics together; rejected edits keep both previous versions.
 source-only check with worker cancellation. Image/font bytes and presentation
 properties are not read or transferred. Each complete report is bounded to
 4096 chapters, 4096 diagnostics and 4 MiB; excess reports fail explicitly.
+
+Search, link and parser-diagnostic reports use Rust's canonical chapter names.
+Their readers accept the original captured spellings, including `./guide.md`,
+backslash separators and contained `..` segments, while still requiring every
+reported chapter in its exact reading order. Literal percent escapes and
+Unicode spelling remain significant; paths are never URL-decoded. Duplicate
+aliases, paths escaping the book root and reports for different chapters fail.
+Retained sessions bind these reports to their current source capture. Original
+diagnostic selections resolve canonical source ranges back to the submitted
+editor paths without renaming files or changing source-update identities.
 
 The versioned JSON uses `coordinateSpace: "expanded_chapter"`. Each range is a
 UTF-8 byte range in that chapter's expanded, rebased text. It is not an original

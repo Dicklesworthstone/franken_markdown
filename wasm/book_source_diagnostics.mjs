@@ -13,7 +13,7 @@ function integer(value, maximum) {
   if (!Number.isSafeInteger(value) || value < 0 || value > maximum) throw invalid();
   return value;
 }
-function text(value, maximum) {
+function textBytes(value, maximum) {
   if (typeof value !== "string" || value.length > maximum) throw invalid();
   let bytes = 0;
   for (const scalar of value) {
@@ -22,7 +22,42 @@ function text(value, maximum) {
     bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
     if (bytes > maximum) throw invalid();
   }
+  return bytes;
+}
+
+function text(value, maximum) {
+  textBytes(value, maximum);
   return value;
+}
+
+/** Match Rust's logical source-path identity for captured chapters/includes.
+ * This never decodes URL escapes, accesses files or rewrites the host capture.
+ * Report readers supply their own stable failure code. */
+export function canonicalBookSourcePaths(paths, failure = invalid) {
+  try {
+    const count = Array.isArray(paths) ? paths.length : 0;
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_ITEMS) throw invalid();
+    const result = [], seen = new Set();
+    let sourceBytes = 0;
+    for (let index = 0; index < count; index++) {
+      const value = paths[index];
+      sourceBytes += textBytes(value, MAX_SOURCE_BYTES - sourceBytes);
+      if (!value || /^[\\/]/.test(value) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)
+          || /[\x00-\x1f\x7f-\x9f]/.test(value)) throw invalid();
+      const path = value.replaceAll("\\", "/"), parts = [];
+      if (path.endsWith("/")) throw invalid();
+      for (const part of path.split("/")) {
+        if (part === "..") { if (!parts.length) throw invalid(); parts.pop(); }
+        else if (part && part !== ".") parts.push(part);
+      }
+      const canonical = parts.join("/");
+      text(canonical, 4096);
+      if (!canonical || seen.has(canonical)) throw invalid();
+      seen.add(canonical);
+      result.push(canonical);
+    }
+    return Object.freeze(result);
+  } catch { throw failure(); }
 }
 
 function location(value, budget) {
@@ -91,8 +126,7 @@ export function parseBookSourceDiagnosticsReport(bytes, expectedPaths) {
       || Object.prototype.toString.call(bytes.buffer) !== "[object ArrayBuffer]"
       || !bytes.byteLength || bytes.byteLength > BOOK_SOURCE_DIAGNOSTICS_MAX_BYTES)
     throw invalid();
-  if (expectedPaths !== undefined && (!Array.isArray(expectedPaths)
-      || !expectedPaths.length || expectedPaths.length > MAX_ITEMS)) throw invalid();
+  if (expectedPaths !== undefined) expectedPaths = canonicalBookSourcePaths(expectedPaths);
   let value;
   try {
     value = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
@@ -149,8 +183,8 @@ export function bookDiagnosticSelections(report, files) {
  * Precision remains report metadata: even an exact byte map of an enclosing
  * block never grants authority to replace a guessed destination inside it. */
 export function bookSourceSelections(report, files, field = "diagnostics", failure = invalid) {
-  const known = new Map(files.map(file => [file.path, file]));
-  if (known.size !== files.length) throw failure();
+  const paths = files.length ? canonicalBookSourcePaths(files.map(file => file.path), failure) : [];
+  const known = new Map(files.map((file, index) => [paths[index], file]));
   const groups = new Map(), selections = new Map();
   for (const chapter of report.chapters) {
     for (const finding of chapter[field]) {

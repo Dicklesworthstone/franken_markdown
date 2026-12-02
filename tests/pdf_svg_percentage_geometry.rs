@@ -144,7 +144,6 @@ fn percentage_embedded_images_match_explicit_image_viewports() {
     );
 }
 
-
 #[test]
 fn nested_svg_viewports_match_explicit_meet_none_and_slice_transforms() {
     let children = r#"<a href="https://example.com/nested"><rect x="10" y="20" width="10" height="5" fill="blue"/><text x="10" y="35" font-size="8">Nested</text></a>"#;

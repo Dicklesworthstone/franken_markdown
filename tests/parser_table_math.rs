@@ -363,9 +363,8 @@ fn braced_currency_in_a_formula_keeps_table_columns_and_link_ranges() {
 #[test]
 fn braces_outside_the_formula_cannot_give_a_price_the_following_columns() {
     for first in [r"{Cost $12", r"\{Cost $12", r"$\{cost"] {
-        let source = format!(
-            "Left|Price|Formula|Link\n---|---|---|---\n{first} | $5 | $x|y$ | [go](/ok)\n"
-        );
+        let source =
+            format!("Left|Price|Formula|Link\n---|---|---|---\n{first} | $5 | $x|y$ | [go](/ok)\n");
         let document = assert_table_source(&source);
         assert_eq!(
             table(&document).rows[0],
@@ -382,10 +381,14 @@ fn braces_outside_the_formula_cannot_give_a_price_the_following_columns() {
 
 #[test]
 fn unclosed_braces_do_not_merge_price_cells_with_a_later_formula() {
-    for left in ["$10 {", r"$10 \text{", r"$10 {nested {$3}", r"$10 {escaped \}"] {
-        let source = format!(
-            "Price|Other|Formula|Link\n---|---|---|---\n{left} | $20 | $x$ | [go](/ok)\n"
-        );
+    for left in [
+        "$10 {",
+        r"$10 \text{",
+        r"$10 {nested {$3}",
+        r"$10 {escaped \}",
+    ] {
+        let source =
+            format!("Price|Other|Formula|Link\n---|---|---|---\n{left} | $20 | $x$ | [go](/ok)\n");
         let document = assert_table_source(&source);
         assert_eq!(
             table(&document).rows[0],

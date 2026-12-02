@@ -258,8 +258,8 @@ pub fn render_pdf_configured_appearance(
     authoring_profile: Option<String>,
     appearance: Option<String>,
 ) -> std::result::Result<FmdRenderResult, JsValue> {
-    let appearance = super::super::parse_appearance(appearance.as_deref())
-        .map_err(JsValue::from_str)?;
+    let appearance =
+        super::super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile = super::super::parse_authoring_profile(authoring_profile.as_deref())
         .map_err(JsValue::from_str)?;
     let settings = archival_settings(profile, strict).map_err(JsValue::from_str)?;

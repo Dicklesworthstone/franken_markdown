@@ -46,7 +46,10 @@ fn hover_previews_track_open_targets_and_require_synchronized_source() -> TestRe
         let result = reply(id)?.get("result").ok_or("missing hover result")?;
         assert!(result.get("range").is_none());
         let contents = result.get("contents").ok_or("missing hover contents")?;
-        assert_eq!(contents.get("kind").and_then(Json::as_str), Some("plaintext"));
+        assert_eq!(
+            contents.get("kind").and_then(Json::as_str),
+            Some("plaintext")
+        );
         let value = contents
             .get("value")
             .and_then(Json::as_str)
@@ -76,8 +79,14 @@ fn hover_negotiates_plaintext_markdown_legacy_and_unsupported_clients() -> TestR
     );
     for (hover_capability, expected) in [
         (r###"{"contentFormat":["markdown"]}"###, "markdown"),
-        (r###"{"contentFormat":["markdown","plaintext"]}"###, "markdown"),
-        (r###"{"contentFormat":["plaintext","markdown"]}"###, "plaintext"),
+        (
+            r###"{"contentFormat":["markdown","plaintext"]}"###,
+            "markdown",
+        ),
+        (
+            r###"{"contentFormat":["plaintext","markdown"]}"###,
+            "plaintext",
+        ),
         ("{}", "legacy"),
         (r###"{"contentFormat":[]}"###, "disabled"),
         (r###"{"contentFormat":["future-format"]}"###, "disabled"),
@@ -107,12 +116,16 @@ fn hover_negotiates_plaintext_markdown_legacy_and_unsupported_clients() -> TestR
                 .and_then(Json::as_bool),
             Some(expected != "disabled")
         );
-        let result = reply(2)?.get("result").ok_or("missing negotiated hover result")?;
+        let result = reply(2)?
+            .get("result")
+            .ok_or("missing negotiated hover result")?;
         if expected == "disabled" {
             assert_eq!(result, &Json::Null);
             continue;
         }
-        let contents = result.get("contents").ok_or("missing negotiated contents")?;
+        let contents = result
+            .get("contents")
+            .ok_or("missing negotiated contents")?;
         let value = contents
             .get("value")
             .and_then(Json::as_str)
@@ -120,7 +133,10 @@ fn hover_negotiates_plaintext_markdown_legacy_and_unsupported_clients() -> TestR
         assert!(value.contains("<img src=\"https://example.test/private\">"));
         assert!(value.contains("[Run](command:danger)"));
         if expected == "legacy" {
-            assert_eq!(contents.get("language").and_then(Json::as_str), Some("markdown"));
+            assert_eq!(
+                contents.get("language").and_then(Json::as_str),
+                Some("markdown")
+            );
             assert!(contents.get("kind").is_none());
         } else {
             assert_eq!(contents.get("kind").and_then(Json::as_str), Some(expected));

@@ -73,7 +73,10 @@ fn real_document_links_open_unopened_targets_and_follow_buffer_synchronization()
     ] {
         let result = array(reply(id)?.get("result").ok_or("missing refreshed links")?);
         assert_eq!(result.len(), 1);
-        assert_eq!(result[0].get("target").and_then(Json::as_str), Some(expected));
+        assert_eq!(
+            result[0].get("target").and_then(Json::as_str),
+            Some(expected)
+        );
     }
     for (id, code) in [(4, -32801.0), (6, -32602.0)] {
         assert!(reply(id)?.get("result").is_none());

@@ -80,7 +80,8 @@ fn external_bookmarks_have_named_targets_without_any_authored_links() {
 
 #[test]
 fn compatibility_names_preserve_link_wrapped_headings() {
-    let doc = parse_markdown("<div><a href=\"https://example.test/\">\n\n# `read_value`\n\n</a></div>\n");
+    let doc =
+        parse_markdown("<div><a href=\"https://example.test/\">\n\n# `read_value`\n\n</a></div>\n");
     let html = render_html_document(&doc, &html_options()).unwrap();
     assert!(html.contains("<a href=\"https://example.test/\">"));
     assert!(html.contains("<h1 id=\"read-value\"><code>read_value</code></h1>"));

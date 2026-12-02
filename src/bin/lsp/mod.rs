@@ -363,12 +363,7 @@ impl Server {
                 return Ok(Json::Null);
             }
             let definition = self.navigate("textDocument/definition", params)?;
-            return hover::request(
-                self.parser,
-                &self.documents,
-                &definition,
-                self.hover_format,
-            );
+            return hover::request(self.parser, &self.documents, &definition, self.hover_format);
         }
         if method == "textDocument/documentLink" {
             return document_links::request(self.parser, uri, &buffer.text);

@@ -350,7 +350,9 @@ fn inline_navigation_completions_references_and_heading_edits_share_the_profile(
         ])?;
         if commonmark {
             assert_eq!(
-                result(&replies, 9).get("placeholder").and_then(Json::as_str),
+                result(&replies, 9)
+                    .get("placeholder")
+                    .and_then(Json::as_str),
                 Some("Target")
             );
             assert_eq!(result(&replies, 10), result(&replies, 7));

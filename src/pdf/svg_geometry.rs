@@ -112,13 +112,14 @@ pub(super) fn nested_transform(
 ) -> Option<SvgTransform> {
     let x = attribute(attrs, "x", Some(parent)).unwrap_or(0.0);
     let y = attribute(attrs, "y", Some(parent)).unwrap_or(0.0);
-    let placed = transform
-        .concat(SvgTransform::translate(x, y))
-        .concat(svg_view_box_to_viewport_transform(
-            geometry.view_box,
-            geometry.viewport,
-            geometry.preserve_aspect,
-        ));
+    let placed =
+        transform
+            .concat(SvgTransform::translate(x, y))
+            .concat(svg_view_box_to_viewport_transform(
+                geometry.view_box,
+                geometry.viewport,
+                geometry.preserve_aspect,
+            ));
     [placed.a, placed.b, placed.c, placed.d, placed.e, placed.f]
         .into_iter()
         .all(f32::is_finite)
@@ -408,14 +409,14 @@ mod tests {
                 r#"x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40" preserveAspectRatio="{aspect}""#
             ));
             let geometry = nested_geometry(&attrs, parent).unwrap();
-            let placed = nested_transform(&attrs, parent, geometry, SvgTransform::IDENTITY).unwrap();
+            let placed =
+                nested_transform(&attrs, parent, geometry, SvgTransform::IDENTITY).unwrap();
             assert_eq!((placed.a, placed.d, placed.e, placed.f), expected);
             assert_eq!((placed.b, placed.c), (0.0, 0.0));
         }
 
-        let attrs = parse_svg_attrs(
-            r#"x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40""#,
-        );
+        let attrs =
+            parse_svg_attrs(r#"x="25%" y="10%" width="50%" height="25%" viewBox="10 20 80 40""#);
         let geometry = nested_geometry(&attrs, parent).unwrap();
         let outer = SvgTransform::translate(7.0, 11.0).concat(SvgTransform::scale(2.0, 2.0));
         let placed = nested_transform(&attrs, parent, geometry, outer).unwrap();

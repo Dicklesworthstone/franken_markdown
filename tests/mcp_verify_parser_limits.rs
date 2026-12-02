@@ -67,11 +67,8 @@ fn codes(report: &Json) -> Vec<&str> {
 fn assert_digest(response: &Json) {
     let report = report(response);
     let digest = report.get("digest").and_then(Json::as_str).unwrap();
-    let body = content(response).replacen(
-        &format!("\"digest\":\"{digest}\""),
-        "\"digest\":\"\"",
-        1,
-    );
+    let body =
+        content(response).replacen(&format!("\"digest\":\"{digest}\""), "\"digest\":\"\"", 1);
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in body.bytes() {
         hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
@@ -95,11 +92,9 @@ fn work_fallback_reports_each_original_utf8_crlf_range_and_keeps_layout() {
     let occurrences: Vec<_> = source.match_indices(&hostile).collect();
     assert_eq!(occurrences.len(), 2);
     assert_eq!(parsed.diagnostics.len(), occurrences.len());
-    let baseline = franken_markdown::verify::verify_pdf_result(
-        &parsed.to_document(),
-        &PdfOptions::default(),
-    )
-    .unwrap();
+    let baseline =
+        franken_markdown::verify::verify_pdf_result(&parsed.to_document(), &PdfOptions::default())
+            .unwrap();
     let baseline_json = parse_json(&franken_markdown::verify::to_json(&baseline)).unwrap();
     let response = call(&source, None, false);
     let actual = report(&response);
@@ -211,7 +206,10 @@ fn diagnostics_follow_the_selected_authoring_grammar() {
                 },
             )
             .unwrap();
-            assert_eq!(content(&response), franken_markdown::verify::to_json(&expected));
+            assert_eq!(
+                content(&response),
+                franken_markdown::verify::to_json(&expected)
+            );
         }
         assert_digest(&response);
     }
@@ -233,7 +231,10 @@ fn ordinary_and_literal_code_controls_keep_the_existing_report_and_digest() {
         )
         .unwrap();
         let response = call(&source, None, false);
-        assert_eq!(content(&response), franken_markdown::verify::to_json(&expected));
+        assert_eq!(
+            content(&response),
+            franken_markdown::verify::to_json(&expected)
+        );
         assert_digest(&response);
     }
 }
@@ -293,7 +294,10 @@ fn stdio_preserves_parser_findings_without_leaking_them_to_the_next_request() {
         );
         let result = responses[index].get("result").unwrap();
         assert_eq!(content(result), content(&call(source, None, false)));
-        assert_eq!(codes(&report(result)).contains(&"inline_work_limit"), index == 0);
+        assert_eq!(
+            codes(&report(result)).contains(&"inline_work_limit"),
+            index == 0
+        );
         assert_digest(result);
     }
 }

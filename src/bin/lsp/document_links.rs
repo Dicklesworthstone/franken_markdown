@@ -194,10 +194,7 @@ pub(super) fn request(parser: Parser, uri: &str, source: &str) -> Result<Json, F
         let link = object([
             (
                 "range",
-                object([
-                    ("start", position(start)),
-                    ("end", position(end)),
-                ]),
+                object([("start", position(start)), ("end", position(end))]),
             ),
             ("target", string(&target)),
         ]);

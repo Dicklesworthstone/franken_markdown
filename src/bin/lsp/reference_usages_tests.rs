@@ -26,11 +26,7 @@ fn params(source: &str, offset: usize, declarations: bool) -> Json {
     ])
 }
 
-fn call(
-    method: &str,
-    marked: &str,
-    declarations: bool,
-) -> Result<(String, Option<Json>), Failure> {
+fn call(method: &str, marked: &str, declarations: bool) -> Result<(String, Option<Json>), Failure> {
     let offset = marked.find('¦').ok_or((-32602, "missing caret"))?;
     let source = marked.replace('¦', "");
     let result = request(
@@ -76,8 +72,7 @@ fn selections(source: &str, result: &[Json]) -> Result<Vec<Range<usize>>, &'stat
 
 #[test]
 fn every_reference_form_and_image_has_its_own_exact_read_highlight() -> TestResult {
-    let marked =
-        "[shown][r¦ef] [ref][] [ref] ![alt][ref] ![ref][] ![ref]\n\n[ref]: /asset\n";
+    let marked = "[shown][r¦ef] [ref][] [ref] ![alt][ref] ![ref][] ![ref]\n\n[ref]: /asset\n";
     let (source, all) = found(REFERENCES, marked, true)?;
     let expected: Vec<_> = source
         .match_indices("ref")
@@ -97,12 +92,18 @@ fn every_reference_form_and_image_has_its_own_exact_read_highlight() -> TestResu
             .iter()
             .map(|item| item.get("kind").and_then(Json::as_u64))
             .collect::<Vec<_>>(),
-        [Some(2), Some(2), Some(2), Some(2), Some(2), Some(2), Some(3)]
+        [
+            Some(2),
+            Some(2),
+            Some(2),
+            Some(2),
+            Some(2),
+            Some(2),
+            Some(3)
+        ]
     );
     assert!(highlights.iter().all(|item| item.get("uri").is_none()));
-    let definition = marked
-        .replace('¦', "")
-        .replacen("[ref]:", "[r¦ef]:", 1);
+    let definition = marked.replace('¦', "").replacen("[ref]:", "[r¦ef]:", 1);
     let (_, from_definition) = found(REFERENCES, &definition, true)?;
     assert_eq!(from_definition, all);
     Ok(())
@@ -324,10 +325,7 @@ fn symbol_result_and_uri_budgets_fail_whole_queries_but_not_unowned_positions() 
             -32803
         );
     }
-    let heading = format!(
-        "# Ti¦tle\n\n{}",
-        "[ref]: /url\n".repeat(MAX_SYMBOLS + 1)
-    );
+    let heading = format!("# Ti¦tle\n\n{}", "[ref]: /url\n".repeat(MAX_SYMBOLS + 1));
     assert!(
         call(REFERENCES, &heading, true)
             .map_err(|(_, reason)| reason)?
@@ -338,16 +336,28 @@ fn symbol_result_and_uri_budgets_fail_whole_queries_but_not_unowned_positions() 
     let uri = format!("file:///{}", "a".repeat(4096));
     let params = params(&source, 2, false);
     assert_eq!(
-        request(Parser::default(), REFERENCES, &params, &uri, &buffer(&source))
-            .err()
-            .ok_or("expected URI budget refusal")?
-            .0,
+        request(
+            Parser::default(),
+            REFERENCES,
+            &params,
+            &uri,
+            &buffer(&source)
+        )
+        .err()
+        .ok_or("expected URI budget refusal")?
+        .0,
         -32803
     );
     assert!(
-        request(Parser::default(), HIGHLIGHTS, &params, &uri, &buffer(&source))
-            .map_err(|(_, reason)| reason)?
-            .is_some()
+        request(
+            Parser::default(),
+            HIGHLIGHTS,
+            &params,
+            &uri,
+            &buffer(&source)
+        )
+        .map_err(|(_, reason)| reason)?
+        .is_some()
     );
     Ok(())
 }

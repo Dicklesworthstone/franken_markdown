@@ -162,8 +162,8 @@ pub fn verify_pdf_configured_appearance(
     authoring_profile: Option<String>,
     appearance: Option<String>,
 ) -> Result<String, JsValue> {
-    let appearance = super::super::parse_appearance(appearance.as_deref())
-        .map_err(JsValue::from_str)?;
+    let appearance =
+        super::super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let profile = super::super::parse_authoring_profile(authoring_profile.as_deref())
         .map_err(JsValue::from_str)?;
     let grid = super::grid::admit_grid(baseline_grid_pt.unwrap_or(0.0), fit_to_pages)

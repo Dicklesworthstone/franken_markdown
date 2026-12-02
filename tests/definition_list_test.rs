@@ -163,7 +163,9 @@ fn a_glossary_after_a_setext_heading_keeps_its_heading_and_anchor() {
         );
         let html =
             franken_markdown::html::render_fragment(&document.blocks, &HtmlOptions::default());
-        assert!(html.contains(&format!("<h{level} id=\"api-guide\">API <em>Guide</em></h{level}>")));
+        assert!(html.contains(&format!(
+            "<h{level} id=\"api-guide\">API <em>Guide</em></h{level}>"
+        )));
         assert!(html.contains("<a href=\"#api-guide\">Jump</a>"));
     }
 }

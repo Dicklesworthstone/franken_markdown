@@ -8064,10 +8064,8 @@ fn parse_svg_rect(
     }
     let (rx, ry) = parse_svg_rect_radius(attrs, css_rules, css_vars, ancestors);
     Some(SvgRect {
-        x: svg_geometry::attribute(attrs, "x", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        y: svg_geometry::attribute(attrs, "y", inherited.geometry_viewport)
-            .unwrap_or(0.0),
+        x: svg_geometry::attribute(attrs, "x", inherited.geometry_viewport).unwrap_or(0.0),
+        y: svg_geometry::attribute(attrs, "y", inherited.geometry_viewport).unwrap_or(0.0),
         w,
         h,
         rx,
@@ -8162,10 +8160,8 @@ fn parse_svg_circle(
 ) -> Option<SvgEllipse> {
     let r = svg_geometry::attribute(attrs, "r", inherited.geometry_viewport)?;
     (r > 0.0).then_some(SvgEllipse {
-        cx: svg_geometry::attribute(attrs, "cx", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        cy: svg_geometry::attribute(attrs, "cy", inherited.geometry_viewport)
-            .unwrap_or(0.0),
+        cx: svg_geometry::attribute(attrs, "cx", inherited.geometry_viewport).unwrap_or(0.0),
+        cy: svg_geometry::attribute(attrs, "cy", inherited.geometry_viewport).unwrap_or(0.0),
         rx: r,
         ry: r,
         style: parse_svg_style_with_ancestors(
@@ -8199,10 +8195,8 @@ fn parse_svg_ellipse(
     let rx = svg_geometry::attribute(attrs, "rx", inherited.geometry_viewport)?;
     let ry = svg_geometry::attribute(attrs, "ry", inherited.geometry_viewport)?;
     (rx > 0.0 && ry > 0.0).then_some(SvgEllipse {
-        cx: svg_geometry::attribute(attrs, "cx", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        cy: svg_geometry::attribute(attrs, "cy", inherited.geometry_viewport)
-            .unwrap_or(0.0),
+        cx: svg_geometry::attribute(attrs, "cx", inherited.geometry_viewport).unwrap_or(0.0),
+        cy: svg_geometry::attribute(attrs, "cy", inherited.geometry_viewport).unwrap_or(0.0),
         rx,
         ry,
         style: parse_svg_style_with_ancestors(
@@ -8237,14 +8231,10 @@ fn parse_svg_line(
     let marker_refs =
         parse_svg_marker_refs_for_element("line", attrs, css_rules, css_vars, markers, ancestors);
     Some(SvgLine {
-        x1: svg_geometry::attribute(attrs, "x1", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        y1: svg_geometry::attribute(attrs, "y1", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        x2: svg_geometry::attribute(attrs, "x2", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        y2: svg_geometry::attribute(attrs, "y2", inherited.geometry_viewport)
-            .unwrap_or(0.0),
+        x1: svg_geometry::attribute(attrs, "x1", inherited.geometry_viewport).unwrap_or(0.0),
+        y1: svg_geometry::attribute(attrs, "y1", inherited.geometry_viewport).unwrap_or(0.0),
+        x2: svg_geometry::attribute(attrs, "x2", inherited.geometry_viewport).unwrap_or(0.0),
+        y2: svg_geometry::attribute(attrs, "y2", inherited.geometry_viewport).unwrap_or(0.0),
         style: parse_svg_style_with_ancestors(
             "line",
             attrs,
@@ -8493,10 +8483,8 @@ fn parse_svg_embedded_image(
         parse_svg_image_asset(&key, &svg)?
     };
     Some(SvgEmbeddedImage {
-        x: svg_geometry::attribute(attrs, "x", inherited.geometry_viewport)
-            .unwrap_or(0.0),
-        y: svg_geometry::attribute(attrs, "y", inherited.geometry_viewport)
-            .unwrap_or(0.0),
+        x: svg_geometry::attribute(attrs, "x", inherited.geometry_viewport).unwrap_or(0.0),
+        y: svg_geometry::attribute(attrs, "y", inherited.geometry_viewport).unwrap_or(0.0),
         w,
         h,
         preserve_aspect: parse_svg_preserve_aspect_ratio(svg_attr(attrs, "preserveaspectratio")),
@@ -9778,7 +9766,9 @@ fn parse_svg_text_position_lists(
 
     SvgTextPositionLists {
         x: svg_attr(attrs, "x")
-            .map(|value| parse_svg_text_position_list(value, font_size, viewport, Horizontal, false))
+            .map(|value| {
+                parse_svg_text_position_list(value, font_size, viewport, Horizontal, false)
+            })
             .unwrap_or_default(),
         y: svg_attr(attrs, "y")
             .map(|value| parse_svg_text_position_list(value, font_size, viewport, Vertical, false))
@@ -13723,10 +13713,8 @@ fn parse_svg_use_base_style(
         filter_shadows,
         ancestors,
     );
-    let x = svg_geometry::attribute(attrs, "x", inherited.geometry_viewport)
-        .unwrap_or(0.0);
-    let y = svg_geometry::attribute(attrs, "y", inherited.geometry_viewport)
-        .unwrap_or(0.0);
+    let x = svg_geometry::attribute(attrs, "x", inherited.geometry_viewport).unwrap_or(0.0);
+    let y = svg_geometry::attribute(attrs, "y", inherited.geometry_viewport).unwrap_or(0.0);
     if x != 0.0 || y != 0.0 {
         style.transform = style.transform.concat(SvgTransform::translate(x, y));
     }

@@ -9,8 +9,7 @@ use std::ops::Range;
 use franken_markdown::parse::ReferenceLabelForm;
 
 use super::{
-    Buffer, Json, LineIndex, MAX_DOCUMENT_BYTES, Parser, Position, number, object, position,
-    string,
+    Buffer, Json, LineIndex, MAX_DOCUMENT_BYTES, Parser, Position, number, object, position, string,
 };
 
 type Failure = (i32, &'static str);
@@ -43,10 +42,7 @@ pub(super) fn request(
     }
     let source = &buffer.text;
     if source.len() > MAX_DOCUMENT_BYTES || uri.len() > 8192 {
-        return Err((
-            -32803,
-            "document exceeds the reference-label search budget",
-        ));
+        return Err((-32803, "document exceeds the reference-label search budget"));
     }
     let requested = Position::parse(params.get("position").ok_or((-32602, "missing position"))?)
         .map_err(|reason| (-32602, reason))?;
@@ -98,10 +94,7 @@ pub(super) fn request(
         if found.len() >= MAX_RESULTS
             || !highlights && uri.len() > MAX_RESULT_URI_BYTES.saturating_sub(uri_bytes)
         {
-            return Err((
-                -32803,
-                "reference-label results exceed the search budget",
-            ));
+            return Err((-32803, "reference-label results exceed the search budget"));
         }
         let location = range(&index, source, location);
         found.push(if highlights {

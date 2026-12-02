@@ -187,15 +187,23 @@ fn real_reference_groups_are_local_normalized_labels_with_exact_read_write_range
     assert_eq!(array(result(&replies, 3)).len(), 5);
     assert_eq!(result(&replies, 3), result(&replies, 5));
     assert_eq!(result(&replies, 2), result(&replies, 6));
-    assert!(array(result(&replies, 3)).iter().all(|item| {
-        item.get("uri").and_then(Json::as_str) == Some(URI)
-    }));
+    assert!(
+        array(result(&replies, 3))
+            .iter()
+            .all(|item| { item.get("uri").and_then(Json::as_str) == Some(URI) })
+    );
     let first = &array(result(&replies, 2))[0];
     assert_eq!(
         first.get("range"),
         Some(&object([
-            ("start", object([("line", number(0)), ("character", number(11))])),
-            ("end", object([("line", number(0)), ("character", number(17))])),
+            (
+                "start",
+                object([("line", number(0)), ("character", number(11))])
+            ),
+            (
+                "end",
+                object([("line", number(0)), ("character", number(17))])
+            ),
         ]))
     );
     let highlights = array(result(&replies, 4));
@@ -207,7 +215,10 @@ fn real_reference_groups_are_local_normalized_labels_with_exact_read_write_range
         [Some(2), Some(2), Some(2), Some(3), Some(3)]
     );
     assert_eq!(
-        highlights.iter().map(|item| item.get("range")).collect::<Vec<_>>(),
+        highlights
+            .iter()
+            .map(|item| item.get("range"))
+            .collect::<Vec<_>>(),
         array(result(&replies, 3))
             .iter()
             .map(|item| item.get("range"))
@@ -242,7 +253,8 @@ fn real_label_search_keeps_heading_reference_and_definition_navigation_intact() 
     let target = result(&replies, 5);
     assert_eq!(target.get("uri").and_then(Json::as_str), Some(URI));
     assert_eq!(
-        target.get("range")
+        target
+            .get("range")
             .and_then(|range| range.get("start"))
             .and_then(|start| start.get("line"))
             .and_then(Json::as_u64),
@@ -264,7 +276,11 @@ fn real_reference_inventory_obeys_the_selected_authoring_grammar() -> TestResult
         let replies = run(vec![
             initialize(profile),
             open(URI, source, 1),
-            request(2, "textDocument/references", refs(definition.clone(), false)),
+            request(
+                2,
+                "textDocument/references",
+                refs(definition.clone(), false),
+            ),
             request(3, "textDocument/documentHighlight", definition),
         ])?;
         assert_eq!(array(result(&replies, 2)).len(), uses, "{profile:?}");
@@ -281,7 +297,8 @@ fn real_reference_inventory_obeys_the_selected_authoring_grammar() -> TestResult
 }
 
 #[test]
-fn real_reference_queries_follow_edits_recovery_close_and_invalid_request_isolation() -> TestResult {
+fn real_reference_queries_follow_edits_recovery_close_and_invalid_request_isolation() -> TestResult
+{
     let initial = "[guide] [guide][]\n\n[guide]: /old\n";
     let changed = "[guide]\n\n[guide]: /new\n";
     let recovered = "![guide]\r\n\r\n[guide]: /new\r\n";

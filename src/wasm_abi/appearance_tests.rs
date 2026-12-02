@@ -204,7 +204,15 @@ fn appearance_admission_is_canonical_and_preserves_omission() {
     for preset in PRESETS {
         assert_eq!(parse_appearance(Some(preset.as_str())), Ok(Some(preset)));
     }
-    for invalid in ["", " ", "Dark", "high_contrast_dark", "dark ", "system", "2b"] {
+    for invalid in [
+        "",
+        " ",
+        "Dark",
+        "high_contrast_dark",
+        "dark ",
+        "system",
+        "2b",
+    ] {
         assert!(parse_appearance(Some(invalid)).is_err(), "{invalid:?}");
     }
 }
@@ -262,11 +270,9 @@ fn appearance_aware_bindings_keep_exact_omitted_output() {
         epub(None).bytes(),
         crate::render_epub(&crate::parse_markdown(SOURCE), &expected.html_options()).unwrap()
     );
-    let report = crate::verify::verify_pdf_result(
-        &crate::parse_markdown(SOURCE),
-        &expected.pdf_options(),
-    )
-    .unwrap();
+    let report =
+        crate::verify::verify_pdf_result(&crate::parse_markdown(SOURCE), &expected.pdf_options())
+            .unwrap();
     assert_eq!(verify(None), crate::verify::to_json(&report));
 }
 

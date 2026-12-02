@@ -42,7 +42,10 @@ fn hover_at(server: &Server, uri: &str, needle: &str) -> Result<Json, Failure> {
 
 fn content(result: &Json) -> &str {
     let contents = result.get("contents").expect("hover contents");
-    assert_eq!(contents.get("kind").and_then(Json::as_str), Some("plaintext"));
+    assert_eq!(
+        contents.get("kind").and_then(Json::as_str),
+        Some("plaintext")
+    );
     assert!(
         result.get("range").is_none(),
         "target ranges are not origin ranges"
@@ -118,7 +121,10 @@ fn nested_targets_keep_their_honest_enclosing_parser_block() {
 fn literal_unresolved_external_and_ambiguous_targets_have_no_hover() {
     for (source, needle) in [
         ("\x60[Read](#topic)\x60\n\n# Topic", "#topic"),
-        ("\x60\x60\x60md\n[Read](#topic)\n\x60\x60\x60\n\n# Topic", "#topic"),
+        (
+            "\x60\x60\x60md\n[Read](#topic)\n\x60\x60\x60\n\n# Topic",
+            "#topic",
+        ),
         ("![Image](#topic)\n\n# Topic", "#topic"),
         ("[Read](#missing)\n\n# Topic", "#missing"),
         ("[Read](missing.md)", "missing.md"),
@@ -214,7 +220,10 @@ fn markdown_only_hover_cannot_activate_authored_fences_html_or_commands() {
     let fence = "\x60".repeat(5);
     assert_eq!(value, format!("{fence}\n{source}\n{fence}"));
     let legacy = Format::Legacy.contents(source.into()).unwrap();
-    assert_eq!(legacy.get("language").and_then(Json::as_str), Some("markdown"));
+    assert_eq!(
+        legacy.get("language").and_then(Json::as_str),
+        Some("markdown")
+    );
     assert_eq!(legacy.get("value").and_then(Json::as_str), Some(source));
     assert!(legacy.get("kind").is_none());
 

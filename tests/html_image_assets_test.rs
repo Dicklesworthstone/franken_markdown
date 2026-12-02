@@ -141,34 +141,25 @@ fn first_binding_controls_buffered_streaming_and_editable_html() {
             .push(PdfImageAsset::new("asset", later.to_vec()));
         let html = render_html(source, &duplicates).unwrap();
         assert_eq!(
-            html.matches(&format!("<img src=\"{expected_source}\"")).count(),
+            html.matches(&format!("<img src=\"{expected_source}\""))
+                .count(),
             4,
             "the first binding must own Markdown, references, table cells and raw images"
         );
         assert_eq!(html, render_html(source, &first_only).unwrap());
 
         let mut streamed = Vec::new();
-        let written = franken_markdown::render_html_document_to_writer(
-            &document,
-            &duplicates,
-            &mut streamed,
-        )
-        .unwrap();
+        let written =
+            franken_markdown::render_html_document_to_writer(&document, &duplicates, &mut streamed)
+                .unwrap();
         assert_eq!(written, html.len());
         assert_eq!(streamed, html.as_bytes());
 
-        let workspace = franken_markdown::interactive::render_interactive_html(
-            &document,
-            source,
-            &duplicates,
-        );
+        let workspace =
+            franken_markdown::interactive::render_interactive_html(&document, source, &duplicates);
         assert_eq!(
             workspace,
-            franken_markdown::interactive::render_interactive_html(
-                &document,
-                source,
-                &first_only,
-            ),
+            franken_markdown::interactive::render_interactive_html(&document, source, &first_only,),
             "saved workspaces must retain the initial render's asset ownership"
         );
         let manifest = if expected_source == "asset" {
@@ -204,21 +195,14 @@ fn rejected_source_data_bindings_stay_rejected_in_streams_workspaces_and_epub() 
             .unwrap();
         assert_eq!(streamed, html.as_bytes());
 
-        let workspace = franken_markdown::interactive::render_interactive_html(
-            &document,
-            &source,
-            &duplicates,
-        );
+        let workspace =
+            franken_markdown::interactive::render_interactive_html(&document, &source, &duplicates);
         assert!(workspace.contains(&format!(
             "id=\"fmd-image-assets\">[[\"{destination}\",null]]</script>"
         )));
         assert_eq!(
             workspace,
-            franken_markdown::interactive::render_interactive_html(
-                &document,
-                &source,
-                &first_only,
-            )
+            franken_markdown::interactive::render_interactive_html(&document, &source, &first_only,)
         );
         assert_eq!(
             franken_markdown::epub::render_epub(&document, &duplicates).unwrap(),

@@ -337,7 +337,9 @@ fn authored_heading_fragments_navigate_the_measured_and_published_document() {
         .reading_json(browser.revision(), browser.layout_revision(), 0, 512)
         .unwrap();
     for (id, alias) in [("a-b-2", "a--b"), ("repeat-2", "repeat-1")] {
-        assert!(page.contains(&format!("\"anchorId\":\"{id}\",\"anchorAlias\":\"{alias}\"")));
+        assert!(page.contains(&format!(
+            "\"anchorId\":\"{id}\",\"anchorAlias\":\"{alias}\""
+        )));
         assert!(page.contains(&format!("\"activeTarget\":\"#{alias}\"")));
     }
     assert!(page.contains("\"anchorId\":\"title-1\""));
@@ -350,7 +352,9 @@ fn tight_flow_output_budget_discards_optional_aliases_and_keeps_exact_headings()
     // Each title and canonical ID fit exactly. The additional aliases do not.
     let source = "# A — B\n\n# C — D";
     let mut engine = ResumableFlowDisplay::try_with_limits(
-        source, 1, 1,
+        source,
+        1,
+        1,
         FlowDisplayLimits {
             max_output_bytes: 20,
             ..FlowDisplayLimits::default()

@@ -470,10 +470,14 @@ pub(super) fn append_fitted_line(
     right: f32,
     cx: &super::LayoutCx<'_>,
 ) {
+    // Match the breaker's 0.5pt hfuzz and verify's overshoot tolerance.
+    // A smaller sliver is measurement noise (joined glyphs run a fraction past
+    // the sum of their pieces). Rewrapping it isolates the last word on its
+    // own line: "llm." / "for" / "and" between two full lines.
     let overfull = line
         .segs
         .last()
-        .is_some_and(|seg| seg.x + seg.width > right + 0.01);
+        .is_some_and(|seg| seg.x + seg.width > right + super::VERIFY_OVERSHOOT_TOLERANCE_PT);
     if !overfull {
         out.push(line);
         return;

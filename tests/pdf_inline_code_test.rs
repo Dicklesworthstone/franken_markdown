@@ -355,3 +355,133 @@ fn unsupported_inline_math_preserves_its_literal_source() {
         )));
     }
 }
+
+#[test]
+fn emergency_stretch_does_not_strand_a_short_word() {
+    // A justified line that is exactly full on both sides of a short word used
+    // to leave that word alone: one past-stretch stub cost less than two
+    // slightly loose lines. Emergency stretch must reflow it.
+    let source = "\
+In parallel, build `PurposeGate` (PAI-012), prepare pre-collection admitted redacted real test \
+sets (PAI-013), build the Phase 1 pre-provider two-reviewer golden-set desk (PAI-120), and \
+build the pre-host generic runner core, production read-only MCP tool server, locked-down \
+harness adapters, host-only `llm.internal` compatibility ingress and versioned \
+`mpdt.runner_attestation.v1` evaluation/routing verifier (PAI-123 to PAI-126 and PAI-129, \
+verified locally with zero live provider calls). Once hosting and provider decisions are \
+signed, ship the D-37 platform-specific runner provisioner and complete live host wiring and \
+no-egress preflight (PAI-019).
+
+Above-shadow policy approval also needs the live producer `mp-lane-m4-iyl.27`. Keep the \
+approved human or deterministic path for insufficient evidence or a suspended route.
+";
+    let runs = painted_runs(&render_pdf(source, &PdfOptions::default()).unwrap());
+    let mut lines: BTreeMap<i32, String> = BTreeMap::new();
+    for run in &runs {
+        lines
+            .entry((run.y * 10.0).round() as i32)
+            .or_default()
+            .push_str(&run.text);
+    }
+    for (y, text) in &lines {
+        let trimmed = text.trim();
+        assert!(
+            !matches!(trimmed, "with" | "for" | "llm." | "." | ","),
+            "stranded line at y={y}: {trimmed:?}\n{lines:#?}"
+        );
+    }
+}
+
+#[test]
+fn sub_half_point_overfull_line_keeps_its_last_word() {
+    // Joined glyphs can land 0.3–0.4pt past the measure. Rewrapping that sliver
+    // used to isolate the last token ("llm." / "and" / "with") on its own line.
+    // The painter keeps an overhang inside the 0.5pt verify tolerance.
+    let source = "\
+**Critical path to ongoing inference.** Phase 0 builds the Lane F immutable-manifest \
+ data-class guard and pool selector (PAI-127, tested against its own inputs for \
+ non-product zero-PII work; end-to-end Lane F dispatch lands in Phase 1 PAI-128 once \
+ PAI-123 to PAI-125 ship). For all MPDT production inference on Lane R, confirm the \
+ privacy basis (D-AI-04), provider and documented harness fit (D-3, PAI-010) and \
+ Canadian hosting and fence platform (D-11, D-37). In parallel, build `PurposeGate` \
+ (PAI-012), prepare pre-collection admitted redacted real test sets (PAI-013), build \
+ the Phase 1 pre-provider two-reviewer golden-set desk (PAI-120), and build the \
+ pre-host generic runner core, production read-only MCP tool server, locked-down \
+ harness adapters, host-only `llm.internal` compatibility ingress and versioned \
+ `mpdt.runner_attestation.v1` evaluation/routing verifier (PAI-123 to PAI-126 and \
+ PAI-129, verified locally with zero live provider calls, using test keys and \
+ mandatory route-admission refusal in PAI-129).\n\n\
+ **Task-scoped production read-only MCP tool server (`mpdt` read doors, pinned skills \
+ and `submit_proposal`, strictly separate from closed dev-only `mpdt-mcp` in \
+ `mp-lane-m7-fhi.21`, never reopened)**\n\n\
+ - **Pentiv runner.** The contained per-run execution environment (`mpdtd`-owned \
+ fenced claim and immutable `RunBinding`, verified internal-only container fence \
+ with locked-down harness inside, disposable home, pinned `mpdt` skills library, \
+ production read-only MCP tool server with `submit_proposal`, host-signed \
+ `mpdt.runner_attestation.v1` and `mpdtd`/Vault receipts) that executes every \
+ `COMPOSE` and `JUDGE` task without ever staging, dispatching or advising (IV.1, \
+ PAI-123 to PAI-129).\n";
+    let mut opts = PdfOptions::default();
+    opts.theme.font = FontFamily::Serif;
+    opts.lang = Some("en".to_owned());
+    opts.microtype = franken_markdown::layout::MicrotypeOptions::CONSERVATIVE;
+    opts.gradual_demerits = true;
+    opts.river_penalty = true;
+    opts.pareto_line_breaking = true;
+    opts.optimal_pagination = true;
+    opts.strict_pagination = true;
+    opts.use_theme_spacing = true;
+    opts.metadata_epoch_seconds = Some(1_796_083_200);
+    let pdf = render_pdf(source, &opts).unwrap();
+    let runs = painted_runs(&pdf);
+    let right = opts.theme.page.size.width_pt - opts.theme.page.margins.right_pt;
+    for run in &runs {
+        assert!(
+            run.x + run.width <= right + 0.5,
+            "glyph run past the 0.5pt tolerance: {run:?}"
+        );
+    }
+    let mut ordered: Vec<_> = runs.iter().collect();
+    ordered.sort_by(|a, b| b.y.total_cmp(&a.y).then(a.x.total_cmp(&b.x)));
+    let mut lines: Vec<Vec<&PaintedRun>> = Vec::new();
+    for run in ordered {
+        if let Some(line) = lines.last_mut()
+            && (line[0].y - run.y).abs() <= 1.5
+        {
+            line.push(run);
+        } else {
+            lines.push(vec![run]);
+        }
+    }
+    let lines: Vec<String> = lines
+        .into_iter()
+        .map(|mut line| {
+            line.sort_by(|a, b| a.x.total_cmp(&b.x));
+            line.into_iter().map(|run| run.text.as_str()).collect()
+        })
+        .collect();
+    for text in &lines {
+        let trimmed = text.trim();
+        assert!(
+            !matches!(trimmed, "with" | "for" | "and" | "llm." | "." | ","),
+            "stranded line: {trimmed:?}\n{lines:#?}"
+        );
+    }
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("host-only") && line.contains("llm.")),
+        "llm. left its line\n{lines:#?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("skills") && line.contains("and")),
+        "and left the skills line\n{lines:#?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("server") && line.contains("with")),
+        "with left the server line\n{lines:#?}"
+    );
+}

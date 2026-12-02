@@ -2630,10 +2630,12 @@ pub struct ParagraphLayoutScratchCapacities {
 /// Break a paragraph with a first-cut Knuth-Plass-style dynamic program.
 ///
 /// This is intentionally a baseline optimizer, not the final TeX clone:
-/// hyphenation, looseness, variable line widths, and emergency stretch all
-/// remain separate increments. It already differs materially from greedy
-/// wrapping: every legal breakpoint can be paired with every previous legal
-/// breakpoint, and the minimum total demerits over the full paragraph is chosen.
+/// hyphenation, looseness, and variable line widths remain separate
+/// increments. It already differs materially from greedy wrapping: every
+/// legal breakpoint can be paired with every previous legal breakpoint, and
+/// the minimum total demerits over the full paragraph is chosen. A justified
+/// paragraph whose first solution strands a past-stretch line is retried with
+/// emergency stretch so a one-word stub loses to a slightly loose reflow.
 #[must_use]
 pub fn break_paragraph(items: &[ParagraphItem], line_width: LayoutUnit) -> Vec<LineBreak> {
     let mut scratch = ParagraphLayoutScratch::new();
@@ -2706,244 +2708,196 @@ pub fn break_paragraph_into(
         scratch.forced_prefix.clear();
     }
 
-    scratch.states.clear();
-    for (j, candidate) in candidates.iter().enumerate() {
-        let mut best: Option<BreakState> = None;
-        if scratch.pareto_breaking() {
-            scratch.pareto_front_next.clear();
-        }
+    // TeX's third pass. Each past-stretch underfull line costs a flat 1.5e9
+    // plus a small shortfall, so one one-word stub beats two slightly loose
+    // lines. When the first solution strands such a line, retry with
+    // emergency stretch of one eighth of the measure. Those lines then have
+    // finite badness and the stub loses. Paragraphs that already fit never
+    // retry, so their breaks stay identical. Stretch is not shrink: a line
+    // that would bleed into the margin still loses to a loose one.
+    let mut emergency_stretch = LayoutUnit::ZERO;
+    loop {
+        scratch.states.clear();
+        scratch.pareto_fronts.clear();
+        scratch.pareto_front_next.clear();
+        out.clear();
+        for (j, candidate) in candidates.iter().enumerate() {
+            let mut best: Option<BreakState> = None;
+            if scratch.pareto_breaking() {
+                scratch.pareto_front_next.clear();
+            }
 
-        // Predecessors are scanned NEAREST-first (prev_idx descending). Segment
-        // width grows monotonically as the start moves earlier (prefix sums), so
-        // once an inter-candidate predecessor's line is overfull past its shrink
-        // budget, every earlier (wider) predecessor is too — we stop instead of
-        // the old unconditional 0..=j scan, which was O(candidates^2) and a
-        // practical DoS on a single large paragraph. The result is IDENTICAL: the
-        // pruned predecessors are exactly those the old loop rejected as
-        // INF-badness, and the `<=` tie-break below (with the reversed order)
-        // keeps the same lowest-prev_idx winner the old forward `<` produced.
-        for prev_idx in (0..=j).rev() {
-            let start = if prev_idx == j {
-                0
-            } else {
-                match candidates.get(prev_idx) {
-                    Some(prev_candidate) => prev_candidate.next,
-                    None => continue,
+            // Predecessors are scanned NEAREST-first (prev_idx descending). Segment
+            // width grows monotonically as the start moves earlier (prefix sums), so
+            // once an inter-candidate predecessor's line is overfull past its shrink
+            // budget, every earlier (wider) predecessor is too — we stop instead of
+            // the old unconditional 0..=j scan, which was O(candidates^2) and a
+            // practical DoS on a single large paragraph. The result is IDENTICAL: the
+            // pruned predecessors are exactly those the old loop rejected as
+            // INF-badness, and the `<=` tie-break below (with the reversed order)
+            // keeps the same lowest-prev_idx winner the old forward `<` produced.
+            for prev_idx in (0..=j).rev() {
+                let start = if prev_idx == j {
+                    0
+                } else {
+                    match candidates.get(prev_idx) {
+                        Some(prev_candidate) => prev_candidate.next,
+                        None => continue,
+                    }
+                };
+                if start > candidate.item_index {
+                    continue;
                 }
-            };
-            if start > candidate.item_index {
-                continue;
-            }
-            if candidate_stats.has_interior_forced_break
-                && forced_break_between(&scratch.forced_prefix, start, candidate.item_index)
-            {
-                continue;
-            }
-            // Evaluate the segment BEFORE the reachability check so the pruning
-            // decision is purely width-based. The break condition MUST be the
-            // monotonic "overfull past max shrink" test — `width - shrink` grows
-            // strictly as the start moves earlier (each added item widens it, each
-            // added space widens it net of its shrink), so once a line cannot fit
-            // even fully shrunk, every earlier (wider) inter-candidate predecessor
-            // cannot either. (badness alone is NOT monotonic: an underfull narrow
-            // segment can also be INF, and would wrongly stop the scan.) The
-            // start = 0 whole-prefix segment is the widest of all, so its overflow
-            // says nothing about narrower predecessors — skip it, don't stop.
-            // Only credit adjustments that this block's painter will apply.
-            // Ragged blocks, paragraph tails and hard-break lines all use
-            // natural widths, regardless of the configured expansion limit.
-            let include_box_elasticity =
-                line_can_adjust(scratch.is_justified(), *candidate, items.len());
-            let segment =
-                scratch
-                    .metrics
-                    .segment_metrics(start, *candidate, include_box_elasticity);
-            // Optical-margin protrusion (microtype, opt-in): the line's first
-            // box may hang left and its last box right, so the segment fits
-            // against a wider effective measure. Zero when boxes carry no
-            // protrusion — the default path is byte-identical.
-            let eff_line_width = line_width
-                + LayoutUnit(clamp_i64_to_i32(
+                if candidate_stats.has_interior_forced_break
+                    && forced_break_between(&scratch.forced_prefix, start, candidate.item_index)
+                {
+                    continue;
+                }
+                // Evaluate the segment BEFORE the reachability check so the pruning
+                // decision is purely width-based. The break condition MUST be the
+                // monotonic "overfull past max shrink" test — `width - shrink` grows
+                // strictly as the start moves earlier (each added item widens it, each
+                // added space widens it net of its shrink), so once a line cannot fit
+                // even fully shrunk, every earlier (wider) inter-candidate predecessor
+                // cannot either. (badness alone is NOT monotonic: an underfull narrow
+                // segment can also be INF, and would wrongly stop the scan.) The
+                // start = 0 whole-prefix segment is the widest of all, so its overflow
+                // says nothing about narrower predecessors — skip it, don't stop.
+                // Only credit adjustments that this block's painter will apply.
+                // Ragged blocks, paragraph tails and hard-break lines all use
+                // natural widths, regardless of the configured expansion limit.
+                let include_box_elasticity =
+                    line_can_adjust(scratch.is_justified(), *candidate, items.len());
+                let mut segment =
                     scratch
                         .metrics
-                        .segment_protrusion(start, candidate.item_index),
-                ));
-            // An INTER-candidate line (prev_idx != j) that cannot fit even fully
-            // shrunk is "overfull". Segment width grows monotonically as the start
-            // moves earlier, so the first overfull predecessor reached is the
-            // least overfull; every earlier one is strictly worse. We keep it
-            // SELECTABLE (not illegal) at a large finite demerit — `line_badness`
-            // caps at INF_PENALTY, so `line_demerits` charges ~1e8, far above any
-            // feasible line — then stop (keeping the scan O(n)). A single too-wide
-            // token (a URL, a long identifier) therefore no longer discards the
-            // whole paragraph's optimal breaking: it is isolated on one overfull
-            // line while the rest stays optimal. Feasible paragraphs are
-            // unaffected (a feasible line always wins), and greedy first-fit
-            // remains only a true last resort.
-            //
-            // The prev_idx == j whole-prefix segment is deliberately excluded: it
-            // is the widest of all, so admitting it would let the DP cram the
-            // entire paragraph onto one maximally-overfull line (all overfull
-            // lines share the capped demerit, so fewer lines would win). Its
-            // overflow says nothing about the narrower inter-candidate
-            // predecessors, so it is neither selectable-when-overfull nor a stop.
-            let is_overfull = segment.width.saturating_sub(segment.shrink) > eff_line_width;
-            if prev_idx == j && j > 0 && is_overfull {
-                // The whole-prefix line (start = 0 to candidate j > 0) does not fit on one line;
-                // do not cram multiple words into one overfull line when intermediate breaks exist.
-                continue;
-            }
-            let overfull = is_overfull;
-
-            let (badness, fitness, fitness_milli) =
-                candidate_quality(*candidate, segment, eff_line_width, scratch.is_justified());
-            // An underfull line that needs more stretch than its glue offers
-            // (INF badness, not overfull) is a last resort — but it never
-            // bleeds into the margin, so it must beat every overfull
-            // alternative (TeX's final pass likewise accepts badness-10000
-            // underfull boxes rather than overfull ones). It stays SELECTABLE
-            // at a cost below any visibly overfull line (see the cost ladder
-            // below), far above any feasible line, and scanning continues toward
-            // wider, possibly feasible, segments. Making it illegal forced the
-            // solver to overflow the margin whenever the only alternative to
-            // an overfull line was a very loose one — e.g. a hard break
-            // followed by a single long unbreakable token.
-            let underfull_past_stretch = badness >= INF_PENALTY && !overfull;
-
-            // Last-resort cost ladder (feasible lines stay far below ~1e8 each):
-            //   1. hfuzz-overfull — the line is overfull but its VISIBLE
-            //      overhang is <= OVERFULL_TOLERANCE_MPT (0.5 pt, below what
-            //      print or screen resolution shows; TeX's \hfuzz idea):
-            //      1e9 + overhang * 1e5 (<= 1.05e9);
-            //   2. past-stretch underfull: 1.5e9 + shortfall * 100 (1e5 per
-            //      point, so the least-underfull break wins — badness caps at
-            //      INF_PENALTY, and without this term the DP would pick a stub
-            //      line such as "Expert 2: Former" to polish the next line);
-            //   3. visibly overfull: 2e9 + natural overflow * 1e5, scaled so a
-            //      too-wide token is isolated on its own line rather than
-            //      dragging feasible words into the overflow.
-            // So an invisible sliver of overflow beats a lone-word underfull
-            // line, and a past-stretch underfull line beats any real bleed into
-            // the margin. The visible overhang of an inner (justified) line is
-            // what remains after its full shrink; a final line is drawn at its
-            // natural width, so its whole overflow shows.
-            const OVERFULL_TOLERANCE_MPT: i64 = 500;
-            let overfull_cost = if overfull {
-                let overflow = segment.width.saturating_sub(eff_line_width).milli_points() as i64;
-                let visible = if include_box_elasticity {
-                    segment
-                        .width
-                        .saturating_sub(segment.shrink)
-                        .saturating_sub(eff_line_width)
-                        .milli_points() as i64
-                } else {
-                    overflow
-                };
-                if visible <= OVERFULL_TOLERANCE_MPT {
-                    1_000_000_000i64.saturating_add(visible.max(0).saturating_mul(100_000))
-                } else {
-                    2_000_000_000i64.saturating_add(overflow.saturating_mul(100_000))
+                        .segment_metrics(start, *candidate, include_box_elasticity);
+                if emergency_stretch > LayoutUnit::ZERO && include_box_elasticity {
+                    segment.stretch = LayoutUnit(clamp_i64_to_i32(
+                        i64::from(segment.stretch.milli_points())
+                            .saturating_add(i64::from(emergency_stretch.milli_points())),
+                    ));
                 }
-            } else if underfull_past_stretch {
-                let shortfall = eff_line_width.saturating_sub(segment.width).milli_points() as i64;
-                1_500_000_000i64.saturating_add(shortfall.clamp(0, 999_999).saturating_mul(100))
-            } else {
-                0i64
-            };
+                // Optical-margin protrusion (microtype, opt-in): the line's first
+                // box may hang left and its last box right, so the segment fits
+                // against a wider effective measure. Zero when boxes carry no
+                // protrusion — the default path is byte-identical.
+                let eff_line_width = line_width
+                    + LayoutUnit(clamp_i64_to_i32(
+                        scratch
+                            .metrics
+                            .segment_protrusion(start, candidate.item_index),
+                    ));
+                // An INTER-candidate line (prev_idx != j) that cannot fit even fully
+                // shrunk is "overfull". Segment width grows monotonically as the start
+                // moves earlier, so the first overfull predecessor reached is the
+                // least overfull; every earlier one is strictly worse. We keep it
+                // SELECTABLE (not illegal) at a large finite demerit — `line_badness`
+                // caps at INF_PENALTY, so `line_demerits` charges ~1e8, far above any
+                // feasible line — then stop (keeping the scan O(n)). A single too-wide
+                // token (a URL, a long identifier) therefore no longer discards the
+                // whole paragraph's optimal breaking: it is isolated on one overfull
+                // line while the rest stays optimal. Feasible paragraphs are
+                // unaffected (a feasible line always wins), and greedy first-fit
+                // remains only a true last resort.
+                //
+                // The prev_idx == j whole-prefix segment is deliberately excluded: it
+                // is the widest of all, so admitting it would let the DP cram the
+                // entire paragraph onto one maximally-overfull line (all overfull
+                // lines share the capped demerit, so fewer lines would win). Its
+                // overflow says nothing about the narrower inter-candidate
+                // predecessors, so it is neither selectable-when-overfull nor a stop.
+                let is_overfull = segment.width.saturating_sub(segment.shrink) > eff_line_width;
+                if prev_idx == j && j > 0 && is_overfull {
+                    // The whole-prefix line (start = 0 to candidate j > 0) does not fit on one line;
+                    // do not cram multiple words into one overfull line when intermediate breaks exist.
+                    continue;
+                }
+                let overfull = is_overfull;
 
-            if scratch.pareto_breaking() {
-                // Multi-objective path (Holkner): extend every non-dominated
-                // predecessor state with this edge's (structure, hyphen)
-                // components, dominance-pruning into the candidate's pending
-                // front (`pareto_front_next`). Scalar parity: for each
-                // extension, structure + hyphen equals the classic
-                // `prev_scalar + line_demerit_val + river + overfull`.
-                if prev_idx == j {
-                    // First-line edge: a single zero-cost pseudo-predecessor.
-                    let (ls, lh) = line_demerits_parts(
-                        badness,
-                        candidate.penalty,
-                        false,
-                        candidate.flagged,
-                        None,
-                        fitness,
-                        None,
-                        fitness_milli,
-                    );
-                    let structure = ls.saturating_add(overfull_cost);
-                    let hyphen = lh;
-                    pareto_insert(
-                        &mut scratch.pareto_front_next,
-                        ParetoState {
-                            prev: None,
-                            line: LineBreak {
-                                start,
-                                end: candidate.item_index,
-                                next: candidate.next,
-                                natural_width: segment.width,
-                                badness,
-                                fitness,
-                                fitness_milli,
-                                demerits: structure.saturating_add(hyphen),
-                            },
-                            flagged: candidate.flagged,
-                            fitness,
-                            structure,
-                            hyphen,
-                        },
-                    );
-                } else {
-                    let members: &[ParetoState] = scratch
-                        .pareto_fronts
-                        .get(prev_idx)
-                        .map(|v| v.as_slice())
-                        .unwrap_or(&[]);
-                    if members.is_empty() {
-                        // No reachable path through this predecessor: same
-                        // pruning the classic path applies.
-                        if overfull {
-                            break;
-                        }
-                        continue;
+                let (badness, fitness, fitness_milli) =
+                    candidate_quality(*candidate, segment, eff_line_width, scratch.is_justified());
+                // An underfull line that needs more stretch than its glue offers
+                // (INF badness, not overfull) is a last resort — but it never
+                // bleeds into the margin, so it must beat every overfull
+                // alternative (TeX's final pass likewise accepts badness-10000
+                // underfull boxes rather than overfull ones). It stays SELECTABLE
+                // at a cost below any visibly overfull line (see the cost ladder
+                // below), far above any feasible line, and scanning continues toward
+                // wider, possibly feasible, segments. Making it illegal forced the
+                // solver to overflow the margin whenever the only alternative to
+                // an overfull line was a very loose one — e.g. a hard break
+                // followed by a single long unbreakable token.
+                let underfull_past_stretch = badness >= INF_PENALTY && !overfull;
+
+                // Last-resort cost ladder (feasible lines stay far below ~1e8 each):
+                //   1. hfuzz-overfull — the line is overfull but its VISIBLE
+                //      overhang is <= OVERFULL_TOLERANCE_MPT (0.5 pt, below what
+                //      print or screen resolution shows; TeX's \hfuzz idea):
+                //      1e9 + overhang * 1e5 (<= 1.05e9);
+                //   2. past-stretch underfull: 1.5e9 + shortfall * 100 (1e5 per
+                //      point, so the least-underfull break wins — badness caps at
+                //      INF_PENALTY, and without this term the DP would pick a stub
+                //      line such as "Expert 2: Former" to polish the next line);
+                //   3. visibly overfull: 2e9 + natural overflow * 1e5, scaled so a
+                //      too-wide token is isolated on its own line rather than
+                //      dragging feasible words into the overflow.
+                // So an invisible sliver of overflow beats a lone-word underfull
+                // line, and a past-stretch underfull line beats any real bleed into
+                // the margin. The visible overhang of an inner (justified) line is
+                // what remains after its full shrink; a final line is drawn at its
+                // natural width, so its whole overflow shows.
+                const OVERFULL_TOLERANCE_MPT: i64 = 500;
+                let overfull_cost = if overfull {
+                    let overflow =
+                        segment.width.saturating_sub(eff_line_width).milli_points() as i64;
+                    let visible = if include_box_elasticity {
+                        segment
+                            .width
+                            .saturating_sub(segment.shrink)
+                            .saturating_sub(eff_line_width)
+                            .milli_points() as i64
+                    } else {
+                        overflow
+                    };
+                    if visible <= OVERFULL_TOLERANCE_MPT {
+                        1_000_000_000i64.saturating_add(visible.max(0).saturating_mul(100_000))
+                    } else {
+                        2_000_000_000i64.saturating_add(overflow.saturating_mul(100_000))
                     }
-                    for (pos, m) in members.iter().enumerate() {
-                        let prev_fm = if scratch.gradual_demerits() {
-                            Some(m.line.fitness_milli)
-                        } else {
-                            None
-                        };
+                } else if underfull_past_stretch {
+                    let shortfall =
+                        eff_line_width.saturating_sub(segment.width).milli_points() as i64;
+                    1_500_000_000i64.saturating_add(shortfall.clamp(0, 999_999).saturating_mul(100))
+                } else {
+                    0i64
+                };
+
+                if scratch.pareto_breaking() {
+                    // Multi-objective path (Holkner): extend every non-dominated
+                    // predecessor state with this edge's (structure, hyphen)
+                    // components, dominance-pruning into the candidate's pending
+                    // front (`pareto_front_next`). Scalar parity: for each
+                    // extension, structure + hyphen equals the classic
+                    // `prev_scalar + line_demerit_val + river + overfull`.
+                    if prev_idx == j {
+                        // First-line edge: a single zero-cost pseudo-predecessor.
                         let (ls, lh) = line_demerits_parts(
                             badness,
                             candidate.penalty,
-                            m.flagged,
+                            false,
                             candidate.flagged,
-                            Some(m.fitness),
+                            None,
                             fitness,
-                            prev_fm,
+                            None,
                             fitness_milli,
                         );
-                        let river = if scratch.river_penalty() {
-                            river_seed_demerits(
-                                items,
-                                &scratch.metrics.width,
-                                Some((m.line.start, m.line.end)),
-                                start,
-                                candidate.item_index,
-                                eff_line_width,
-                            )
-                        } else {
-                            0
-                        };
-                        let structure = m
-                            .structure
-                            .saturating_add(ls)
-                            .saturating_add(river)
-                            .saturating_add(overfull_cost);
-                        let hyphen = m.hyphen.saturating_add(lh);
+                        let structure = ls.saturating_add(overfull_cost);
+                        let hyphen = lh;
                         pareto_insert(
                             &mut scratch.pareto_front_next,
                             ParetoState {
-                                prev: Some((prev_idx, pos as u16)),
+                                prev: None,
                                 line: LineBreak {
                                     start,
                                     end: candidate.item_index,
@@ -2960,157 +2914,238 @@ pub fn break_paragraph_into(
                                 hyphen,
                             },
                         );
-                    }
-                }
-            } else {
-                let prev_state = if prev_idx == j {
-                    None
-                } else {
-                    match scratch.states[prev_idx] {
-                        Some(state) => Some((prev_idx, state)),
-                        None => {
-                            // No reachable path through this predecessor. For an
-                            // overfull line every earlier predecessor is only more
-                            // overfull, so stop; otherwise keep scanning.
+                    } else {
+                        let members: &[ParetoState] = scratch
+                            .pareto_fronts
+                            .get(prev_idx)
+                            .map(|v| v.as_slice())
+                            .unwrap_or(&[]);
+                        if members.is_empty() {
+                            // No reachable path through this predecessor: same
+                            // pruning the classic path applies.
                             if overfull {
                                 break;
                             }
                             continue;
                         }
+                        for (pos, m) in members.iter().enumerate() {
+                            let prev_fm = if scratch.gradual_demerits() {
+                                Some(m.line.fitness_milli)
+                            } else {
+                                None
+                            };
+                            let (ls, lh) = line_demerits_parts(
+                                badness,
+                                candidate.penalty,
+                                m.flagged,
+                                candidate.flagged,
+                                Some(m.fitness),
+                                fitness,
+                                prev_fm,
+                                fitness_milli,
+                            );
+                            let river = if scratch.river_penalty() {
+                                river_seed_demerits(
+                                    items,
+                                    &scratch.metrics.width,
+                                    Some((m.line.start, m.line.end)),
+                                    start,
+                                    candidate.item_index,
+                                    eff_line_width,
+                                )
+                            } else {
+                                0
+                            };
+                            let structure = m
+                                .structure
+                                .saturating_add(ls)
+                                .saturating_add(river)
+                                .saturating_add(overfull_cost);
+                            let hyphen = m.hyphen.saturating_add(lh);
+                            pareto_insert(
+                                &mut scratch.pareto_front_next,
+                                ParetoState {
+                                    prev: Some((prev_idx, pos as u16)),
+                                    line: LineBreak {
+                                        start,
+                                        end: candidate.item_index,
+                                        next: candidate.next,
+                                        natural_width: segment.width,
+                                        badness,
+                                        fitness,
+                                        fitness_milli,
+                                        demerits: structure.saturating_add(hyphen),
+                                    },
+                                    flagged: candidate.flagged,
+                                    fitness,
+                                    structure,
+                                    hyphen,
+                                },
+                            );
+                        }
                     }
-                };
-                // Gradual demerits (Verna '25) are opt-in: pass the fine-grained
-                // ratio only when the paragraph policy enables them. When disabled,
-                // prev_fitness_milli is None and line_demerits' gradual arm is
-                // zero, producing byte-identical classic KP output.
-                let prev_fm = if scratch.gradual_demerits() {
-                    prev_state.map(|(_, state)| state.line.fitness_milli)
                 } else {
-                    None
-                };
-                let (line_structure, line_hyphen) = line_demerits_parts(
-                    badness,
-                    candidate.penalty,
-                    prev_state.is_some_and(|(_, state)| state.flagged),
-                    candidate.flagged,
-                    prev_state.map(|(_, state)| state.fitness),
-                    fitness,
-                    prev_fm,
-                    fitness_milli,
-                );
-                let line_demerit_val = line_structure.saturating_add(line_hyphen);
-                // River seeds (opt-in): penalize candidates whose previous line's
-                // last space aligns (within 1% of the measure) with a space in this line.
-                let river_cost = if scratch.river_penalty() {
-                    river_seed_demerits(
-                        items,
-                        &scratch.metrics.width,
-                        prev_state.map(|(_, st)| (st.line.start, st.line.end)),
-                        start,
-                        candidate.item_index,
-                        eff_line_width,
-                    )
-                } else {
-                    0
-                };
-                let prev_demerits = prev_state.map_or(0, |(_, state)| state.line.demerits);
-                let demerits = prev_demerits
-                    .saturating_add(line_demerit_val)
-                    .saturating_add(river_cost)
-                    .saturating_add(overfull_cost);
-
-                let state = BreakState {
-                    prev: prev_state.map(|(idx, _)| idx),
-                    line: LineBreak {
-                        start,
-                        end: candidate.item_index,
-                        next: candidate.next,
-                        natural_width: segment.width,
+                    let prev_state = if prev_idx == j {
+                        None
+                    } else {
+                        match scratch.states[prev_idx] {
+                            Some(state) => Some((prev_idx, state)),
+                            None => {
+                                // No reachable path through this predecessor. For an
+                                // overfull line every earlier predecessor is only more
+                                // overfull, so stop; otherwise keep scanning.
+                                if overfull {
+                                    break;
+                                }
+                                continue;
+                            }
+                        }
+                    };
+                    // Gradual demerits (Verna '25) are opt-in: pass the fine-grained
+                    // ratio only when the paragraph policy enables them. When disabled,
+                    // prev_fitness_milli is None and line_demerits' gradual arm is
+                    // zero, producing byte-identical classic KP output.
+                    let prev_fm = if scratch.gradual_demerits() {
+                        prev_state.map(|(_, state)| state.line.fitness_milli)
+                    } else {
+                        None
+                    };
+                    let (line_structure, line_hyphen) = line_demerits_parts(
                         badness,
+                        candidate.penalty,
+                        prev_state.is_some_and(|(_, state)| state.flagged),
+                        candidate.flagged,
+                        prev_state.map(|(_, state)| state.fitness),
                         fitness,
+                        prev_fm,
                         fitness_milli,
-                        demerits,
-                    },
-                    flagged: candidate.flagged,
-                    fitness,
-                };
-                if best.is_none_or(|old| state.line.demerits <= old.line.demerits) {
-                    best = Some(state);
+                    );
+                    let line_demerit_val = line_structure.saturating_add(line_hyphen);
+                    // River seeds (opt-in): penalize candidates whose previous line's
+                    // last space aligns (within 1% of the measure) with a space in this line.
+                    let river_cost = if scratch.river_penalty() {
+                        river_seed_demerits(
+                            items,
+                            &scratch.metrics.width,
+                            prev_state.map(|(_, st)| (st.line.start, st.line.end)),
+                            start,
+                            candidate.item_index,
+                            eff_line_width,
+                        )
+                    } else {
+                        0
+                    };
+                    let prev_demerits = prev_state.map_or(0, |(_, state)| state.line.demerits);
+                    let demerits = prev_demerits
+                        .saturating_add(line_demerit_val)
+                        .saturating_add(river_cost)
+                        .saturating_add(overfull_cost);
+
+                    let state = BreakState {
+                        prev: prev_state.map(|(idx, _)| idx),
+                        line: LineBreak {
+                            start,
+                            end: candidate.item_index,
+                            next: candidate.next,
+                            natural_width: segment.width,
+                            badness,
+                            fitness,
+                            fitness_milli,
+                            demerits,
+                        },
+                        flagged: candidate.flagged,
+                        fitness,
+                    };
+                    if best.is_none_or(|old| state.line.demerits <= old.line.demerits) {
+                        best = Some(state);
+                    }
+                }
+                if overfull {
+                    // Earlier inter-candidate predecessors are even more overfull
+                    // (strictly larger demerit) and never win; stop to keep O(n).
+                    break;
                 }
             }
-            if overfull {
-                // Earlier inter-candidate predecessors are even more overfull
-                // (strictly larger demerit) and never win; stop to keep O(n).
-                break;
+            if scratch.pareto_breaking() {
+                let next = std::mem::take(&mut scratch.pareto_front_next);
+                scratch.pareto_fronts.push(next);
+            } else {
+                scratch.states.push(best);
             }
         }
+
         if scratch.pareto_breaking() {
-            let next = std::mem::take(&mut scratch.pareto_front_next);
-            scratch.pareto_fronts.push(next);
-        } else {
-            scratch.states.push(best);
-        }
-    }
-
-    if scratch.pareto_breaking() {
-        // Multi-objective reconstruction: pick the min-scalar member of the
-        // final front, then walk the (front index, position) chain back to
-        // the paragraph start. Ties keep the earliest member (deterministic).
-        let Some(last) = scratch.pareto_fronts.last() else {
-            return;
-        };
-        if last.is_empty() {
-            greedy_break_paragraph_into(
-                candidates,
-                line_width,
-                &scratch.metrics,
-                scratch.is_justified(),
-                out,
-            );
-            return;
-        }
-        let mut best_pos = 0usize;
-        let mut best_scalar = i64::MAX;
-        for (pos, s) in last.iter().enumerate() {
-            if s.line.demerits <= best_scalar {
-                best_scalar = s.line.demerits;
-                best_pos = pos;
+            // Multi-objective reconstruction: pick the min-scalar member of the
+            // final front, then walk the (front index, position) chain back to
+            // the paragraph start. Ties keep the earliest member (deterministic).
+            let Some(last) = scratch.pareto_fronts.last() else {
+                return;
+            };
+            if last.is_empty() {
+                greedy_break_paragraph_into(
+                    candidates,
+                    line_width,
+                    &scratch.metrics,
+                    scratch.is_justified(),
+                    out,
+                );
+                return;
             }
+            let mut best_pos = 0usize;
+            let mut best_scalar = i64::MAX;
+            for (pos, s) in last.iter().enumerate() {
+                if s.line.demerits <= best_scalar {
+                    best_scalar = s.line.demerits;
+                    best_pos = pos;
+                }
+            }
+            let mut cur = Some((scratch.pareto_fronts.len() - 1, best_pos as u16));
+            while let Some((idx, pos)) = cur {
+                let s = &scratch.pareto_fronts[idx][pos as usize];
+                out.push(s.line);
+                cur = s.prev;
+            }
+            out.reverse();
+        } else {
+            let Some(mut idx) = scratch.states.len().checked_sub(1) else {
+                return;
+            };
+            if scratch.states[idx].is_none() {
+                // True last resort: no path exists even allowing overfull lines (e.g. a
+                // forced break makes the last candidate unreachable). Fall back to greedy
+                // first-fit rather than emitting nothing.
+                greedy_break_paragraph_into(
+                    candidates,
+                    line_width,
+                    &scratch.metrics,
+                    scratch.is_justified(),
+                    out,
+                );
+                return;
+            }
+            while let Some(state) = scratch.states[idx] {
+                out.push(state.line);
+                match state.prev {
+                    Some(prev) => idx = prev,
+                    None => break,
+                }
+            }
+            out.reverse();
         }
-        let mut cur = Some((scratch.pareto_fronts.len() - 1, best_pos as u16));
-        while let Some((idx, pos)) = cur {
-            let s = &scratch.pareto_fronts[idx][pos as usize];
-            out.push(s.line);
-            cur = s.prev;
+        let stranded = scratch.is_justified()
+            && emergency_stretch == LayoutUnit::ZERO
+            && out
+                .iter()
+                .any(|line| line.badness >= INF_PENALTY && line.natural_width <= line_width);
+        if !stranded {
+            break;
         }
-        out.reverse();
-        return;
-    }
-
-    let Some(mut idx) = scratch.states.len().checked_sub(1) else {
-        return;
-    };
-    if scratch.states[idx].is_none() {
-        // True last resort: no path exists even allowing overfull lines (e.g. a
-        // forced break makes the last candidate unreachable). Fall back to greedy
-        // first-fit rather than emitting nothing.
-        greedy_break_paragraph_into(
-            candidates,
-            line_width,
-            &scratch.metrics,
-            scratch.is_justified(),
-            out,
-        );
-        return;
-    }
-    while let Some(state) = scratch.states[idx] {
-        out.push(state.line);
-        match state.prev {
-            Some(prev) => idx = prev,
-            None => break,
+        let added = line_width.milli_points() / 8;
+        if added <= 0 {
+            break;
         }
+        emergency_stretch = LayoutUnit::from_milli_points(added);
     }
-    out.reverse();
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4170,8 +4205,8 @@ mod overfull_selectability_tests {
             line_start(2)
         );
         assert!(
-            breaks[1].badness >= INF_PENALTY,
-            "fixture must exercise a past-stretch (INF) underfull line; breaks {dbg:?}"
+            breaks[1].natural_width < width,
+            "the retained loose line stays inside the measure; breaks {dbg:?}"
         );
     }
 

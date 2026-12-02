@@ -3,8 +3,9 @@
 SVG assets can contain nested `<svg>` elements that define separate panels,
 charts, or cropped illustrations. The native PDF renderer clips each nested
 viewport by default, so paths, selectable labels, and embedded images stay
-inside its bounds. Nested SVGs inside reused groups and symbol bodies receive
-the same treatment for each `<use>` instance.
+inside its bounds. Instantiated `<symbol>` viewports and nested SVGs inside
+reused groups and symbol bodies receive the same treatment for each `<use>`
+instance.
 
 ```svg
 <svg width="240" height="120" xmlns="http://www.w3.org/2000/svg">
@@ -29,9 +30,9 @@ they do not move or resize the clipping rectangle. Very small SVG user units
 retain sufficient precision when a larger image placement makes them visible.
 
 `overflow` follows the existing SVG presentation-attribute, stylesheet, inline
-style, and CSS-variable cascade:
+style, and CSS-variable cascade for both nested SVGs and instantiated symbols:
 
-| Value on the nested SVG | PDF behavior |
+| Value on the viewport element | PDF behavior |
 | --- | --- |
 | Omitted | Clip to the nested viewport |
 | `hidden`, `scroll`, `clip` | Clip to the nested viewport |
@@ -45,6 +46,14 @@ by any enclosing clipped viewport. PDF has no scrolling mechanism, so `auto`
 uses visible behavior, as specified by
 [SVG 2 overflow rules](https://www.w3.org/TR/SVG2/render.html#OverflowAndClipProperties).
 An invalid declaration leaves the earlier valid value in effect.
+
+Each `<use>` instance resolves the referenced symbol's viewport dimensions in
+the enclosing SVG coordinates, honoring instance width/height overrides and
+the symbol's `viewBox` and `preserveAspectRatio`. The use transform and position,
+followed by the symbol's own transform, establish the viewport frame before the
+viewBox maps its contents. Two uses of the same symbol keep separate clips.
+Overflow on `<use>` does not replace the symbol's default; a symbol can request
+it explicitly with `overflow="inherit"`.
 
 Clipping remains active when rendering switches between paths, text, raster
 images, and embedded vector images. Closing a nested viewport restores its
@@ -74,7 +83,8 @@ skipped, and admitted scopes are closed when malformed or truncated reused
 content ends. Empty scopes alone do not turn an empty SVG into a rendered
 figure.
 
-This support covers nested `<svg>` viewports. Clipping the instantiated
-`<symbol>` viewport itself is a separate remaining feature; nested SVG panels
-inside its body are supported. The native renderer remains a bounded SVG
-subset, rather than a complete browser SVG implementation.
+This support covers nested `<svg>` and instantiated `<symbol>` viewports.
+Symbol-specific `x`, `y`, `refX`, and `refY` positioning remains unsupported;
+use the instance's `x` and `y` and supported transforms for placement. The native
+renderer remains a bounded SVG subset, rather than a complete browser SVG
+implementation.

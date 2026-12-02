@@ -766,3 +766,217 @@ fn poppler_pixels_confirm_shapes_labels_and_images_are_clipped_when_available() 
     raster.assert_color(pdf.point([50.0, 50.0]), RED);
     raster.assert_color(pdf.point([150.0, 50.0]), WHITE);
 }
+
+#[test]
+fn symbol_instances_resolve_overflow_in_their_own_cascade() {
+    for (style, symbol_attrs, use_attrs, clipped) in [
+        ("", "", "", true),
+        ("", "overflow='hidden'", "", true),
+        ("", "overflow='scroll'", "", true),
+        ("", "overflow='visible'", "", false),
+        ("", "overflow='auto'", "", false),
+        ("", "overflow='initial'", "", false),
+        ("", "overflow='unset'", "", false),
+        ("", "overflow='inherit'", "overflow='hidden'", true),
+        ("", "overflow='inherit'", "overflow='visible'", false),
+        ("", "", "overflow='visible'", true),
+        ("", "overflow='visible'", "overflow='hidden'", false),
+        (
+            "<style>symbol.open { overflow:visible }</style>",
+            "class='open' overflow='hidden'",
+            "",
+            false,
+        ),
+        (
+            "<style>symbol.open { overflow:visible }</style>",
+            "class='open' style='overflow:hidden'",
+            "",
+            true,
+        ),
+        (
+            "<style>symbol.open { overflow:visible; overflow:invalid }</style>",
+            "class='open'",
+            "",
+            false,
+        ),
+    ] {
+        let body = format!(
+            r##"{style}<defs>
+            <symbol id="panel" viewBox="0 0 60 40" {symbol_attrs}>
+                <a href="https://example.com/symbol-overflow"><rect x="-20" y="-20" width="100" height="80" fill="red"/></a>
+            </symbol></defs>
+            <use href="#panel" x="40" y="30" width="60" height="40" {use_attrs}/>
+            <rect x="160" y="80" width="20" height="20" fill="blue"/>"##
+        );
+        let pdf = render(200.0, 120.0, "", &body);
+        pdf.assert_color([60.0, 50.0], RED);
+        pdf.assert_color([30.0, 50.0], if clipped { WHITE } else { RED });
+        pdf.assert_color([70.0, 80.0], if clipped { WHITE } else { RED });
+        pdf.assert_color([170.0, 90.0], BLUE);
+        pdf.assert_links(
+            "symbol-overflow",
+            &[if clipped {
+                [40.0, 30.0, 100.0, 70.0]
+            } else {
+                [20.0, 10.0, 120.0, 90.0]
+            }],
+        );
+    }
+}
+
+#[test]
+fn symbol_instances_keep_independent_sizes_and_viewbox_fits() {
+    for aspect in ["none", "xMidYMid meet", "xMidYMid slice"] {
+        let body = format!(
+            r##"<defs>
+            <symbol id="panel" viewBox="10 20 80 40" preserveAspectRatio="{aspect}">
+                <a href="https://example.com/sized-symbol"><rect x="-1000" y="-1000" width="2000" height="2000" fill="red"/></a>
+                <rect x="46" y="36" width="8" height="8" fill="blue"/>
+            </symbol></defs>
+            <use href="#panel" x="20" y="20" width="120" height="60"/>
+            <use href="#panel" x="200" y="20" width="60" height="80"/>
+            <rect x="300" y="120" width="20" height="20" fill="#00ff00"/>"##
+        );
+        let pdf = render(360.0, 200.0, "", &body);
+        pdf.assert_color([80.0, 50.0], BLUE);
+        pdf.assert_color([230.0, 60.0], BLUE);
+        pdf.assert_color(
+            [230.0, 54.0],
+            if aspect.ends_with("meet") { RED } else { BLUE },
+        );
+        pdf.assert_color(
+            [224.0, 60.0],
+            if aspect.ends_with("slice") { BLUE } else { RED },
+        );
+        pdf.assert_color([30.0, 30.0], RED);
+        pdf.assert_color([210.0, 30.0], RED);
+        pdf.assert_color([10.0, 50.0], WHITE);
+        pdf.assert_color([270.0, 60.0], WHITE);
+        pdf.assert_color([310.0, 130.0], GREEN);
+        pdf.assert_links(
+            "sized-symbol",
+            &[[20.0, 20.0, 140.0, 80.0], [200.0, 20.0, 260.0, 100.0]],
+        );
+    }
+}
+
+#[test]
+fn symbol_transform_precedes_viewbox_under_a_transformed_use() {
+    // Use matrix * use x/y * symbol matrix yields
+    // (.875*x + 34.5, .75*x + 1.25*y + 43.5) before the viewBox.
+    // Its nonzero viewBox origin must affect descendants, never the viewport.
+    let placed = |x, y| [0.875 * x + 34.5, 0.75 * x + 1.25 * y + 43.5];
+    for symbol_transform in [
+        "transform='matrix(1 .25 .5 1 3 7)'",
+        "style='transform:matrix(1 .25 .5 1 3 7)'",
+    ] {
+        let body = format!(
+            r##"<defs>
+        <symbol id="skewed" viewBox="10 20 80 40" preserveAspectRatio="none"
+            {symbol_transform}>
+            <a href="https://example.com/transformed-symbol"><rect x="-1000" y="-1000" width="2000" height="2000" fill="red"/></a>
+            <rect x="46" y="36" width="8" height="8" fill="blue"/>
+            <a href="https://example.com/outside-symbol-polygon"><rect x="30" y="16" width="4" height="2" fill="#00ff00"/></a>
+        </symbol></defs>
+        <use href="#skewed" transform="matrix(1 .5 -.5 1 30 20)" x="10" y="10" width="80" height="40"/>
+        <rect x="180" y="30" width="20" height="20" fill="#00ff00"/>"##
+        );
+        let pdf = render(300.0, 200.0, "", &body);
+        pdf.assert_color(placed(40.0, 20.0), BLUE);
+        pdf.assert_color(placed(10.0, 10.0), RED);
+        // Outside the parallelogram, but still inside its bounding rectangle.
+        pdf.assert_color(placed(20.0, -5.0), WHITE);
+        pdf.assert_color(placed(60.0, 45.0), WHITE);
+        pdf.assert_color([190.0, 40.0], GREEN);
+        pdf.assert_links("transformed-symbol", &[[34.5, 43.5, 104.5, 153.5]]);
+        pdf.assert_links("outside-symbol-polygon", &[]);
+    }
+}
+
+#[test]
+fn visible_children_and_symbols_preserve_ancestor_viewport_clips() {
+    let pdf = render(
+        200.0,
+        120.0,
+        "",
+        r##"<defs>
+        <symbol id="parent" viewBox="0 0 60 60">
+            <svg x="40" width="60" height="60" overflow="visible">
+                <a href="https://example.com/symbol-parent"><rect x="-100" y="-100" width="300" height="300" fill="red"/></a>
+            </svg><rect width="10" height="10" fill="blue"/>
+        </symbol></defs>
+        <use href="#parent" x="20" y="20" width="60" height="60"/>
+        <rect x="100" y="20" width="20" height="20" fill="#00ff00"/>"##,
+    );
+    pdf.assert_color([40.0, 50.0], RED);
+    pdf.assert_color([70.0, 50.0], RED);
+    pdf.assert_color([90.0, 50.0], WHITE);
+    pdf.assert_color([25.0, 25.0], BLUE);
+    pdf.assert_color([110.0, 30.0], GREEN);
+    pdf.assert_links("symbol-parent", &[[20.0, 20.0, 80.0, 80.0]]);
+
+    let pdf = render(
+        200.0,
+        120.0,
+        "",
+        r##"<defs>
+        <symbol id="open" viewBox="0 0 60 60" overflow="visible">
+            <a href="https://example.com/svg-parent"><rect x="-100" y="-100" width="300" height="300" fill="red"/></a>
+        </symbol></defs>
+        <svg x="20" y="20" width="60" height="60">
+            <use href="#open" x="40" width="60" height="60"/>
+        </svg><rect x="100" y="20" width="20" height="20" fill="blue"/>"##,
+    );
+    pdf.assert_color([40.0, 50.0], RED);
+    pdf.assert_color([90.0, 50.0], WHITE);
+    pdf.assert_color([110.0, 30.0], BLUE);
+    pdf.assert_links("svg-parent", &[[20.0, 20.0, 80.0, 80.0]]);
+}
+
+#[test]
+fn symbol_dimensions_and_depth_limits_restore_sibling_rendering() {
+    let definition = r##"<defs><symbol id="sized" width="40" height="30" viewBox="0 0 40 30">
+        <a href="https://example.com/symbol-bounds"><rect x="-50" y="-50" width="200" height="200" fill="red"/></a>
+        </symbol><symbol id="invalid" viewBox="0 0 0 20"><rect width="100" height="100" fill="red"/></symbol></defs>"##;
+    let body = format!(
+        r##"{definition}
+        <use href="#sized" x="20" y="20"/>
+        <use href="#sized" x="80" y="20" width="auto" height="auto"/>
+        <use href="#sized" x="140" y="20" width="20" height="15"/>
+        <use href="#sized" x="10" y="80" width="0"/>
+        <use href="#sized" x="70" y="80" height="-1"/>
+        <use href="#sized" x="100" y="80" width="NaN"/>
+        <use href="#sized" x="120" y="80" width="1e999"/>
+        <use href="#invalid" x="140" y="80" width="20" height="20"/>
+        <rect x="170" y="80" width="20" height="20" fill="blue"/>"##
+    );
+    let pdf = render(200.0, 120.0, "", &body);
+    for point in [[30.0, 30.0], [90.0, 30.0], [150.0, 27.0]] {
+        pdf.assert_color(point, RED);
+    }
+    pdf.assert_color([10.0, 30.0], WHITE);
+    pdf.assert_color([50.0, 90.0], WHITE);
+    pdf.assert_color([180.0, 90.0], BLUE);
+    pdf.assert_links(
+        "symbol-bounds",
+        &[
+            [20.0, 20.0, 60.0, 50.0],
+            [80.0, 20.0, 120.0, 50.0],
+            [140.0, 20.0, 160.0, 35.0],
+        ],
+    );
+
+    // The instance's own viewport consumes a scope too. At the existing
+    // 64-scope ceiling, suppress only that instance and retain later siblings.
+    let body = format!(
+        r##"{definition}{}<use href="#sized" x="20" y="20"/>{}
+        <use href="#sized" x="100" y="20"/><rect x="170" y="80" width="20" height="20" fill="blue"/>"##,
+        "<svg width='200' height='120'>".repeat(64),
+        "</svg>".repeat(64)
+    );
+    let pdf = render(200.0, 120.0, "", &body);
+    pdf.assert_color([30.0, 30.0], WHITE);
+    pdf.assert_color([110.0, 30.0], RED);
+    pdf.assert_color([180.0, 90.0], BLUE);
+    pdf.assert_links("symbol-bounds", &[[100.0, 20.0, 140.0, 50.0]]);
+}

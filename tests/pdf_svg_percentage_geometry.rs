@@ -194,10 +194,12 @@ fn nested_svg_position_follows_parent_and_authored_transform_order() {
 #[test]
 fn nested_svg_in_reused_symbols_gets_instance_placement_and_scale() {
     let children = r#"<a href="https://example.com/reused"><rect x="10" y="20" width="10" height="5" fill="blue"/><text x="10" y="35" font-size="8">Reused</text></a>"#;
+    // Both viewports use visible overflow so this byte-for-byte comparison
+    // isolates placement against the equivalent unclipped group transforms.
     assert_equivalent(
         &format!(
             r##"<svg width="400" height="200">
-                <defs><symbol id="nested" viewBox="0 0 200 100">
+                <defs><symbol id="nested" viewBox="0 0 200 100" overflow="visible">
                     <svg x="25%" y="10%" width="50%" height="50%" viewBox="10 20 80 40" overflow="visible">{children}</svg>
                 </symbol></defs>
                 <use href="#nested" x="50" y="20" width="200" height="100"/>

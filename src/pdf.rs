@@ -13633,18 +13633,12 @@ fn parse_svg_use_elements(
     );
     match def.tag.as_str() {
         "g" | "symbol" | "a" => def.body.as_deref().map_or_else(Vec::new, |body| {
-            let inherited = if def.tag == "symbol" {
-                let Some(style) = parse_svg_symbol_use_base_style(attrs, base, def) else {
-                    return Vec::new();
-                };
-                style
-            } else {
-                base
-            };
-            let group_base = parse_svg_style_with_ancestors(
+            // The referenced element's transform establishes its viewport
+            // coordinates before viewBox maps the symbol's descendants.
+            let mut group_base = parse_svg_style_with_ancestors(
                 def.tag.as_str(),
                 &def.attrs,
-                inherited,
+                base,
                 css_rules,
                 gradients,
                 patterns,
@@ -13653,6 +13647,22 @@ fn parse_svg_use_elements(
                 filter_shadows,
                 ancestors,
             );
+            let viewport_clip = if def.tag == "symbol" {
+                let Some((style, clip)) = parse_svg_symbol_use_base_style(attrs, group_base, def)
+                else {
+                    return Vec::new();
+                };
+                group_base = style;
+                if clip.is_some() {
+                    if group_base.viewport_clip_depth >= svg_viewport::MAX_DEPTH {
+                        return Vec::new();
+                    }
+                    group_base.viewport_clip_depth += 1;
+                }
+                clip
+            } else {
+                None
+            };
             let mut def_ancestors = ancestors.to_vec();
             def_ancestors.push(svg_css_ancestor(def.tag.as_str(), &def.attrs));
             let def_anchor_link = (def.tag == "a")
@@ -13665,7 +13675,7 @@ fn parse_svg_use_elements(
             } else {
                 inherited_link
             };
-            parse_svg_reusable_body_elements(
+            let mut elements = parse_svg_reusable_body_elements(
                 body,
                 group_base,
                 group_link,
@@ -13679,7 +13689,12 @@ fn parse_svg_use_elements(
                 reusable_defs,
                 &def_ancestors,
                 depth + 1,
-            )
+            );
+            if let Some(clip) = viewport_clip {
+                elements.insert(0, SvgElement::PushViewportClip(clip));
+                elements.push(SvgElement::PopViewportClip);
+            }
+            elements
         }),
         "use" => parse_svg_use_elements(
             &def.attrs,
@@ -13752,7 +13767,7 @@ fn parse_svg_symbol_use_base_style(
     attrs: &[(String, String)],
     mut style: SvgStyle,
     def: &SvgReusableDef,
-) -> Option<SvgStyle> {
+) -> Option<(SvgStyle, Option<svg_viewport::Clip>)> {
     if svg_attr(&def.attrs, "viewbox").is_some() && def.view_box.is_none() {
         return None;
     }
@@ -13760,7 +13775,7 @@ fn parse_svg_symbol_use_base_style(
         .geometry_viewport
         .or_else(|| def.view_box.map(svg_geometry::viewport))
     else {
-        return Some(style);
+        return Some((style, None));
     };
     // A use instance sizes the symbol in the outer viewport. Its children
     // subsequently resolve percentages in the symbol's own user coordinates.
@@ -13768,12 +13783,31 @@ fn parse_svg_symbol_use_base_style(
         w: svg_geometry::use_dimension(attrs, &def.attrs, "width", parent)?,
         h: svg_geometry::use_dimension(attrs, &def.attrs, "height", parent)?,
     };
+    let clip = if style.overflow_hidden {
+        Some(svg_viewport::rectangle(
+            (0.0, 0.0, viewport.w, viewport.h),
+            style.transform,
+        )?)
+    } else {
+        None
+    };
     style.geometry_viewport = Some(def.view_box.map_or(viewport, svg_geometry::viewport));
     if let Some(view_box) = def.view_box {
         let transform = svg_view_box_to_viewport_transform(view_box, viewport, def.preserve_aspect);
         style.transform = style.transform.concat(transform);
     }
-    Some(style)
+    let transform = style.transform;
+    [
+        transform.a,
+        transform.b,
+        transform.c,
+        transform.d,
+        transform.e,
+        transform.f,
+    ]
+    .into_iter()
+    .all(f32::is_finite)
+    .then_some((style, clip))
 }
 
 fn svg_view_box_to_viewport_transform(

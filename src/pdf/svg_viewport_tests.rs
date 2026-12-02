@@ -164,6 +164,37 @@ fn viewport_depth_limit_travels_through_reused_instance_styles() {
 }
 
 #[test]
+fn symbol_viewports_share_ancestor_depth_and_recover_from_nonfinite_maps() {
+    let source = format!(
+        r##"<svg width="100" height="100">
+        <defs><symbol id="panel" viewBox="0 0 100 100"><svg width="10" height="10"><rect width="5" height="5"/></svg></symbol></defs>
+        {}<use href="#panel"/>{}<use href="#panel"/>
+        </svg>"##,
+        "<svg width=\"100\" height=\"100\">".repeat(usize::from(svg_viewport::MAX_DEPTH) - 1),
+        "</svg>".repeat(usize::from(svg_viewport::MAX_DEPTH) - 1),
+    );
+    let image = parse_svg_document(&source).unwrap();
+    assert_eq!(
+        balance(&image.elements),
+        (usize::from(svg_viewport::MAX_DEPTH), 1),
+        "the symbol's own clip must count before parsing its nested viewport"
+    );
+
+    for overflow in ["hidden", "visible"] {
+        let source = format!(
+            r##"<svg width="100" height="100">
+            <defs><symbol id="invalid" viewBox="0 0 1e-38 10" preserveAspectRatio="none" overflow="{overflow}"><rect width="5" height="5"/></symbol></defs>
+            <use href="#invalid" width="1e38" height="10"/>
+            <rect width="7" height="7"/>
+            </svg>"##,
+        );
+        let image = parse_svg_document(&source).unwrap();
+        assert_eq!(balance(&image.elements), (0, 1));
+        assert!(matches!(image.elements.as_slice(), [SvgElement::Rect(rect)] if rect.w == 7.0));
+    }
+}
+
+#[test]
 fn viewport_polygon_intersection_rejects_disjoint_rotated_bounds_and_handles_reflections() {
     let diamond = [(0.0, 1.0), (1.0, 0.0), (2.0, 1.0), (1.0, 2.0)];
     let mut disjoint = vec![(0.0, 0.0), (0.4, 0.0), (0.4, 0.4), (0.0, 0.4)];

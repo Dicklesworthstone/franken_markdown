@@ -4876,11 +4876,14 @@ where
             count += 1;
             continue;
         }
-        if !cell.is_empty() {
-            let core = cell.trim_start_matches(':').trim_end_matches(':');
-            if core.is_empty() || !core.as_bytes().iter().all(|byte| *byte == b'-') {
-                return None;
-            }
+        // Every delimiter cell needs at least one hyphen and no more than
+        // one alignment colon at either edge. Accepting empty cells or
+        // repeated colons invents a table from ordinary paragraph text; its
+        // row truncation can discard content and expose false references.
+        let core = cell.strip_prefix(':').unwrap_or(cell);
+        let core = core.strip_suffix(':').unwrap_or(core);
+        if core.is_empty() || !core.as_bytes().iter().all(|byte| *byte == b'-') {
+            return None;
         }
         let left = cell.starts_with(':');
         let right = cell.ends_with(':');
@@ -10548,12 +10551,11 @@ mod table_row_split_tests {
     }
 
     #[test]
-    fn validated_delimiter_alignments_preserve_legacy_shape_and_rejections() {
+    fn validated_delimiter_alignments_require_hyphens_and_single_edge_colons() {
         for line in [
             "| --- | :--- | ---: | :---: |",
             "---|:---:|---:",
-            "|---||---|",
-            "| ::---:: |",
+            "| - | :- | -: | :-: |",
         ] {
             let expected_align = split_table_delimiter_alignments(line);
             assert_eq!(
@@ -10569,6 +10571,8 @@ mod table_row_split_tests {
         }
 
         for line in [
+            "|---||---|",
+            "| ::---:: |",
             "| : |",
             "| - | : |",
             "| --- | :-x |",

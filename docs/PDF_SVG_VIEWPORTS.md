@@ -83,8 +83,11 @@ skipped, and admitted scopes are closed when malformed or truncated reused
 content ends. Empty scopes alone do not turn an empty SVG into a rendered
 figure.
 
-This support covers nested `<svg>` and instantiated `<symbol>` viewports.
-Symbol-specific `x`, `y`, `refX`, and `refY` positioning remains unsupported;
-use the instance's `x` and `y` and supported transforms for placement. The native
+A local `<use>` can reference an `<svg id="…">` or a `<symbol id="…">`.
+The referenced element's own `x` and `y` offset its viewport within the use
+instance. Percentage offsets use the enclosing viewport. Instance width and
+height override the referenced dimensions. Symbol definitions paint only
+at their use sites, including symbols declared inside a reused group.
+Symbol reference-point attributes (`refX` and `refY`) remain unsupported. The native
 renderer remains a bounded SVG subset, rather than a complete browser SVG
 implementation.

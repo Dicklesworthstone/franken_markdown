@@ -6569,6 +6569,7 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
         if matches!(
             tag_lower,
             "defs"
+                | "symbol"
                 | "style"
                 | "script"
                 | "foreignobject"
@@ -10239,7 +10240,7 @@ fn parse_svg_reusable_defs(src: &str, referenced_ids: &[String]) -> Vec<SvgReusa
         {
             continue;
         }
-        let body = if !self_closing && matches!(local, "g" | "symbol" | "a" | "text") {
+        let body = if !self_closing && matches!(local, "g" | "svg" | "symbol" | "a" | "text") {
             find_svg_matching_end_tag(src, pos, local).and_then(|end_open| {
                 src.get(pos..end_open)
                     .and_then(|body| (body.len() <= 256 * 1024).then(|| body.to_string()))
@@ -10247,7 +10248,7 @@ fn parse_svg_reusable_defs(src: &str, referenced_ids: &[String]) -> Vec<SvgReusa
         } else {
             None
         };
-        let (view_box, preserve_aspect) = if local == "symbol" {
+        let (view_box, preserve_aspect) = if matches!(local, "symbol" | "svg") {
             (
                 parse_svg_view_box(&attrs),
                 parse_svg_preserve_aspect_ratio(svg_attr(&attrs, "preserveaspectratio")),
@@ -10274,6 +10275,7 @@ fn svg_reusable_tag(local: &str) -> bool {
     matches!(
         local,
         "g" | "symbol"
+            | "svg"
             | "a"
             | "use"
             | "text"
@@ -13632,7 +13634,7 @@ fn parse_svg_use_elements(
         ancestors,
     );
     match def.tag.as_str() {
-        "g" | "symbol" | "a" => def.body.as_deref().map_or_else(Vec::new, |body| {
+        "g" | "svg" | "symbol" | "a" => def.body.as_deref().map_or_else(Vec::new, |body| {
             // The referenced element's transform establishes its viewport
             // coordinates before viewBox maps the symbol's descendants.
             let mut group_base = parse_svg_style_with_ancestors(
@@ -13647,8 +13649,8 @@ fn parse_svg_use_elements(
                 filter_shadows,
                 ancestors,
             );
-            let viewport_clip = if def.tag == "symbol" {
-                let Some((style, clip)) = parse_svg_symbol_use_base_style(attrs, group_base, def)
+            let viewport_clip = if matches!(def.tag.as_str(), "symbol" | "svg") {
+                let Some((style, clip)) = parse_svg_instance_viewport(attrs, group_base, def)
                 else {
                     return Vec::new();
                 };
@@ -13763,7 +13765,7 @@ fn parse_svg_fragment_href(value: &str) -> Option<&str> {
     parse_svg_paint_url_id(value)
 }
 
-fn parse_svg_symbol_use_base_style(
+fn parse_svg_instance_viewport(
     attrs: &[(String, String)],
     mut style: SvgStyle,
     def: &SvgReusableDef,
@@ -13783,6 +13785,11 @@ fn parse_svg_symbol_use_base_style(
         w: svg_geometry::use_dimension(attrs, &def.attrs, "width", parent)?,
         h: svg_geometry::use_dimension(attrs, &def.attrs, "height", parent)?,
     };
+    let x = svg_geometry::attribute(&def.attrs, "x", Some(parent)).unwrap_or(0.0);
+    let y = svg_geometry::attribute(&def.attrs, "y", Some(parent)).unwrap_or(0.0);
+    if x != 0.0 || y != 0.0 {
+        style.transform = style.transform.concat(SvgTransform::translate(x, y));
+    }
     let clip = if style.overflow_hidden {
         Some(svg_viewport::rectangle(
             (0.0, 0.0, viewport.w, viewport.h),
@@ -13937,7 +13944,7 @@ fn parse_svg_reusable_body_elements(
             if skip_depth > 0 {
                 skip_depth = skip_depth.saturating_sub(1);
             } else if style_stack.len() > 1
-                && (matches!(tag_lower, "g" | "symbol" | "a")
+                && (matches!(tag_lower, "g" | "a")
                     || (tag_lower == "svg"
                         && style_stack
                             .last()
@@ -13960,7 +13967,14 @@ fn parse_svg_reusable_body_elements(
         }
         if matches!(
             tag_lower,
-            "defs" | "style" | "script" | "foreignobject" | "iframe" | "object" | "embed"
+            "defs"
+                | "symbol"
+                | "style"
+                | "script"
+                | "foreignobject"
+                | "iframe"
+                | "object"
+                | "embed"
         ) {
             if !self_closing {
                 skip_depth = 1;
@@ -13973,7 +13987,7 @@ fn parse_svg_reusable_body_elements(
         let inherited_link = link_stack.last().cloned().unwrap_or(None);
         let previous_elements = elements.len();
         match tag_lower {
-            "svg" | "g" | "symbol" | "a" => {
+            "svg" | "g" | "a" => {
                 let mut viewport_scope = false;
                 let mut container_style = parse_svg_style_with_ancestors(
                     tag_lower,

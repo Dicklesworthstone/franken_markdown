@@ -980,3 +980,56 @@ fn symbol_dimensions_and_depth_limits_restore_sibling_rendering() {
     pdf.assert_color([180.0, 90.0], BLUE);
     pdf.assert_links("symbol-bounds", &[[100.0, 20.0, 140.0, 50.0]]);
 }
+
+#[test]
+fn use_can_instance_svg_documents_with_their_own_position_and_dimensions() {
+    // The graphic is defined once. The first use keeps its declared size,
+    // the second overrides it and the third intentionally suppresses it.
+    let pdf = render(
+        300.0,
+        200.0,
+        "",
+        r##"
+        <defs><svg id="tile" x="10%" y="5%" width="40" height="20"
+                viewBox="5 10 20 10" preserveAspectRatio="none">
+            <a href="https://example.com/tile"><rect x="-100" y="-100" width="500" height="500" fill="red"/></a>
+            <rect x="10" y="12" width="4" height="3" fill="blue"/>
+        </svg></defs>
+        <use href="#tile" x="10" y="20"/>
+        <use href="#tile" x="100" y="50" width="80" height="60"/>
+        <use href="#tile" x="10" y="120" width="0"/>
+        <rect x="240" y="150" width="10" height="10" fill="#00ff00"/>"##,
+    );
+    pdf.assert_links(
+        "tile",
+        &[[40.0, 30.0, 80.0, 50.0], [130.0, 60.0, 210.0, 120.0]],
+    );
+    pdf.assert_color([54.0, 37.0], BLUE);
+    pdf.assert_color([158.0, 80.0], BLUE);
+    pdf.assert_color([41.0, 31.0], RED);
+    pdf.assert_color([129.0, 61.0], WHITE);
+    pdf.assert_color([51.0, 131.0], WHITE);
+    pdf.assert_color([245.0, 155.0], GREEN);
+}
+
+#[test]
+fn symbols_only_paint_when_instantiated_including_inside_reused_groups() {
+    let pdf = render(
+        200.0,
+        120.0,
+        "",
+        r##"
+        <symbol id="stamp" x="5" y="10" width="20" height="20">
+            <a href="https://example.com/stamp"><rect width="20" height="20" fill="blue"/></a>
+        </symbol>
+        <defs><g id="panel">
+            <symbol id="unused"><rect width="50" height="50" fill="red"/></symbol>
+            <use href="#stamp" x="10"/>
+        </g></defs>
+        <use href="#panel" x="80" y="30"/>"##,
+    );
+    pdf.assert_color([10.0, 15.0], WHITE);
+    pdf.assert_color([82.0, 32.0], WHITE);
+    pdf.assert_color([100.0, 45.0], BLUE);
+    pdf.assert_links("stamp", &[[95.0, 40.0, 115.0, 60.0]]);
+}

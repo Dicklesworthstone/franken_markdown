@@ -1406,7 +1406,9 @@ Honest about what the renderer does not do yet.
   embedded PNG/JPEG/GIFs, marker view boxes/orientation/units, and `paint-order` behavior
   needed by the current showcase and frankenmermaid output. Unsupported SVG
   features are reported as structured render warnings rather than silently
-  pretending to match a browser.
+  pretending to match a browser. Nested SVG panels preserve viewport clipping
+  across shapes, text and embedded images; see [viewport behavior and link
+  bounds](docs/PDF_SVG_VIEWPORTS.md) for overflow controls and supported scope.
 - **CommonMark coverage is high and measured.** Against the official
   CommonMark 0.31.2 suite (`scripts/commonmark-conformance.sh`), **589/652
   examples match** after normalizing fmd's styled HTML (97.2% of the 606 in-scope

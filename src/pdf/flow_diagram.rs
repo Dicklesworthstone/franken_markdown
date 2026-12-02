@@ -286,6 +286,9 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn element(&mut self, element: &SvgElement) -> Result<(), &'static str> {
         let (ops, style, start, end) = match element {
+            SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip => {
+                return Err("nested SVG viewports are outside the diagram drawing profile");
+            }
             SvgElement::Rect(rect) => {
                 if rect.link.is_some() {
                     return Err("compiled diagram contains an interactive shape");

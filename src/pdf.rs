@@ -79,6 +79,7 @@ mod quote_geometry;
 mod running;
 pub(crate) mod source_navigation;
 mod svg_geometry;
+mod svg_viewport;
 mod table_panels;
 mod text_composition;
 mod text_positioning;
@@ -96,6 +97,9 @@ mod text_composition_tests;
 
 #[cfg(test)]
 mod svg_text_coordinates_tests;
+
+#[cfg(test)]
+mod svg_viewport_tests;
 
 #[cfg(not(target_arch = "wasm32"))]
 type PdfStageStart = std::time::Instant;
@@ -700,6 +704,8 @@ impl SvgTransform {
 
 #[derive(Clone)]
 enum SvgElement {
+    PushViewportClip(svg_viewport::Clip),
+    PopViewportClip,
     Rect(SvgRect),
     Ellipse(SvgEllipse),
     Line(SvgLine),
@@ -1178,6 +1184,9 @@ struct SvgFilterShadow {
 struct SvgStyle {
     // User-space dimensions of the nearest actual SVG viewport.
     geometry_viewport: Option<SvgViewport>,
+    viewport_clip_depth: u8,
+    // Computed overflow is not inherited; explicit `inherit` reads the parent.
+    overflow_hidden: bool,
     color: SvgColor,
     color_alpha: f32,
     fill: Option<(f32, f32, f32)>,
@@ -1226,6 +1235,8 @@ struct SvgStyle {
 impl SvgStyle {
     const INITIAL: Self = Self {
         geometry_viewport: None,
+        viewport_clip_depth: 0,
+        overflow_hidden: false,
         color: (0.0, 0.0, 0.0),
         color_alpha: 1.0,
         fill: Some((0.0, 0.0, 0.0)),
@@ -1280,6 +1291,7 @@ enum SvgContextPaint {
 
 #[derive(Clone, Copy, Default)]
 struct SvgStylePatch {
+    overflow: Option<SvgOverflowPatch>,
     color: Option<SvgColor>,
     color_alpha: Option<f32>,
     fill: Option<Option<(f32, f32, f32)>>,
@@ -1330,6 +1342,12 @@ struct SvgStylePatch {
 #[derive(Clone, Copy, PartialEq)]
 enum SvgOpacityPatch {
     Value(f32),
+    Inherit,
+}
+
+#[derive(Clone, Copy)]
+enum SvgOverflowPatch {
+    Hidden(bool),
     Inherit,
 }
 
@@ -6471,8 +6489,11 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
     let mut preserve_aspect = SvgPreserveAspectRatio::DEFAULT;
     let mut root_background = None;
     let mut elements = Vec::new();
+    let mut drawable_count = 0usize;
+    let mut viewport_scope_count = 0usize;
     let mut skip_depth = 0usize;
     let mut style_stack = vec![SvgStyle::INITIAL];
+    let mut viewport_scopes = vec![false];
     let mut link_stack: Vec<Option<LinkTarget>> = vec![None];
     let mut selector_stack: Vec<SvgCssAncestor> = Vec::new();
     let css_vars = parse_svg_css_variables(src);
@@ -6531,6 +6552,9 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
                 skip_depth = skip_depth.saturating_sub(1);
             } else if matches!(tag_lower, "svg" | "g" | "a") && style_stack.len() > 1 {
                 style_stack.pop();
+                if viewport_scopes.pop() == Some(true) {
+                    elements.push(SvgElement::PopViewportClip);
+                }
                 link_stack.pop();
                 selector_stack.pop();
             }
@@ -6575,8 +6599,10 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
             &filter_shadows,
             &selector_stack,
         );
+        let previous_elements = elements.len();
         match tag_lower {
             "svg" => {
+                let mut viewport_scope = false;
                 let geometry = if let Some(parent) = inherited.geometry_viewport {
                     let Some(geometry) = svg_geometry::nested_geometry(&attrs, parent) else {
                         if !self_closing {
@@ -6595,6 +6621,24 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
                         }
                         continue;
                     };
+                    if container_style.overflow_hidden && !self_closing {
+                        if container_style.viewport_clip_depth >= svg_viewport::MAX_DEPTH {
+                            skip_depth = 1;
+                            continue;
+                        }
+                        let Some(clip) = svg_viewport::nested_clip(
+                            &attrs,
+                            parent,
+                            geometry,
+                            container_style.transform,
+                        ) else {
+                            skip_depth = 1;
+                            continue;
+                        };
+                        elements.push(SvgElement::PushViewportClip(clip));
+                        container_style.viewport_clip_depth += 1;
+                        viewport_scope = true;
+                    }
                     container_style.transform = transform;
                     geometry
                 } else {
@@ -6614,17 +6658,20 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
                 }
                 if !self_closing {
                     style_stack.push(container_style);
+                    viewport_scopes.push(viewport_scope);
                     link_stack.push(inherited_link);
                     selector_stack.push(svg_css_ancestor(tag_lower, &attrs));
                 }
             }
             "g" if !self_closing => {
                 style_stack.push(container_style);
+                viewport_scopes.push(false);
                 link_stack.push(inherited_link);
                 selector_stack.push(svg_css_ancestor(tag_lower, &attrs));
             }
             "a" if !self_closing => {
                 style_stack.push(container_style);
+                viewport_scopes.push(false);
                 link_stack.push(parse_svg_anchor_link(&attrs).unwrap_or(inherited_link));
                 selector_stack.push(svg_css_ancestor(tag_lower, &attrs));
             }
@@ -6830,17 +6877,39 @@ fn parse_svg_document(src: &str) -> Option<PdfSvgImage> {
             _ => {}
         }
 
-        if elements.len() > 4096 {
+        for element in &elements[previous_elements..] {
+            match element {
+                SvgElement::PushViewportClip(_) => viewport_scope_count += 1,
+                SvgElement::PopViewportClip => {}
+                _ => drawable_count += 1,
+            }
+        }
+        // Scope events have their own bound and never consume the existing
+        // drawable inventory. Each admitted start owns at most one end.
+        if drawable_count > 4096 || viewport_scope_count > 4096 {
             return None;
         }
     }
 
+    // Incomplete XML has historically retained its admitted shapes. Close any
+    // remaining viewport scopes so recovery cannot clip subsequent content.
+    for clipped in viewport_scopes.into_iter().rev() {
+        if clipped {
+            elements.push(SvgElement::PopViewportClip);
+        }
+    }
     let view_box = view_box?;
     let viewport = viewport.unwrap_or(SvgViewport {
         w: view_box.w,
         h: view_box.h,
     });
-    if elements.is_empty() && root_background.is_none() {
+    if !elements.iter().any(|element| {
+        !matches!(
+            element,
+            SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip
+        )
+    }) && root_background.is_none()
+    {
         return None;
     }
     Some(PdfSvgImage {
@@ -8283,6 +8352,8 @@ fn parse_svg_line(
                 white_space: inherited.white_space,
                 text_decoration: inherited.text_decoration,
                 geometry_viewport: inherited.geometry_viewport,
+                viewport_clip_depth: inherited.viewport_clip_depth,
+                overflow_hidden: inherited.overflow_hidden,
             },
             css_rules,
             gradients,
@@ -8364,6 +8435,8 @@ fn parse_svg_poly(
             white_space: inherited.white_space,
             text_decoration: inherited.text_decoration,
             geometry_viewport: inherited.geometry_viewport,
+            viewport_clip_depth: inherited.viewport_clip_depth,
+            overflow_hidden: inherited.overflow_hidden,
         }
     };
     let marker_refs = parse_svg_marker_refs_for_element(
@@ -10551,6 +10624,7 @@ fn svg_pattern_representative_color(elements: &[SvgElement]) -> Option<SvgColor>
 
 fn svg_element_representative_color(element: &SvgElement) -> Option<SvgColor> {
     let style = match element {
+        SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip => None,
         SvgElement::Rect(rect) => Some(rect.style),
         SvgElement::Ellipse(ellipse) => Some(ellipse.style),
         SvgElement::Line(line) => Some(line.style),
@@ -12124,8 +12198,18 @@ fn parse_svg_style_with_ancestors(
     let inherited_opacity = style.opacity;
     let inherited_style = style;
     style.opacity = 1.0;
+    // SVG's UA default clips nested viewports. Overflow itself is a
+    // non-inherited CSS property; a visible parent does not disable this.
+    style.overflow_hidden =
+        tag == "symbol" || (tag == "svg" && inherited_style.geometry_viewport.is_some());
     let inherited_font_size = style.font_size;
     let inherited_display_visible = style.display_visible;
+
+    if let Some(overflow) =
+        svg_attr(attrs, "overflow").and_then(|value| parse_svg_overflow(value, &scoped_css_vars))
+    {
+        apply_svg_overflow_patch(&mut style, inherited_style, overflow);
+    }
 
     apply_svg_color_attr(&mut style, svg_attr(attrs, "color"), &scoped_css_vars);
     apply_svg_transform_attr(&mut style, svg_attr(attrs, "transform"));
@@ -12772,6 +12856,11 @@ fn parse_svg_style_patch(
                 }
             }
             "display" => patch.display_visible = parse_svg_display_visible(value),
+            "overflow" => {
+                if let Some(overflow) = parse_svg_overflow(value, css_vars) {
+                    patch.overflow = Some(overflow);
+                }
+            }
             "visibility" => patch.visibility_visible = parse_svg_visibility_visible(value),
             "filter" => patch.shadow = parse_svg_filter_shadow(value, filter_shadows, css_vars),
             "transform" => patch.transform = parse_svg_transform(value),
@@ -13006,6 +13095,9 @@ fn apply_svg_style_patch(
     inherited_style: SvgStyle,
     inherited_display_visible: bool,
 ) {
+    if let Some(overflow) = patch.overflow {
+        apply_svg_overflow_patch(style, inherited_style, overflow);
+    }
     if let Some(color) = patch.color {
         apply_svg_color(style, color, patch.color_alpha.unwrap_or(1.0));
     }
@@ -13189,6 +13281,32 @@ fn apply_svg_opacity_patch(target: &mut f32, inherited: f32, patch: SvgOpacityPa
     }
 }
 
+fn parse_svg_overflow(value: &str, css_vars: &[SvgCssVariable]) -> Option<SvgOverflowPatch> {
+    let resolved;
+    let value = clean_svg_css_keyword_value(value);
+    let value = if value.starts_with("var(") {
+        resolved = resolve_svg_css_value(value, css_vars, 0)?;
+        clean_svg_css_keyword_value(&resolved)
+    } else {
+        value
+    };
+    match value.to_ascii_lowercase().as_str() {
+        "hidden" | "scroll" | "clip" => Some(SvgOverflowPatch::Hidden(true)),
+        // SVG2 requires auto to act as visible when there is no scrolling
+        // mechanism. PDF is a static surface; it cannot reveal clipped ink.
+        "visible" | "auto" | "initial" | "unset" => Some(SvgOverflowPatch::Hidden(false)),
+        "inherit" => Some(SvgOverflowPatch::Inherit),
+        _ => None,
+    }
+}
+
+fn apply_svg_overflow_patch(style: &mut SvgStyle, inherited: SvgStyle, patch: SvgOverflowPatch) {
+    style.overflow_hidden = match patch {
+        SvgOverflowPatch::Hidden(hidden) => hidden,
+        SvgOverflowPatch::Inherit => inherited.overflow_hidden,
+    };
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_svg_style_declaration(
     style: &mut SvgStyle,
@@ -13206,6 +13324,11 @@ fn apply_svg_style_declaration(
     let value = clean_svg_css_keyword_value(value);
     match name {
         "color" => apply_svg_color_attr(style, Some(value), css_vars),
+        "overflow" => {
+            if let Some(overflow) = parse_svg_overflow(value, css_vars) {
+                apply_svg_overflow_patch(style, inherited_style, overflow);
+            }
+        }
         "fill" | "stroke" => {
             if parse_svg_inherited_paint(name, value, css_vars) {
                 apply_svg_inherited_paint(style, name, inherited_style);
@@ -13741,9 +13864,12 @@ fn parse_svg_reusable_body_elements(
         return Vec::new();
     }
     let mut elements = Vec::new();
+    let mut drawable_count = 0usize;
+    let mut viewport_scope_count = 0usize;
     let mut pos = 0usize;
     let mut skip_depth = 0usize;
     let mut style_stack = vec![inherited];
+    let mut viewport_scopes = vec![false];
     let mut link_stack: Vec<Option<LinkTarget>> = vec![inherited_link.cloned()];
     let mut selector_stack = ancestors.to_vec();
     while let Some(open_rel) = body.get(pos..).and_then(|s| s.find('<')) {
@@ -13784,6 +13910,9 @@ fn parse_svg_reusable_body_elements(
                             .is_some_and(|style| style.geometry_viewport.is_some())))
             {
                 style_stack.pop();
+                if viewport_scopes.pop() == Some(true) {
+                    elements.push(SvgElement::PopViewportClip);
+                }
                 link_stack.pop();
                 selector_stack.pop();
             }
@@ -13808,8 +13937,10 @@ fn parse_svg_reusable_body_elements(
         let attrs = parse_svg_attrs(attrs_src);
         let inherited = style_stack.last().copied().unwrap_or(SvgStyle::INITIAL);
         let inherited_link = link_stack.last().cloned().unwrap_or(None);
+        let previous_elements = elements.len();
         match tag_lower {
             "svg" | "g" | "symbol" | "a" => {
+                let mut viewport_scope = false;
                 let mut container_style = parse_svg_style_with_ancestors(
                     tag_lower,
                     &attrs,
@@ -13844,12 +13975,31 @@ fn parse_svg_reusable_body_elements(
                         }
                         continue;
                     };
+                    if container_style.overflow_hidden && !self_closing {
+                        if container_style.viewport_clip_depth >= svg_viewport::MAX_DEPTH {
+                            skip_depth = 1;
+                            continue;
+                        }
+                        let Some(clip) = svg_viewport::nested_clip(
+                            &attrs,
+                            parent,
+                            geometry,
+                            container_style.transform,
+                        ) else {
+                            skip_depth = 1;
+                            continue;
+                        };
+                        elements.push(SvgElement::PushViewportClip(clip));
+                        container_style.viewport_clip_depth += 1;
+                        viewport_scope = true;
+                    }
                     container_style.transform = transform;
                     container_style.geometry_viewport =
                         Some(svg_geometry::viewport(geometry.view_box));
                 }
                 if !self_closing {
                     style_stack.push(container_style);
+                    viewport_scopes.push(viewport_scope);
                     let next_link = if tag_lower == "a" {
                         parse_svg_anchor_link(&attrs).unwrap_or(inherited_link)
                     } else {
@@ -13918,8 +14068,22 @@ fn parse_svg_reusable_body_elements(
                 }
             }
         }
-        if elements.len() > 1024 {
+        for element in &elements[previous_elements..] {
+            match element {
+                SvgElement::PushViewportClip(_) => viewport_scope_count += 1,
+                SvgElement::PopViewportClip => {}
+                _ => drawable_count += 1,
+            }
+        }
+        if drawable_count > 1024 || viewport_scope_count > 1024 {
             break;
+        }
+    }
+    // The bounded reusable-body parser can stop at its element limit or at
+    // malformed XML. Its caller must always receive balanced clip scopes.
+    for clipped in viewport_scopes.into_iter().rev() {
+        if clipped {
+            elements.push(SvgElement::PopViewportClip);
         }
     }
     elements
@@ -26802,21 +26966,7 @@ fn append_svg_image_transform_prefix(body: &mut String, transform: SvgImageTrans
         if index != 0 {
             body.push(' ');
         }
-        let value = finite_pdf_scalar(value);
-        let mut magnitude = value.abs();
-        let mut precision = 9;
-        while magnitude > 0.0 && magnitude < 1.0 && precision < 55 {
-            magnitude *= 10.0;
-            precision += 1;
-        }
-        let start = body.len();
-        let _ = write!(body, "{value:.precision$}");
-        while body.len() > start && body.ends_with('0') {
-            body.pop();
-        }
-        if body.ends_with('.') {
-            body.pop();
-        }
+        append_svg_pdf_scalar(body, value);
     }
     body.push_str(" cm\n");
 }
@@ -27005,6 +27155,7 @@ fn draw_svg_image(
     }
 
     let mut in_shape_group = false;
+    let mut viewport_clips = Vec::new();
     let resources = SvgPaintResources {
         gradients: &svg.gradients,
         patterns: &svg.patterns,
@@ -27020,10 +27171,33 @@ fn draw_svg_image(
         shaped_cache,
     };
     for element in &svg.elements {
+        if matches!(
+            element,
+            SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip
+        ) {
+            if in_shape_group {
+                body.push_str("Q\n");
+                in_shape_group = false;
+            }
+            match element {
+                SvgElement::PushViewportClip(clip) => viewport_clips.push(*clip),
+                SvgElement::PopViewportClip => {
+                    viewport_clips.pop();
+                }
+                _ => {}
+            }
+            continue;
+        }
         if let SvgElement::Text(text) = element {
             if in_shape_group {
                 body.push_str("Q\n");
                 in_shape_group = false;
+            }
+            if !viewport_clips.is_empty() {
+                body.push_str("q\n");
+                for clip in &viewport_clips {
+                    append_svg_viewport_clip(body, clip.map(|(x, y)| transform.map_point(x, y)));
+                }
             }
             draw_svg_text(
                 body,
@@ -27036,13 +27210,19 @@ fn draw_svg_image(
                 shaped_cache,
                 page_resources.alpha_states,
             );
+            if !viewport_clips.is_empty() {
+                body.push_str("Q\n");
+            }
             if image.link.is_none() {
-                push_svg_link_annotation(annots, element, transform);
+                push_svg_link_annotation(annots, element, transform, &viewport_clips);
             }
             continue;
         }
         if !in_shape_group {
             append_svg_image_transform_prefix(body, transform);
+            for clip in &viewport_clips {
+                append_svg_viewport_clip(body, *clip);
+            }
             in_shape_group = true;
         }
         draw_svg_shape(
@@ -27055,7 +27235,7 @@ fn draw_svg_image(
         // A Markdown link wraps the image as one interactive figure. Embedded
         // SVG anchors must not create overlapping hitboxes for other targets.
         if image.link.is_none() {
-            push_svg_link_annotation(annots, element, transform);
+            push_svg_link_annotation(annots, element, transform, &viewport_clips);
         }
     }
     if in_shape_group {
@@ -27067,6 +27247,7 @@ fn push_svg_link_annotation(
     annots: &mut Vec<LinkAnnotation>,
     element: &SvgElement,
     image_transform: SvgImageTransform,
+    viewport_clips: &[svg_viewport::Clip],
 ) {
     let Some(target) = svg_element_link(element) else {
         return;
@@ -27077,7 +27258,12 @@ fn push_svg_link_annotation(
     let Some((bbox, transform)) = svg_element_link_bbox(element) else {
         return;
     };
-    let Some(rect) = svg_bbox_pdf_rect(bbox, transform, image_transform) else {
+    let rect = if viewport_clips.is_empty() {
+        svg_bbox_pdf_rect(bbox, transform, image_transform)
+    } else {
+        svg_clipped_bbox_pdf_rect(bbox, transform, image_transform, viewport_clips)
+    };
+    let Some(rect) = rect else {
         return;
     };
     annots.push(LinkAnnotation {
@@ -27089,6 +27275,7 @@ fn push_svg_link_annotation(
 
 fn svg_element_link(element: &SvgElement) -> Option<&LinkTarget> {
     match element {
+        SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip => None,
         SvgElement::Rect(rect) => rect.link.as_ref(),
         SvgElement::Ellipse(ellipse) => ellipse.link.as_ref(),
         SvgElement::Line(line) => line.link.as_ref(),
@@ -27101,6 +27288,7 @@ fn svg_element_link(element: &SvgElement) -> Option<&LinkTarget> {
 
 fn svg_element_visible_for_link(element: &SvgElement) -> bool {
     match element {
+        SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip => false,
         SvgElement::Rect(rect) => svg_style_has_link_paint(rect.style),
         SvgElement::Ellipse(ellipse) => svg_style_has_link_paint(ellipse.style),
         SvgElement::Line(line) => svg_style_has_link_paint(line.style),
@@ -27125,6 +27313,7 @@ fn svg_style_has_link_paint(style: SvgStyle) -> bool {
 
 fn svg_element_link_bbox(element: &SvgElement) -> Option<((f32, f32, f32, f32), SvgTransform)> {
     match element {
+        SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip => None,
         SvgElement::Rect(rect) => {
             let bbox = (rect.x, rect.y, rect.w, rect.h);
             Some((
@@ -27256,6 +27445,79 @@ fn svg_bbox_pdf_rect(
     (rect.x1 - rect.x0 > 0.5 && rect.y1 - rect.y0 > 0.5).then_some(rect)
 }
 
+fn svg_clipped_bbox_pdf_rect(
+    bbox: (f32, f32, f32, f32),
+    transform: SvgTransform,
+    image_transform: SvgImageTransform,
+    clips: &[svg_viewport::Clip],
+) -> Option<Rect> {
+    if bbox.2 <= 0.001 || bbox.3 <= 0.001 {
+        return None;
+    }
+    let mut polygon: Vec<_> = svg_viewport::rectangle(bbox, transform)?
+        .into_iter()
+        .map(|(x, y)| (f64::from(x), f64::from(y)))
+        .collect();
+    for clip in clips {
+        svg_viewport::intersect(&mut polygon, *clip);
+        if polygon.is_empty() {
+            return None;
+        }
+    }
+    // LinkAnnotation currently supports a rectangular hitbox. Intersect the
+    // actual quadrilaterals first so disjoint rotated regions earn no link;
+    // the remaining polygon's bounding rectangle can still contain corners
+    // outside a rotated viewport. Exact polygon hitboxes require QuadPoints.
+    let mut rect = Rect {
+        x0: f32::INFINITY,
+        y0: f32::INFINITY,
+        x1: f32::NEG_INFINITY,
+        y1: f32::NEG_INFINITY,
+    };
+    for (x, y) in polygon {
+        let (x, y) = image_transform.map_point(x as f32, y as f32);
+        rect.x0 = rect.x0.min(x);
+        rect.y0 = rect.y0.min(y);
+        rect.x1 = rect.x1.max(x);
+        rect.y1 = rect.y1.max(y);
+    }
+    if let Some((x, y, w, h)) = image_transform.viewport_clip {
+        rect.x0 = rect.x0.max(x);
+        rect.y0 = rect.y0.max(y);
+        rect.x1 = rect.x1.min(x + w);
+        rect.y1 = rect.y1.min(y + h);
+    }
+    (rect.x1 - rect.x0 > 0.5 && rect.y1 - rect.y0 > 0.5).then_some(rect)
+}
+
+fn append_svg_viewport_clip(body: &mut String, clip: svg_viewport::Clip) {
+    for (index, (x, y)) in clip.into_iter().enumerate() {
+        append_svg_pdf_scalar(body, x);
+        body.push(' ');
+        append_svg_pdf_scalar(body, y);
+        body.push_str(if index == 0 { " m " } else { " l " });
+    }
+    body.push_str("h W n\n");
+}
+
+fn append_svg_pdf_scalar(body: &mut String, value: f32) {
+    let value = finite_pdf_scalar(value);
+    let mut magnitude = value.abs();
+    let mut precision = 9;
+    while magnitude > 0.0 && magnitude < 1.0 && precision < 55 {
+        magnitude *= 10.0;
+        precision += 1;
+    }
+    let start = body.len();
+    let _ = write!(body, "{value:.precision$}");
+    while body.len() > start && body.ends_with('0') {
+        body.pop();
+    }
+    if body.ends_with('.') {
+        body.pop();
+    }
+}
+
 fn draw_svg_shape(
     body: &mut String,
     element: &SvgElement,
@@ -27333,7 +27595,7 @@ fn draw_svg_shape(
             page_resources,
             resources.stroke_scale,
         ),
-        SvgElement::Text(_) => {}
+        SvgElement::Text(_) | SvgElement::PushViewportClip(_) | SvgElement::PopViewportClip => {}
     }
 }
 
@@ -27498,6 +27760,8 @@ fn draw_svg_line(
         white_space: line.style.white_space,
         text_decoration: line.style.text_decoration,
         geometry_viewport: line.style.geometry_viewport,
+        viewport_clip_depth: line.style.viewport_clip_depth,
+        overflow_hidden: line.style.overflow_hidden,
     };
     let style = svg_style_with_non_scaling_stroke(style, stroke_scale);
     if !svg_style_has_paint(style) && !has_markers {
@@ -28732,8 +28996,20 @@ fn draw_svg_embedded_vector_image(
         image_index,
         stroke_scale,
     };
+    let mut viewport_depth = 0usize;
     for element in &svg.elements {
         match element {
+            SvgElement::PushViewportClip(clip) => {
+                body.push_str("q\n");
+                append_svg_viewport_clip(body, *clip);
+                viewport_depth += 1;
+            }
+            SvgElement::PopViewportClip => {
+                if viewport_depth > 0 {
+                    body.push_str("Q\n");
+                    viewport_depth -= 1;
+                }
+            }
             SvgElement::Text(text) => {
                 if let Some(text_resources) = text_resources {
                     draw_svg_text(
@@ -28751,6 +29027,9 @@ fn draw_svg_embedded_vector_image(
             }
             _ => draw_svg_shape(body, element, resources, text_resources, page_resources),
         }
+    }
+    for _ in 0..viewport_depth {
+        body.push_str("Q\n");
     }
     body.push_str("Q\n");
 }
@@ -29582,8 +29861,25 @@ where
                 append_pdf_cm_operator(body, bw, 0.0, 0.0, bh, 0.0, 0.0);
                 body.push(' ');
             }
+            let mut viewport_depth = 0usize;
             for element in &pattern.elements {
-                draw_svg_shape(body, element, resources, None, page_resources);
+                match element {
+                    SvgElement::PushViewportClip(clip) => {
+                        body.push_str("q\n");
+                        append_svg_viewport_clip(body, *clip);
+                        viewport_depth += 1;
+                    }
+                    SvgElement::PopViewportClip => {
+                        if viewport_depth > 0 {
+                            body.push_str("Q\n");
+                            viewport_depth -= 1;
+                        }
+                    }
+                    _ => draw_svg_shape(body, element, resources, None, page_resources),
+                }
+            }
+            for _ in 0..viewport_depth {
+                body.push_str("Q\n");
             }
             body.push_str("Q\n");
         }

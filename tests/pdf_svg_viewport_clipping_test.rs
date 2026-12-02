@@ -1033,3 +1033,30 @@ fn symbols_only_paint_when_instantiated_including_inside_reused_groups() {
     pdf.assert_color([100.0, 45.0], BLUE);
     pdf.assert_links("stamp", &[[95.0, 40.0, 115.0, 60.0]]);
 }
+
+#[test]
+fn nested_uses_do_not_repaint_an_enclosing_svg_or_group() {
+    let pdf = render(
+        200.0,
+        120.0,
+        "",
+        r##"<defs><svg id="frame" width="60" height="60">
+            <a href="https://example.com/frame"><rect width="8" height="8" fill="blue"/></a>
+            <use href="#leg"/>
+        </svg><g id="leg">
+            <a href="https://example.com/leg"><rect x="10" width="8" height="8" fill="red"/></a>
+            <use href="#frame" x="20"/>
+        </g></defs>
+        <use href="#frame" x="20" y="30"/><use href="#frame" x="110" y="60"/>"##,
+    );
+    pdf.assert_links(
+        "frame",
+        &[[20.0, 30.0, 28.0, 38.0], [110.0, 60.0, 118.0, 68.0]],
+    );
+    pdf.assert_links(
+        "leg",
+        &[[30.0, 30.0, 38.0, 38.0], [120.0, 60.0, 128.0, 68.0]],
+    );
+    pdf.assert_color([43.0, 34.0], WHITE);
+    pdf.assert_color([133.0, 64.0], WHITE);
+}

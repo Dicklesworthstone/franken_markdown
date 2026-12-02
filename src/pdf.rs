@@ -13619,6 +13619,14 @@ fn parse_svg_use_elements(
     let Some(id) = svg_use_href(attrs) else {
         return Vec::new();
     };
+    // A reference to an enclosing element would paint its siblings again at
+    // each recursion level. The selector ancestry includes instantiated roots.
+    if ancestors
+        .iter()
+        .any(|ancestor| svg_attr(&ancestor.attrs, "id") == Some(id))
+    {
+        return Vec::new();
+    }
     let Some(def) = reusable_defs.iter().find(|def| def.id == id) else {
         return Vec::new();
     };

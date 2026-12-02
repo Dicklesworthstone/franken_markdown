@@ -92,6 +92,7 @@ const bindings={
  './book_library_controls.mjs':{createBookLibraryControls(args){assert.equal(args.controls,facade);return component('library')}},
  './book_pdf_controls.mjs':{createBookPdfPanel(){},createBookPdfControls:()=>component('proof'),createBookPublicationControls:()=>component('profile')},
  './book_preview_controls.mjs':{createBookPreviewControls:()=>component('preview')},
+ './book_reader_search_controls.mjs':{createBookReaderSearchControls(args){received.reader=args;return component('readerSearch')}},
  './book_search_controls.mjs':{createBookSearchControls:()=>component('search')},
  './book_source_history.mjs':{createBookSourceHistoryControls:()=>component('history')},
  './book_source_formatting.mjs':{createBookSourceFormattingControls:()=>component('formatting')},
@@ -103,14 +104,18 @@ await app.link(specifier=>{const exports=bindings[specifier];assert(exports,'Unb
 await app.evaluate();
 assert.equal(received.edition.controls,facade);assert.equal(received.edition.collection,collection);assert.equal(received.edition.publisher,publisher);assert.equal(received.edition.root,document);
 assert.equal(calls.filter(value=>value==='publisher.create').length,1);
+assert.equal(received.reader.controls,facade);assert.equal(received.reader.collection,collection);
+assert(ordinary.includes(received.reader.worker));assert.equal(received.reader.worker.options.maxOutputBytes,32*1024*1024);
 assert(ordinary.length>1);assert(ordinary.every(worker=>worker!==publisher));
 if(failure){assert.equal(calls.filter(value=>value==='publisher.dispose').length,1);assert.match(nodes.get('#book-edition-status').textContent,/Individual PDF\/EPUB\/site exports/)}
 events.get('pagehide')({persisted:true});events.get('pageshow')({persisted:true});
+assert(calls.indexOf('readerSearch.suspend')>=0 && calls.indexOf('readerSearch.suspend')<calls.indexOf('preview.suspend'));
+assert(calls.indexOf('readerSearch.resume')>calls.indexOf('preview.resume'));
 if(!failure){assert(calls.indexOf('edition.suspend')<calls.indexOf('source.suspend'));assert(calls.includes('edition.resume'));assert.equal(calls.filter(value=>value==='publisher.create').length,1)}
 events.get('pagehide')({persisted:false});
 assert.equal(calls.filter(value=>value==='publisher.dispose').length,1);
 if(!failure)assert(calls.indexOf('edition.dispose')<calls.indexOf('source.dispose'));
-for(const name of ['files','directory','history','formatting','rename','profile','images','fonts','proof','links','parser','inspection','search','preview','library','source'])assert(calls.includes(name+'.dispose'),name);
+for(const name of ['files','directory','history','formatting','rename','profile','images','fonts','proof','links','parser','inspection','search','readerSearch','preview','library','source'])assert(calls.includes(name+'.dispose'),name);
 console.log('application edition wiring and lifecycle passed');
 `;
 for (const fail of [false, true]) {

@@ -39,8 +39,8 @@ test("actual publisher entry initializes search and tears it down before the sou
   assert(entry.includes('import { createBookSearchControls } from "./book_search_controls.mjs"'));
   assert.match(entry, /createBookSearchControls\(\{\s*root: document,\s*controls,\s*collection,/);
   assert.match(entry, /confirm:\s*\(text\)\s*=>\s*window\.confirm\(text\)/);
-  assert.match(entry, /search\?\.suspend\(\);\s*preview\?\.suspend\(\);\s*library\?\.suspend\(\);\s*controls\.suspend\(\);/);
-  assert.match(entry, /search\?\.dispose\(\);\s*preview\?\.dispose\(\);\s*library\?\.dispose\(\);\s*controls\.dispose\(\);/);
+  assert.match(entry, /search\?\.suspend\(\);\s*readerSearch\?\.suspend\(\);\s*preview\?\.suspend\(\);\s*library\?\.suspend\(\);\s*controls\.suspend\(\);/);
+  assert.match(entry, /search\?\.dispose\(\);\s*readerSearch\?\.dispose\(\);\s*preview\?\.dispose\(\);\s*library\?\.dispose\(\);\s*controls\.dispose\(\);/);
   assert(entry.includes("search?.resume();"));
 });
 test("all actual search controller elements exist once in the publisher markup", () => {

@@ -37,7 +37,7 @@ test("actual publisher and worker entry retain previous features and attach the 
     worker = read("wasm/book_worker_entry.js");
   assert(entry.includes("createBookInspectionPanel(document)"));
   assert(entry.includes("maxOutputBytes: 2 * 1024 * 1024"));
-  assert.match(entry, /inspection\?\.dispose\(\);\s*search\?\.dispose\(\);\s*preview\?\.dispose\(\);\s*library\?\.dispose\(\);\s*controls\.dispose\(\);/);
+  assert.match(entry, /inspection\?\.dispose\(\);\s*search\?\.dispose\(\);\s*readerSearch\?\.dispose\(\);\s*preview\?\.dispose\(\);\s*library\?\.dispose\(\);\s*controls\.dispose\(\);/);
   for (const name of [
     "createBookSearchControls",
     "createBookPreviewControls",

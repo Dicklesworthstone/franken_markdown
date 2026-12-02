@@ -52,6 +52,11 @@ async function startup(fail = false) {
     createBookCollection: () => collection,
     createBookControls: options => { hostOptions = options; return host; },
     createBookWorker: () => { calls.push("worker"); return empty(); },
+    createBookReaderSearchControls({ controls, worker }) {
+      assert.equal(controls, host); assert.equal(typeof worker.dispose, "function");
+      calls.push("reader-search.create");
+      return empty();
+    },
     createBookSourceHistoryControls(options) {
       assert.equal(options.collection, collection); assert.equal(options.controls, host);
       assert.equal(options.root, document); assert.equal(Object.hasOwn(options, "worker"), false);
@@ -81,8 +86,8 @@ async function startup(fail = false) {
 
 test("real application orchestration brackets host lifetime and resets successful imports", async () => {
   const h = await startup();
-  // Source refactoring owns one additional independently cancellable client.
-  assert.equal(h.calls.filter(call => call === "worker").length, 7);
+  assert.equal(h.calls.filter(call => call === "worker").length, 8);
+  assert.equal(h.calls.filter(call => call === "reader-search.create").length, 1);
   h.hostOptions.onProjectReplaced(); assert(h.calls.includes("history.reset"));
   h.events.get("pagehide")({ persisted: true });
   assert(h.calls.indexOf("history.suspend") < h.calls.indexOf("host.suspend"));
@@ -97,7 +102,8 @@ test("real application orchestration brackets host lifetime and resets successfu
 test("optional history initialization failure leaves publication and host lifecycle available", async () => {
   const h = await startup(true);
   assert.match(h.nodes.get("#book-history-status").textContent, /Source editing, replacement-specific undo, saves and publication remain available/);
-  assert.equal(h.calls.filter(call => call === "worker").length, 7);
+  assert.equal(h.calls.filter(call => call === "worker").length, 8);
+  assert.equal(h.calls.filter(call => call === "reader-search.create").length, 1);
   assert(h.calls.includes("rename.create"));
   h.hostOptions.onProjectReplaced(); h.events.get("pagehide")({ persisted: false });
   assert(h.calls.includes("host.dispose"));

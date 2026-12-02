@@ -46,7 +46,7 @@ for (const name of ["check-wasm-package.sh", "dsr-wasm-package.sh"]) {
       assert.equal(manifest.files.filter(path => path === `demo/${file}`).length, 1);
       assert.deepEqual(await readFile(join(stage, "demo", file)), await readFile(join(wasm, "demo", file)));
     }
-    for (const dependency of ["worker_transport.mjs", "pdf_page.mjs"]) {
+    for (const dependency of ["worker_transport.mjs", "pdf_page.mjs", "render_typography.mjs"]) {
       assert(script.includes(dependency), `${name} must ship ${dependency}`);
       await copyFile(join(wasm, dependency), join(stage, dependency));
     }

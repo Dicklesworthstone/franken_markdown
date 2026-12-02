@@ -45,6 +45,11 @@ async function startup(fail = false) {
   const globals = { document, window: { confirm: () => true, addEventListener(type, fn) { events.set(type, fn); } },
     createBookCollection: () => collection, createBookControls: () => host,
     createBookWorker: () => { calls.push("worker"); return empty(); },
+    createBookReaderSearchControls({ controls, worker }) {
+      assert.equal(controls, host); assert.equal(typeof worker.dispose, "function");
+      calls.push("reader-search.create");
+      return empty();
+    },
     createBookSourceFormattingControls(options) {
       assert.equal(options.collection, collection); assert.equal(options.controls, host); assert.equal(options.root, document);
       assert.equal(Object.hasOwn(options, "worker"), false); calls.push("formatting.create");
@@ -73,6 +78,7 @@ test("application brackets source formatting within the host lifetime", async ()
 test("optional formatting initialization failure preserves the rest of startup", async () => {
   const h = await startup(true);
   assert.match(h.nodes.get("#status").textContent, /formatting is unavailable.*Ordinary source editing/);
-  assert.equal(h.calls.filter(call => call === "worker").length, 7);
+  assert.equal(h.calls.filter(call => call === "worker").length, 8);
+  assert.equal(h.calls.filter(call => call === "reader-search.create").length, 1);
   h.events.get("pagehide")({ persisted: false }); assert(h.calls.includes("host.dispose"));
 });

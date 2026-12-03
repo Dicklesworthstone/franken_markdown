@@ -21024,28 +21024,36 @@ fn flush_pdf_word(built: &mut BuiltParagraph, word: &mut Vec<Tok>, cx: PdfWordCo
         };
         let hyphenator = hyphenator_for_word_with_doc_lang(plain, cx.doc_lang);
         let opts = hyphenator.default_options();
-        // Language-prefixed key: "die" must not reuse English points under de.
-        let folded = if stats.ascii_alphabetic {
-            if plain.bytes().any(|b| b.is_ascii_uppercase()) {
-                std::borrow::Cow::Owned(plain.to_ascii_lowercase())
-            } else {
-                std::borrow::Cow::Borrowed(plain)
-            }
-        } else {
-            std::borrow::Cow::Owned(plain.to_lowercase())
-        };
-        let key = format!("{}:{folded}", hyphenator.lang().as_str());
-        let cached = cx.hyphen_cache.borrow().get(key.as_str()).cloned();
-        let pts = cached.unwrap_or_else(|| {
-            let pts = hyphenator.hyphenation_points(plain, opts);
-            if !pts.is_empty() {
-                let mut cache = cx.hyphen_cache.borrow_mut();
-                if cache.len() < HYPHEN_CACHE_MAX {
-                    cache.insert(key, pts.clone());
+        let piece_points = |piece: &str| {
+            // Language-prefixed key: "die" must not reuse English points under de.
+            let folded = if stats.ascii_alphabetic {
+                if piece.bytes().any(|b| b.is_ascii_uppercase()) {
+                    std::borrow::Cow::Owned(piece.to_ascii_lowercase())
+                } else {
+                    std::borrow::Cow::Borrowed(piece)
                 }
-            }
-            pts
-        });
+            } else {
+                std::borrow::Cow::Owned(piece.to_lowercase())
+            };
+            let key = format!("{}:{folded}", hyphenator.lang().as_str());
+            let cached = cx.hyphen_cache.borrow().get(key.as_str()).cloned();
+            cached.unwrap_or_else(|| {
+                let pts = hyphenator.hyphenation_points(piece, opts);
+                if !pts.is_empty() {
+                    let mut cache = cx.hyphen_cache.borrow_mut();
+                    if cache.len() < HYPHEN_CACHE_MAX {
+                        cache.insert(key, pts.clone());
+                    }
+                }
+                pts
+            })
+        };
+        let bounds = pdf_camel_case_boundaries(plain);
+        let pts = if bounds.is_empty() {
+            piece_points(plain)
+        } else {
+            pdf_camel_case_points(plain, &bounds, piece_points)
+        };
         if core_offset == 0 {
             pts
         } else {
@@ -21236,6 +21244,68 @@ fn pdf_punctuated_hyphen_core(plain: &str) -> Option<(std::ops::Range<usize>, us
         return None;
     }
     Some((start..end, plain[..start].chars().count()))
+}
+
+/// Fewest characters a CamelCase part needs on each side of a break at the
+/// join between parts: `Franken-Accounting` and `Git-Hub` break there, while
+/// `McDonald`, `LaGuardia` and `OpenAI` do not.
+const PDF_CAMEL_CASE_PART_MIN: usize = 3;
+
+/// Character offsets in `plain` where a lowercase letter is followed by an
+/// uppercase one: `[7]` for `FrankenAccounting`, `[]` for `TUI` or `Sim`.
+fn pdf_camel_case_boundaries(plain: &str) -> Vec<usize> {
+    let mut bounds = Vec::new();
+    let mut prev_lower = false;
+    for (at, c) in plain.chars().enumerate() {
+        if prev_lower && c.is_uppercase() {
+            bounds.push(at);
+        }
+        prev_lower = c.is_lowercase();
+    }
+    bounds
+}
+
+/// Hyphenation points for a CamelCase compound such as `FrankenAccounting`.
+///
+/// Liang patterns see one lowercase word (`frankenaccounting`) and can split
+/// a letter off either side of the capital: `Franke-nAccounting`,
+/// `Frank-enDeathcare`. Each part is hyphenated as a word of its own instead,
+/// with the language's usual minima inside the part, and the join itself is a
+/// break when both neighbouring parts have [`PDF_CAMEL_CASE_PART_MIN`]
+/// characters. `bounds` comes from [`pdf_camel_case_boundaries`]; the result
+/// is sorted character offsets into `plain`.
+fn pdf_camel_case_points(
+    plain: &str,
+    bounds: &[usize],
+    mut piece_points: impl FnMut(&str) -> Vec<usize>,
+) -> Vec<usize> {
+    let byte_at: Vec<usize> = plain
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(std::iter::once(plain.len()))
+        .collect();
+    let mut edges = Vec::with_capacity(bounds.len() + 2);
+    edges.push(0);
+    edges.extend_from_slice(bounds);
+    edges.push(byte_at.len() - 1);
+    let mut points = Vec::new();
+    for (index, part) in edges.windows(2).enumerate() {
+        let (start, end) = (part[0], part[1]);
+        points.extend(
+            piece_points(&plain[byte_at[start]..byte_at[end]])
+                .into_iter()
+                .map(|at| start + at),
+        );
+        if index > 0
+            && start - edges[index - 1] >= PDF_CAMEL_CASE_PART_MIN
+            && end - start >= PDF_CAMEL_CASE_PART_MIN
+        {
+            points.push(start);
+        }
+    }
+    points.sort_unstable();
+    points.dedup();
+    points
 }
 
 /// Select a hyphenator for `word`, taking optional document language into account.
@@ -37062,11 +37132,12 @@ mod pdf_writer_tests {
         parse_svg_filter_shadow, parse_svg_filter_shadow_body, parse_svg_length_adjust,
         parse_svg_marker_body, parse_svg_path_data, parse_svg_reusable_body_elements,
         parse_svg_root_background_image_value, parse_svg_root_background_layers,
-        parse_svg_transform, pdf_ascii_alphabetic_word_break_points, pdf_fixed2, pdf_fixed3,
-        pdf_num, pdf_punctuated_hyphen_core, pdf_shading_resource, pdf_text_string,
-        pdf_word_break_points, pdf_word_plain_text, pdf_word_stats, png_paeth, push_text_tokens,
-        resolve_seg_link, rounded_rect_fill, safe_pdf_link, seg_text_hash, shape_run,
-        shape_run_with_scratch, shaped_width_points_for_layout, slot_of, split_svg_top_level_slash,
+        parse_svg_transform, pdf_ascii_alphabetic_word_break_points, pdf_camel_case_boundaries,
+        pdf_camel_case_points, pdf_fixed2, pdf_fixed3, pdf_num, pdf_punctuated_hyphen_core,
+        pdf_shading_resource, pdf_text_string, pdf_word_break_points, pdf_word_plain_text,
+        pdf_word_stats, png_paeth, push_text_tokens, resolve_seg_link, rounded_rect_fill,
+        safe_pdf_link, seg_text_hash, shape_run, shape_run_with_scratch,
+        shaped_width_points_for_layout, slot_of, split_svg_top_level_slash,
         svg_alpha_extgstate_resource, svg_background_top_level_tokens, svg_clip_rect_ops,
         svg_color_mix_weights, svg_fill_shadings, svg_object_bbox_transform, svg_stroke_shadings,
         svg_style_with_non_scaling_stroke, svg_text_advance, svg_text_path_advance,
@@ -39183,6 +39254,88 @@ mod pdf_writer_tests {
                 .map(|(idx, _)| tok_group_visible_text(&built.item_toks[idx]))
                 .collect();
             assert_eq!(painted, text, "splitting must not drop or add characters");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn camel_case_compounds_hyphenate_each_part() {
+        let english = |piece: &str| {
+            let hyphenator = hyphenator_for_word(piece);
+            hyphenator.hyphenation_points(piece, hyphenator.default_options())
+        };
+        assert_eq!(pdf_camel_case_boundaries("FrankenAccounting"), [7]);
+        assert_eq!(pdf_camel_case_boundaries("FrankenGraphDB"), [7, 12]);
+        assert_eq!(pdf_camel_case_boundaries("iPhone"), [1]);
+        assert!(pdf_camel_case_boundaries("Franken").is_empty());
+        assert!(pdf_camel_case_boundaries("TUI").is_empty());
+        let cases: [(&str, &[usize], &[usize]); 6] = [
+            ("FrankenAccounting", &[7], &[5, 6, 8]),
+            ("FrankenDeathcare", &[7], &[5, 6, 8]),
+            ("FrankenGraphDB", &[7], &[12]),
+            ("McDonald", &[], &[1, 2, 3]),
+            ("OpenAI", &[], &[4]),
+            ("iPhone", &[], &[1]),
+        ];
+        for (word, must, never) in cases {
+            let points = pdf_camel_case_points(word, &pdf_camel_case_boundaries(word), english);
+            assert!(points.is_sorted(), "{word}: {points:?}");
+            for at in must {
+                assert!(
+                    points.contains(at),
+                    "{word} should break at {at}: {points:?}"
+                );
+            }
+            for at in never {
+                assert!(
+                    !points.contains(at),
+                    "{word} must not break at {at}: {points:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn camel_case_pdf_words_keep_their_parts_whole() -> crate::Result<()> {
+        let faces = Faces::load(&crate::PdfOptions::default())?;
+        let fs = font_size_of(11.0);
+        let cache = std::cell::RefCell::new(std::collections::HashMap::new());
+        let width_cache = std::cell::RefCell::new(WidthCache::default());
+
+        for (text, first) in [
+            ("FrankenAccounting", "Franken"),
+            ("FrankenDeathcare,", "Franken"),
+            ("\u{201c}FrankenAccounting\u{201d}", "\u{201c}Franken"),
+        ] {
+            let mut toks = Vec::new();
+            push_text_tokens(text, F_BODY, false, None, &mut toks);
+            let built = build_paragraph(
+                &toks,
+                fs,
+                &faces,
+                ParagraphPolicy::TEX_PARAGRAPH,
+                None,
+                &cache,
+                &width_cache,
+                None,
+            );
+            let boxes: Vec<String> = built
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| matches!(item, ParagraphItem::Box(_)))
+                .map(|(idx, _)| tok_group_visible_text(&built.item_toks[idx]))
+                .collect();
+            assert_eq!(
+                boxes.first().map(String::as_str),
+                Some(first),
+                "{text:?}: {boxes:?}"
+            );
+            assert_eq!(
+                boxes.concat(),
+                text,
+                "splitting must not drop or add characters"
+            );
         }
         Ok(())
     }

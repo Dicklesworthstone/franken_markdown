@@ -889,6 +889,11 @@ pub struct PdfOptions {
     /// [1.05, 2.0]). Rebuilds H1..H6 geometrically around an H1 anchor of
     /// `(24/11) x base_font_size`. `None` keeps the historical ladder.
     pub heading_scale: Option<f32>,
+    /// Optional H1 size as a multiple of the body size (clamped to [1, 4];
+    /// the historical anchor is 24/11, about 2.18). Without `heading_scale`,
+    /// H2..H5 fall geometrically from H1 to H6 = body. See
+    /// [`crate::theme::TypeScale::resolve_with_h1`]. `None` keeps the ladder.
+    pub h1_scale: Option<f32>,
     /// Optional nominal table cell size override, in points
     /// (clamped to [5, base]). Adaptive table scaling still applies on top.
     pub table_font_size: Option<f32>,
@@ -1096,10 +1101,11 @@ impl PdfOptions {
     /// applying this render's typography overrides.
     #[must_use]
     pub fn type_scale(&self) -> crate::theme::TypeScale {
-        crate::theme::TypeScale::resolve(
+        crate::theme::TypeScale::resolve_with_h1(
             self.base_font_size,
             self.heading_scale,
             self.table_font_size,
+            self.h1_scale,
         )
     }
 }

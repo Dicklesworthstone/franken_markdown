@@ -128,6 +128,11 @@ const PDF_FIELDS: &[Field] = &[
     ),
     ("headingScale", "number", "Per-step heading ratio (1.05..2)"),
     (
+        "h1Scale",
+        "number",
+        "H1 size as a multiple of the body size (1..4)",
+    ),
+    (
         "tableFontSize",
         "number",
         "Nominal table size in points (5..24), capped by the renderer to the body size",
@@ -385,6 +390,7 @@ fn number_bounds(name: &str) -> Option<(f64, f64)> {
         "maxWidthPt" => Some((144.0, 14400.0)),
         "baseFontSize" => Some((6.0, 24.0)),
         "headingScale" => Some((1.05, 2.0)),
+        "h1Scale" => Some((1.0, 4.0)),
         "tableFontSize" => Some((5.0, 24.0)),
         "lineHeight" => Some((1.0, 4.0)),
         "tableCellPaddingXEm" | "tableCellPaddingYEm" => Some((0.0, 8.0)),
@@ -890,6 +896,10 @@ fn pdf_options(args: &JsonValue) -> Result<(PdfOptions, PdfASettings), ToolError
                 .map(|n| n as f32),
             heading_scale: args
                 .get("headingScale")
+                .and_then(JsonValue::as_f64)
+                .map(|n| n as f32),
+            h1_scale: args
+                .get("h1Scale")
                 .and_then(JsonValue::as_f64)
                 .map(|n| n as f32),
             table_font_size: args

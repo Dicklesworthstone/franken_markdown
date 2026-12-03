@@ -990,6 +990,10 @@ pub const BASE_FONT_SIZE_MIN_PT: f32 = 6.0;
 pub const BASE_FONT_SIZE_MAX_PT: f32 = 24.0;
 pub const HEADING_SCALE_MIN: f32 = 1.05;
 pub const HEADING_SCALE_MAX: f32 = 2.0;
+/// Bounds for [`TypeScale::resolve_with_h1`]'s H1 size, as a multiple of the
+/// body size. The historical anchor is `24 / 11` (about 2.18).
+pub const H1_SCALE_MIN: f32 = 1.0;
+pub const H1_SCALE_MAX: f32 = 4.0;
 pub const TABLE_FONT_SIZE_FLOOR_PT: f32 = 5.0;
 
 impl Default for TypeScale {
@@ -1022,6 +1026,24 @@ impl TypeScale {
         heading_scale: Option<f32>,
         table_font_size: Option<f32>,
     ) -> Self {
+        Self::resolve_with_h1(base_font_size, heading_scale, table_font_size, None)
+    }
+
+    /// [`Self::resolve`] with an optional H1 size, as a multiple of the body
+    /// size (clamped to [`H1_SCALE_MIN`]..=[`H1_SCALE_MAX`]). `None` keeps the
+    /// `24 / 11` anchor and is identical to [`Self::resolve`].
+    ///
+    /// With a `heading_scale`, the ladder starts at the new H1 and divides by
+    /// that ratio at each level, as before. Without one, H2..H5 fall
+    /// geometrically from H1 to H6 = body, so the hierarchy stays strictly
+    /// ordered however small H1 is (at `1.0` every heading is body size).
+    #[must_use]
+    pub fn resolve_with_h1(
+        base_font_size: Option<f32>,
+        heading_scale: Option<f32>,
+        table_font_size: Option<f32>,
+        h1_scale: Option<f32>,
+    ) -> Self {
         let d = Self::default();
         let base = base_font_size
             .filter(|x| x.is_finite())
@@ -1032,10 +1054,27 @@ impl TypeScale {
             .filter(|x| x.is_finite())
             .unwrap_or(d.table * proportion)
             .clamp(TABLE_FONT_SIZE_FLOOR_PT, base);
-        match heading_scale
+        let h1 = h1_scale
             .filter(|x| x.is_finite())
-            .map(|r| r.clamp(HEADING_SCALE_MIN, HEADING_SCALE_MAX))
-        {
+            .map(|r| r.clamp(H1_SCALE_MIN, H1_SCALE_MAX) * base);
+        let heading_ratio = heading_scale
+            .filter(|x| x.is_finite())
+            .map(|r| r.clamp(HEADING_SCALE_MIN, HEADING_SCALE_MAX));
+        if let (Some(h1), None) = (h1, heading_ratio) {
+            let step = (h1 / base).powf(1.0 / 5.0);
+            let mut h = [h1; 6];
+            for (level, slot) in h.iter_mut().enumerate().skip(1) {
+                *slot = h1 / step.powi(level as i32);
+            }
+            h[5] = base;
+            return Self {
+                h,
+                body: base,
+                code: d.code * proportion,
+                table,
+            };
+        }
+        match heading_ratio {
             None => Self {
                 h: d.h.map(|size| size * proportion),
                 body: base,
@@ -1043,7 +1082,7 @@ impl TypeScale {
                 table,
             },
             Some(ratio) => {
-                let mut prev = d.h[0] * proportion;
+                let mut prev = h1.unwrap_or(d.h[0] * proportion);
                 let mut h = [prev; 6];
                 for slot in h.iter_mut().skip(1) {
                     prev = (prev / ratio).max(BASE_FONT_SIZE_MIN_PT);
@@ -1386,6 +1425,49 @@ mod type_scale_tests {
         assert!((s.h[1] - s.h[0] / 1.25).abs() < 1e-4);
         // Table defaults track the base proportion within documented bounds.
         assert!((s.table - 10.0 * (10.0 / 11.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn h1_scale_sets_the_title_size_and_keeps_the_ladder_ordered() {
+        for (base, heading) in [
+            (Some(12.0), None),
+            (None, Some(1.25)),
+            (Some(9.0), Some(1.1)),
+        ] {
+            assert_eq!(
+                TypeScale::resolve_with_h1(base, heading, None, None),
+                TypeScale::resolve(base, heading, None),
+                "no H1 override is the historical ladder"
+            );
+        }
+        // Alone, H1 = 1.6 x 12 and the ladder falls geometrically to body.
+        let s = TypeScale::resolve_with_h1(Some(12.0), None, None, Some(1.6));
+        assert!((s.h[0] - 19.2).abs() < 1e-4);
+        assert_eq!(s.h[5], 12.0);
+        for pair in s.h.windows(2) {
+            assert!(pair[0] > pair[1], "{:?}", s.h);
+        }
+        let step = s.h[0] / s.h[1];
+        assert!(
+            (s.h[3] / s.h[4] - step).abs() < 1e-4,
+            "geometric: {:?}",
+            s.h
+        );
+        // With a heading ratio, the ladder divides by it from the new H1.
+        let s = TypeScale::resolve_with_h1(Some(12.0), Some(1.15), None, Some(1.8));
+        assert!((s.h[0] - 21.6).abs() < 1e-4);
+        assert!((s.h[1] - 21.6 / 1.15).abs() < 1e-4);
+        // Clamped to [1, 4]; at 1.0 every heading is body size.
+        let flat = TypeScale::resolve_with_h1(Some(10.0), None, None, Some(0.2));
+        assert!(
+            flat.h.iter().all(|&size| (size - 10.0).abs() < 1e-4),
+            "{:?}",
+            flat.h
+        );
+        let big = TypeScale::resolve_with_h1(Some(10.0), None, None, Some(9.0));
+        assert!((big.h[0] - 40.0).abs() < 1e-4);
+        let nan = TypeScale::resolve_with_h1(Some(10.0), None, None, Some(f32::NAN));
+        assert_eq!(nan, TypeScale::resolve(Some(10.0), None, None));
     }
 
     #[test]

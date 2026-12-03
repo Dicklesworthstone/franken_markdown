@@ -74,6 +74,9 @@ pub(super) struct PublishingArgs {
     /// PDF heading size ratio (1.05..=2).
     #[arg(long, value_name = "RATIO")]
     pdf_heading_scale: Option<f64>,
+    /// PDF H1 size as a multiple of the body size (1..=4).
+    #[arg(long, value_name = "RATIO")]
+    pdf_h1_scale: Option<f64>,
     /// Nominal PDF table size in points (5..=24, capped by the body size).
     #[arg(long, value_name = "POINTS")]
     pdf_table_font_size: Option<f64>,
@@ -198,6 +201,7 @@ pub(super) fn prepare(
             || args.fit_to_pages.is_some()
             || args.pdf_base_font_size.is_some()
             || args.pdf_heading_scale.is_some()
+            || args.pdf_h1_scale.is_some()
             || args.pdf_table_font_size.is_some()
             || args.pdf_page_numbers.is_some()
             || args.pdf_a.is_some()
@@ -311,6 +315,7 @@ pub(super) fn prepare(
         fit_to_pages: args.fit_to_pages,
         base_font_size: bounded_size(args.pdf_base_font_size, "base font size", 6.0, 24.0)?,
         heading_scale: bounded_size(args.pdf_heading_scale, "heading scale", 1.05, 2.0)?,
+        h1_scale: bounded_size(args.pdf_h1_scale, "H1 scale", 1.0, 4.0)?,
         table_font_size: bounded_size(args.pdf_table_font_size, "table font size", 5.0, 24.0)?,
         running: PdfRunningContent {
             header: PdfRunningBand {
@@ -457,6 +462,7 @@ impl Publishing {
         options.fit_to_pages = self.pdf.fit_to_pages;
         options.base_font_size = self.pdf.base_font_size.or(options.base_font_size);
         options.heading_scale = self.pdf.heading_scale;
+        options.h1_scale = self.pdf.h1_scale;
         options.table_font_size = self.pdf.table_font_size;
         options.running = self.pdf.running.clone();
     }

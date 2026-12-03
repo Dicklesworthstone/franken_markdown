@@ -109,6 +109,8 @@ pub struct WasmRenderOptions {
     pub font_scale: Option<f32>,
     /// Optional per-step heading ratio; see [`crate::PdfOptions`].
     pub heading_scale: Option<f32>,
+    /// [`crate::PdfOptions::h1_scale`]: H1 size as a multiple of the body size.
+    pub h1_scale: Option<f32>,
     /// Optional nominal table size override in points; see [`crate::PdfOptions`].
     pub table_font_size: Option<f32>,
     /// Caller-provided image bytes keyed by Markdown image destination.
@@ -405,6 +407,13 @@ impl WasmRenderOptions {
         self
     }
 
+    /// Return a copy with an H1 size override, as a multiple of the body size.
+    #[must_use]
+    pub fn with_h1_scale(mut self, ratio: f32) -> Self {
+        self.h1_scale = Some(ratio);
+        self
+    }
+
     /// Return a copy with a nominal table font size override in points.
     #[must_use]
     pub fn with_table_font_size(mut self, points: f32) -> Self {
@@ -474,6 +483,7 @@ impl WasmRenderOptions {
             running: self.running.clone(),
             base_font_size,
             heading_scale: self.heading_scale,
+            h1_scale: self.h1_scale,
             table_font_size: self.table_font_size,
             image_assets: self.pdf_image_assets.clone(),
             font_assets: self.font_assets.clone(),

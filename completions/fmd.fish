@@ -83,6 +83,7 @@ complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-footer-rule -d "H
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-running-skip-first -d "Leave PDF page 1 without running header/footer"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-base-font-size -d "Base body font size override in points"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-heading-scale -d "Per-step heading geometric scale ratio"
+complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-h1-scale -x -d "H1 size as a multiple of the body size (1-4)"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-table-font-size -d "Nominal table cell font size override in points"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-image -d "Provide or override local PDF image asset (DEST=PATH)"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-font -d "Host TrueType face for renderer slot (SLOT=PATH)"

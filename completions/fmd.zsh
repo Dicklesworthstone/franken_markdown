@@ -99,6 +99,7 @@ _fmd() {
                         '--pdf-running-skip-first[Leave PDF page 1 without running header/footer]' \
                         '--pdf-base-font-size=[Base body font size override in points]:points:' \
                         '--pdf-heading-scale=[Per-step heading geometric scale ratio]:ratio:' \
+                        '--pdf-h1-scale=[H1 size as a multiple of the body size (1-4)]:ratio:' \
                         '--pdf-table-font-size=[Nominal table cell font size override in points]:points:' \
                         '*--pdf-font=[Host TrueType face for a renderer slot]:SLOT=PATH:' \
                         '*--pdf-font-weight=[Pin CSS font-weight for a host font slot]:WEIGHT:' \

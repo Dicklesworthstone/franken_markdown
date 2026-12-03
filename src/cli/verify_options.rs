@@ -71,6 +71,9 @@ pub(super) struct VerifyLayoutArgs {
     /// Heading geometric scale, with the renderer's [1.05, 2.0] clamp.
     #[arg(long)]
     pdf_heading_scale: Option<f32>,
+    /// H1 size as a multiple of the body size, with the renderer's [1, 4] clamp.
+    #[arg(long)]
+    pdf_h1_scale: Option<f32>,
     /// Nominal table font size in points, as in PDF rendering.
     #[arg(long)]
     pdf_table_font_size: Option<f32>,
@@ -211,6 +214,7 @@ impl VerifyLayoutArgs {
             lang: self.lang.clone(),
             base_font_size: self.pdf_base_font_size.or(scale.map(|s| s.pdf_base_pt())),
             heading_scale: self.pdf_heading_scale,
+            h1_scale: self.pdf_h1_scale,
             table_font_size: self.pdf_table_font_size,
             toc: self.toc,
             toc_depth: self.toc_depth,

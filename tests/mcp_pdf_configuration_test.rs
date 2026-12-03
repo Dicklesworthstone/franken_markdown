@@ -101,7 +101,7 @@ fn footnote_return_links_reach_mcp_rendering_and_require_a_boolean() {
 fn custom_paper_and_numeric_typography_match_direct_pdf_bytes() {
     let source = "# Custom paper\n\nA paragraph.\n\n| A | B |\n|---|---|\n| One | Two |";
     let args = args(
-        r#"{"page":{"size":{"widthPt":300,"heightPt":300},"margins":20},"baseFontSize":18,"headingScale":1.4,"tableFontSize":9,"pageNumbers":true}"#,
+        r#"{"page":{"size":{"widthPt":300,"heightPt":300},"margins":20},"baseFontSize":18,"headingScale":1.4,"h1Scale":1.7,"tableFontSize":9,"pageNumbers":true}"#,
         source,
     );
     let opts = PdfOptions {
@@ -111,6 +111,7 @@ fn custom_paper_and_numeric_typography_match_direct_pdf_bytes() {
         },
         base_font_size: Some(18.0),
         heading_scale: Some(1.4),
+        h1_scale: Some(1.7),
         table_font_size: Some(9.0),
         page_numbers: true,
         ..Default::default()
@@ -612,6 +613,8 @@ fn numeric_typography_contract_rejects_silent_clamping_and_wrong_types() {
         r#"{"baseFontSize":"18"}"#,
         r#"{"headingScale":1}"#,
         r#"{"headingScale":2.1}"#,
+        r#"{"h1Scale":0.9}"#,
+        r#"{"h1Scale":4.5}"#,
         r#"{"tableFontSize":4}"#,
     ] {
         for tool in ["fmd.render_pdf", "fmd.verify"] {

@@ -677,6 +677,7 @@ options, never to their text values; `--` protects option-shaped input filenames
 | `--font-scale <xs\|sm\|md\|lg\|xl\|2xl\|FLOAT\|PERCENT>` | Uniform typographic scale for HTML and PDF (alias `--type-size`) |
 | `--fit-to-pages <N>` | Fit within a positive PDF page budget (alias `--target-pages`); fail with `page_budget_unmet` before publication when the emitted PDF still exceeds it |
 | `--pdf-base-font-size`, `--pdf-heading-scale`, `--pdf-table-font-size` | Fine-grained PDF type sizes |
+| `--pdf-h1-scale RATIO` | H1 size as a multiple of the body size (1..=4; the default ladder's H1 is 24/11, about 2.18). Alone, H2-H5 fall geometrically from H1 to body size; with `--pdf-heading-scale`, each level divides by that ratio from the new H1. Useful on small pages, where the default title is oversized |
 | `--pdf-font SLOT=PATH`, `--pdf-font-weight` | Host TrueType/CFF1 OpenType faces for HTML/PDF/SVG/EPUB and variable-font weight pins |
 | `--pdf-font-face INDEX\|SLOT=INDEX` | Explicit zero-based face from a mapped TTC/OTC collection; bare index selects body regular. Available for render, watch, batch and book. See [font collections](docs/FONT_COLLECTIONS.md) |
 | `--pdf-a 2b`, `--pdf-a-strict` | Emit PDF/A-2b identification (XMP + sRGB OutputIntent); `--pdf-a-strict` fails closed on constructs PDF/A-2b cannot carry |

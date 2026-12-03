@@ -20978,7 +20978,19 @@ fn flush_pdf_word(built: &mut BuiltParagraph, word: &mut Vec<Tok>, cx: PdfWordCo
         return;
     }
     let stats = pdf_word_stats(word);
-    let needs_dictionary = cx.policy.hyphenate && !stats.cjk && stats.hyphenable;
+    // Punctuation stuck to a word (`extraordinarily,` or `“FrankenPipelines,”`)
+    // must not switch its dictionary hyphenation off. Without this, such a word
+    // could not hyphenate at all, and a long one fell back to hyphen-less
+    // emergency breaks that read as two words (`FrankenPipelin` / `es,`).
+    // TeX hyphenates the letters between the punctuation; so does this.
+    let punctuated_core =
+        if cx.policy.hyphenate && !stats.cjk && !stats.hyphenable && stats.char_len > 4 {
+            pdf_punctuated_hyphen_core(&pdf_word_plain_text(word, stats.byte_len))
+        } else {
+            None
+        };
+    let needs_dictionary =
+        cx.policy.hyphenate && !stats.cjk && (stats.hyphenable || punctuated_core.is_some());
     let needs_synthetic_breaks = stats.char_len >= FORCED_BREAK_MIN_WORD;
     let needs_measured_breaks = cx.image_measure.is_some_and(|measure| {
         // Long words already have bounded intervals. Do not shape one huge
@@ -21003,8 +21015,13 @@ fn flush_pdf_word(built: &mut BuiltParagraph, word: &mut Vec<Tok>, cx: PdfWordCo
     }
 
     let dict_points = if needs_dictionary {
-        let plain = pdf_word_plain_text(word, stats.byte_len);
-        let plain = plain.as_ref();
+        let whole = pdf_word_plain_text(word, stats.byte_len);
+        // A punctuated word hyphenates its letter core; the core's points are
+        // shifted past any leading marks to index the whole word.
+        let (plain, core_offset) = match &punctuated_core {
+            Some((range, offset)) => (&whole[range.clone()], *offset),
+            None => (whole.as_ref(), 0),
+        };
         let hyphenator = hyphenator_for_word_with_doc_lang(plain, cx.doc_lang);
         let opts = hyphenator.default_options();
         // Language-prefixed key: "die" must not reuse English points under de.
@@ -21019,7 +21036,7 @@ fn flush_pdf_word(built: &mut BuiltParagraph, word: &mut Vec<Tok>, cx: PdfWordCo
         };
         let key = format!("{}:{folded}", hyphenator.lang().as_str());
         let cached = cx.hyphen_cache.borrow().get(key.as_str()).cloned();
-        cached.unwrap_or_else(|| {
+        let pts = cached.unwrap_or_else(|| {
             let pts = hyphenator.hyphenation_points(plain, opts);
             if !pts.is_empty() {
                 let mut cache = cx.hyphen_cache.borrow_mut();
@@ -21028,7 +21045,12 @@ fn flush_pdf_word(built: &mut BuiltParagraph, word: &mut Vec<Tok>, cx: PdfWordCo
                 }
             }
             pts
-        })
+        });
+        if core_offset == 0 {
+            pts
+        } else {
+            pts.into_iter().map(|at| at + core_offset).collect()
+        }
     } else {
         Vec::new()
     };
@@ -21183,6 +21205,37 @@ fn pdf_word_stats(word: &[Tok]) -> PdfWordStats {
 
 fn pdf_hyphen_letter(c: char) -> bool {
     c.is_alphabetic() || c == '\'' || c == '\u{2019}'
+}
+
+/// The letter core of a word that carries punctuation only at its ends, for
+/// dictionary hyphenation: `“extraordinarily,”` hyphenates as
+/// `extraordinarily`. Returns the core's byte range in `plain` and the number
+/// of characters before it.
+///
+/// `None` when anything but punctuation sits outside the letters (`3Dprint`,
+/// `v2`), when a non-letter sits inside them (`re-decode`, `m:ss`, a URL or a
+/// path), or when the core is shorter than the four characters an unpunctuated
+/// word needs. Those words keep exactly the separator and emergency breaks
+/// they had before.
+fn pdf_punctuated_hyphen_core(plain: &str) -> Option<(std::ops::Range<usize>, usize)> {
+    let start = plain.find(char::is_alphabetic)?;
+    let (last, last_char) = plain
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| c.is_alphabetic())?;
+    let end = last + last_char.len_utf8();
+    let core = &plain[start..end];
+    if core.chars().count() < 4 || !core.chars().all(pdf_hyphen_letter) {
+        return None;
+    }
+    if plain[..start]
+        .chars()
+        .chain(plain[end..].chars())
+        .any(|c| c.is_alphanumeric() || c.is_whitespace())
+    {
+        return None;
+    }
+    Some((start..end, plain[..start].chars().count()))
 }
 
 /// Select a hyphenator for `word`, taking optional document language into account.
@@ -37010,10 +37063,10 @@ mod pdf_writer_tests {
         parse_svg_marker_body, parse_svg_path_data, parse_svg_reusable_body_elements,
         parse_svg_root_background_image_value, parse_svg_root_background_layers,
         parse_svg_transform, pdf_ascii_alphabetic_word_break_points, pdf_fixed2, pdf_fixed3,
-        pdf_num, pdf_shading_resource, pdf_text_string, pdf_word_break_points, pdf_word_plain_text,
-        pdf_word_stats, png_paeth, push_text_tokens, resolve_seg_link, rounded_rect_fill,
-        safe_pdf_link, seg_text_hash, shape_run, shape_run_with_scratch,
-        shaped_width_points_for_layout, slot_of, split_svg_top_level_slash,
+        pdf_num, pdf_punctuated_hyphen_core, pdf_shading_resource, pdf_text_string,
+        pdf_word_break_points, pdf_word_plain_text, pdf_word_stats, png_paeth, push_text_tokens,
+        resolve_seg_link, rounded_rect_fill, safe_pdf_link, seg_text_hash, shape_run,
+        shape_run_with_scratch, shaped_width_points_for_layout, slot_of, split_svg_top_level_slash,
         svg_alpha_extgstate_resource, svg_background_top_level_tokens, svg_clip_rect_ops,
         svg_color_mix_weights, svg_fill_shadings, svg_object_bbox_transform, svg_stroke_shadings,
         svg_style_with_non_scaling_stroke, svg_text_advance, svg_text_path_advance,
@@ -39048,6 +39101,89 @@ mod pdf_writer_tests {
                 .is_some_and(|tok| token_visible_text(tok) == "-")),
             "dictionary hyphen break must still render a discretionary hyphen"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn punctuated_hyphen_core_strips_only_edge_punctuation() {
+        assert_eq!(
+            pdf_punctuated_hyphen_core("extraordinarily,"),
+            Some((0..15, 0))
+        );
+        assert_eq!(
+            pdf_punctuated_hyphen_core("\u{201c}FrankenPipelines,\u{201d}"),
+            Some((3..19, 1)),
+            "a curly opening quote is one character but three bytes"
+        );
+        assert_eq!(
+            pdf_punctuated_hyphen_core("(characteristically)."),
+            Some((1..19, 1))
+        );
+        for unchanged in [
+            "re-decodes,",
+            "m:ss),",
+            "3Dprinting,",
+            "R\u{2019}s,",
+            "v2.",
+            "https://a.io/xyz,",
+        ] {
+            assert_eq!(
+                pdf_punctuated_hyphen_core(unchanged),
+                None,
+                "{unchanged:?} must keep its previous break points"
+            );
+        }
+    }
+
+    #[test]
+    fn punctuated_pdf_words_hyphenate_their_letters() -> crate::Result<()> {
+        let faces = Faces::load(&crate::PdfOptions::default())?;
+        let fs = font_size_of(11.0);
+        let cache = std::cell::RefCell::new(std::collections::HashMap::new());
+        let width_cache = std::cell::RefCell::new(WidthCache::default());
+
+        for text in [
+            "extraordinarily,",
+            "\u{201c}FrankenPipelines,\u{201d}",
+            "(characteristically).",
+        ] {
+            let mut toks = Vec::new();
+            push_text_tokens(text, F_BODY, false, None, &mut toks);
+            let built = build_paragraph(
+                &toks,
+                fs,
+                &faces,
+                ParagraphPolicy::TEX_PARAGRAPH,
+                None,
+                &cache,
+                &width_cache,
+                None,
+            );
+            assert!(
+                built.items.iter().any(|item| matches!(item,
+                    ParagraphItem::Penalty(penalty) if penalty.flagged && penalty.penalty == 50)),
+                "{text:?} should carry dictionary hyphenation points"
+            );
+            assert!(
+                built.break_toks.iter().any(|tok| tok
+                    .as_ref()
+                    .is_some_and(|tok| token_visible_text(tok) == "-")),
+                "{text:?} should paint a hyphen at a dictionary break"
+            );
+            assert!(
+                !built.items.iter().any(|item| matches!(item,
+                    ParagraphItem::Penalty(penalty) if penalty.penalty == EMERGENCY_BREAK_PENALTY)),
+                "{text:?} must not fall back to hyphen-less emergency breaks"
+            );
+            let painted: String = built
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| matches!(item, ParagraphItem::Box(_)))
+                .map(|(idx, _)| tok_group_visible_text(&built.item_toks[idx]))
+                .collect();
+            assert_eq!(painted, text, "splitting must not drop or add characters");
+        }
         Ok(())
     }
 

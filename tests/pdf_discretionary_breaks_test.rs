@@ -314,9 +314,15 @@ fn chosen_hyphens_fit_without_becoming_standalone_lines() {
             source.matches('M').count(),
             "{source:?}: {rows:?}"
         );
+        // A chosen hyphen must fit outright. Any other line may keep the
+        // sub-point sliver that the breaker (0.5 pt hfuzz), the painter and
+        // verify all accept (VERIFY_OVERSHOOT_TOLERANCE_PT, since 248c7c8e):
+        // in the 11 pt case "WWWWWWW-" would paint 72.56 pt, so the measure is set as
+        // "WWWWWW" / "WMMMMMMM" (72.325 pt) rather than with a stub line.
         for run in painted_runs(&pdf) {
+            let limit = if run.text.ends_with('-') { 0.02 } else { 0.5 };
             assert!(
-                run.x + run.width <= 36.0 + measure + 0.02,
+                run.x + run.width <= 36.0 + measure + limit,
                 "{source:?}: {run:?}"
             );
         }

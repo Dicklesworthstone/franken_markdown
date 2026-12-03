@@ -1170,13 +1170,7 @@ fn collect_link_reference_metadata(
 ) -> (ConsumedReferenceLines, ReferenceMap) {
     let mut consumed = ConsumedReferenceLines::new();
     let mut refs = ReferenceMap::new();
-    collect_link_reference_metadata_into(
-        lines,
-        Some(&mut consumed),
-        &mut refs,
-        profile,
-        padding,
-    );
+    collect_link_reference_metadata_into(lines, Some(&mut consumed), &mut refs, profile, padding);
     (consumed, refs)
 }
 
@@ -1304,14 +1298,7 @@ fn collect_link_reference_metadata_into(
     profile: Profile,
     padding: &mut LazyLinePadding,
 ) -> bool {
-    collect_link_reference_metadata_into_tracked(
-        lines,
-        consumed,
-        refs,
-        None,
-        profile,
-        padding,
-    )
+    collect_link_reference_metadata_into_tracked(lines, consumed, refs, None, profile, padding)
 }
 
 fn collect_link_reference_metadata_into_tracked(
@@ -1322,15 +1309,7 @@ fn collect_link_reference_metadata_into_tracked(
     profile: Profile,
     padding: &mut LazyLinePadding,
 ) -> bool {
-    collect_link_reference_metadata_at_depth(
-        lines,
-        consumed,
-        refs,
-        tracker,
-        profile,
-        0,
-        padding,
-    )
+    collect_link_reference_metadata_at_depth(lines, consumed, refs, tracker, profile, 0, padding)
 }
 
 fn collect_link_reference_metadata_at_depth(
@@ -1918,12 +1897,7 @@ fn parse_blocks_bounded(
     profiler: &mut ParseProfiler,
 ) -> Vec<Block> {
     let consumed = if lines.iter().any(|line| line.contains("]:")) {
-        collect_link_reference_metadata(
-            lines,
-            profiler.profile,
-            &mut profiler.lazy_line_padding,
-        )
-        .0
+        collect_link_reference_metadata(lines, profiler.profile, &mut profiler.lazy_line_padding).0
     } else {
         Vec::new()
     };
@@ -4964,9 +4938,10 @@ fn visit_table_row_cells<'a>(profile: Profile, line: &'a str, mut emit: impl FnM
     let t = t.strip_prefix('|').unwrap_or(t);
     // GFM splits cells before parsing their inline content, even inside code
     // spans or formulas. GFM-Plus also supports protected, unescaped pipes.
-    let needs_scanner = t.as_bytes().iter().any(|byte| {
-        *byte == b'\\' || (profile == Profile::GfmPlus && matches!(byte, b'`' | b'$'))
-    });
+    let needs_scanner = t
+        .as_bytes()
+        .iter()
+        .any(|byte| *byte == b'\\' || (profile == Profile::GfmPlus && matches!(byte, b'`' | b'$')));
     if !needs_scanner {
         for cell in t.strip_suffix('|').unwrap_or(t).split('|') {
             emit(trim_unicode_ws(cell));
@@ -9354,14 +9329,24 @@ mod refdef_paragraph_tests {
         assert!(table_body_row_starts_at(&["| h |", "| c |"], 1));
 
         assert!(table_extent(crate::Profile::GfmPlus, &["| h |"]).is_none());
-        assert_eq!(table_extent(crate::Profile::GfmPlus, &["plain", "| --- |"]), Some(2));
+        assert_eq!(
+            table_extent(crate::Profile::GfmPlus, &["plain", "| --- |"]),
+            Some(2)
+        );
         assert!(table_extent(crate::Profile::GfmPlus, &["| h |", "not delimiter"]).is_none());
         assert!(table_extent(crate::Profile::GfmPlus, &["| h | h2 |", "| --- |"]).is_none());
         assert_eq!(
-            table_extent(crate::Profile::GfmPlus, &["| h |", "| --- |", "| c |", "after"]),
+            table_extent(
+                crate::Profile::GfmPlus,
+                &["| h |", "| --- |", "| c |", "after"]
+            ),
             Some(4)
         );
-        assert!(table_ends_at(crate::Profile::GfmPlus, &["| h |", "| --- |", "| c |"], 3));
+        assert!(table_ends_at(
+            crate::Profile::GfmPlus,
+            &["| h |", "| --- |", "| c |"],
+            3
+        ));
         assert!(!table_ends_at(crate::Profile::GfmPlus, &["| h |"], 2));
 
         assert!(line_is_paragraph_text(" indented paragraph"));
@@ -9493,10 +9478,22 @@ mod refdef_paragraph_tests {
         // It must mirror the actual parse entry guard: the header or delimiter
         // must contain an explicit pipe. Otherwise setext shapes
         // like `Title\n---` look like one-column tables to the helper alone.
-        assert_eq!(table_extent(crate::Profile::GfmPlus, &["Title", "---"]), None);
-        assert_eq!(table_extent(crate::Profile::GfmPlus, &["Title", "---", "| body |"]), None);
-        assert_eq!(table_extent(crate::Profile::GfmPlus, &["| Title |", "| --- |"]), Some(2));
-        assert_eq!(table_extent(crate::Profile::GfmPlus, &["Title", "| --- |"]), Some(2));
+        assert_eq!(
+            table_extent(crate::Profile::GfmPlus, &["Title", "---"]),
+            None
+        );
+        assert_eq!(
+            table_extent(crate::Profile::GfmPlus, &["Title", "---", "| body |"]),
+            None
+        );
+        assert_eq!(
+            table_extent(crate::Profile::GfmPlus, &["| Title |", "| --- |"]),
+            Some(2)
+        );
+        assert_eq!(
+            table_extent(crate::Profile::GfmPlus, &["Title", "| --- |"]),
+            Some(2)
+        );
     }
 
     #[test]

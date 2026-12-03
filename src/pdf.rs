@@ -20710,11 +20710,50 @@ fn pdf_separator_break_char(c: char) -> bool {
     )
 }
 
+/// Whether a word reads as a URL, a bare host name, a file name or an e-mail
+/// address rather than prose: it contains `://` or `www.`, or a dot between
+/// a letter or digit and at least two letters that are not followed by more
+/// letters (`frankensim.org/music`, `notes.yaml`, `a@b.io`). `e.g.`, `U.S.`
+/// and `v1.2` are prose.
+fn pdf_word_is_url_like(chars: &[char]) -> bool {
+    let contains = |pattern: &[char]| chars.windows(pattern.len()).any(|w| w == pattern);
+    if contains(&[':', '/', '/']) || contains(&['w', 'w', 'w', '.']) {
+        return true;
+    }
+    chars.iter().enumerate().any(|(i, &c)| {
+        if c != '.' || i == 0 || !chars[i - 1].is_alphanumeric() {
+            return false;
+        }
+        let suffix = chars[i + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .count();
+        suffix >= 2
+            && chars
+                .get(i + 1 + suffix)
+                .is_none_or(|next| !next.is_alphanumeric())
+    })
+}
+
+/// Where a URL breaks around a run of separators, following the Chicago
+/// Manual of Style: after a colon or a double slash (and after `=` or `&`),
+/// but before a single slash, a period, a comma, a hyphen, an underscore,
+/// `?`, `#`, `%`, `@` and the rest. The line then never ends in a mark that
+/// reads as sentence punctuation, and the next one starts with a mark that
+/// shows the address continues.
+fn pdf_url_breaks_before(run: &[char]) -> bool {
+    !(run.windows(2).any(|w| w == ['/', '/'])
+        || run.last() == Some(&':')
+        || run.iter().all(|c| matches!(c, '=' | '&')))
+}
+
 /// Merge dictionary hyphenation points with separator and emergency break
 /// points for one word of `len` chars. Every point keeps at least two chars
-/// on each side; separator runs break only after their last character; any
-/// remaining gap longer than [`FORCED_BREAK_CHUNK`] is filled with emergency
-/// points so no unbreakable run longer than the chunk survives.
+/// on each side; a run of separators gives one break, after the run in prose
+/// (`three-year-` / `old`) and where [`pdf_url_breaks_before`] puts it in a
+/// URL-like word; any remaining gap longer than [`FORCED_BREAK_CHUNK`] is
+/// filled with emergency points so no unbreakable run longer than the chunk
+/// survives.
 fn pdf_word_break_points(chars: &[char], dict: &[usize]) -> Vec<PdfBreakPoint> {
     let len = chars.len();
     let mut points = pdf_dictionary_break_points(len, dict);
@@ -20735,17 +20774,25 @@ fn pdf_word_break_points(chars: &[char], dict: &[usize]) -> Vec<PdfBreakPoint> {
     }
 
     if len >= FORCED_BREAK_MIN_WORD {
-        for (i, &c) in chars.iter().enumerate() {
-            let at = i + 1;
-            if at < 2 || len - at < 2 {
+        let url_like = pdf_word_is_url_like(chars);
+        let mut i = 0;
+        while i < len {
+            if !pdf_separator_break_char(chars[i]) {
+                i += 1;
                 continue;
             }
-            // Break after separators, but only after the LAST of a run
-            // ("https://" splits after the second slash, never between).
-            if pdf_separator_break_char(c)
-                && !pdf_separator_break_char(chars[at])
-                && !points.iter().any(|p| p.at == at)
-            {
+            // One break per separator run, never inside it ("https://"
+            // splits after the second slash, never between the two).
+            let start = i;
+            while i < len && pdf_separator_break_char(chars[i]) {
+                i += 1;
+            }
+            let at = if url_like && pdf_url_breaks_before(&chars[start..i]) {
+                start
+            } else {
+                i
+            };
+            if at >= 2 && len - at >= 2 && !points.iter().any(|p| p.at == at) {
                 points.push(PdfBreakPoint {
                     at,
                     penalty: SEPARATOR_BREAK_PENALTY,
@@ -37134,9 +37181,9 @@ mod pdf_writer_tests {
         parse_svg_root_background_image_value, parse_svg_root_background_layers,
         parse_svg_transform, pdf_ascii_alphabetic_word_break_points, pdf_camel_case_boundaries,
         pdf_camel_case_points, pdf_fixed2, pdf_fixed3, pdf_num, pdf_punctuated_hyphen_core,
-        pdf_shading_resource, pdf_text_string, pdf_word_break_points, pdf_word_plain_text,
-        pdf_word_stats, png_paeth, push_text_tokens, resolve_seg_link, rounded_rect_fill,
-        safe_pdf_link, seg_text_hash, shape_run, shape_run_with_scratch,
+        pdf_shading_resource, pdf_text_string, pdf_word_break_points, pdf_word_is_url_like,
+        pdf_word_plain_text, pdf_word_stats, png_paeth, push_text_tokens, resolve_seg_link,
+        rounded_rect_fill, safe_pdf_link, seg_text_hash, shape_run, shape_run_with_scratch,
         shaped_width_points_for_layout, slot_of, split_svg_top_level_slash,
         svg_alpha_extgstate_resource, svg_background_top_level_tokens, svg_clip_rect_ops,
         svg_color_mix_weights, svg_fill_shadings, svg_object_bbox_transform, svg_stroke_shadings,
@@ -42543,6 +42590,48 @@ mod pdf_writer_tests {
             vec![2, 8],
             "dictionary break points should keep two chars on each side and stay unique"
         );
+    }
+
+    #[test]
+    fn url_separator_breaks_follow_chicago_and_prose_breaks_after() {
+        let separator_breaks = |word: &str| -> Vec<usize> {
+            let chars: Vec<char> = word.chars().collect();
+            pdf_word_break_points(&chars, &[])
+                .into_iter()
+                .filter(|point| point.penalty == SEPARATOR_BREAK_PENALTY)
+                .map(|point| point.at)
+                .collect()
+        };
+        for (word, url_like) in [
+            ("https://example.com", true),
+            ("www.example", true),
+            ("frankensim.org/music", true),
+            ("notes.yaml,", true),
+            ("someone@example.io", true),
+            ("e.g.", false),
+            ("U.S.-based", false),
+            ("v1.2.3", false),
+            ("three-year-old", false),
+            ("and/or", false),
+        ] {
+            let chars: Vec<char> = word.chars().collect();
+            assert_eq!(pdf_word_is_url_like(&chars), url_like, "{word}");
+        }
+        // Before the dot and the single slash, after the colon-double-slash.
+        assert_eq!(separator_breaks("frankensim.org/music"), [10, 14]);
+        assert_eq!(
+            separator_breaks("https://example.com/x/yz"),
+            [8, 15, 19, 21]
+        );
+        assert_eq!(separator_breaks("someone@example.io/ab"), [7, 15, 18]);
+        assert_eq!(
+            separator_breaks("a.io/search?q=xyz&page=22"),
+            [4, 11, 14, 18, 23]
+        );
+        // Prose compounds keep the break after the hyphen.
+        assert_eq!(separator_breaks("three-year-old-ish"), [6, 11, 15]);
+        // A trailing sentence comma is never a break.
+        assert_eq!(separator_breaks("frankensim.org/music,"), [10, 14]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use clap::Args;
 
 use super::host_fonts::{HostFontError, HostFonts};
 use super::protected_paths::ProtectedInputs;
-use super::{FontArg, MicrotypeArg, PdfImageError, fail_json};
+use super::{FontArg, MicrotypeArg, PdfImageError, fail_json, microtype_options};
 use crate::{Document, PdfOptions, Profile};
 
 #[derive(Args)]
@@ -77,9 +77,13 @@ pub(super) struct VerifyLayoutArgs {
     /// Include code line numbers in PDF measurement.
     #[arg(long)]
     pdf_line_numbers: bool,
-    /// Optical margin protrusion or glyph expansion (default: off).
+    /// Optical margin protrusion and/or glyph expansion (default: off); the
+    /// same modes as rendering.
     #[arg(long, value_enum)]
     microtype: Option<MicrotypeArg>,
+    /// Glyph-expansion budget in per mille of the line width (0..=50).
+    #[arg(long, value_name = "PERMILLE", value_parser = clap::value_parser!(u16).range(0..=50))]
+    microtype_expansion: Option<u16>,
     /// Use gradual adjacent demerits for paragraph breaking.
     #[arg(long)]
     typography_homogeneous: bool,
@@ -209,7 +213,7 @@ impl VerifyLayoutArgs {
             toc_depth: self.toc_depth,
             code_line_numbers: self.pdf_line_numbers,
             fit_to_pages: self.fit_to_pages,
-            microtype: self.microtype.unwrap_or_default().into(),
+            microtype: microtype_options(self.microtype, self.microtype_expansion),
             gradual_demerits: self.typography_homogeneous,
             river_penalty: self.typography_antiriver,
             pareto_line_breaking: self.typography_pareto,

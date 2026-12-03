@@ -665,7 +665,8 @@ options, never to their text values; `--` protects option-shaped input filenames
 | `--appearance auto\|light\|dark\|charcoal\|high-contrast-light\|high-contrast-dark` | Select the shared HTML/PDF/EPUB/SVG palette. Also available in watch, batch, book and explicit PDF verification; overrides native config. See [appearance presets](docs/APPEARANCE_PRESETS.md). |
 | `--html-font-format woff1\|woff2\|ttf` | Container for embedded HTML fonts: `woff1` (default), `woff2` (clean-room Brotli), or `ttf` (raw TrueType/CFF OpenType data URLs). Independent of the subset/full policy. |
 | `--font-embedding subset\|full` | HTML/EPUB font policy: compact subsets by default; `full` preserves the complete character map and OpenType shaping tables for ligatures, kerning and combining marks, with larger output. Also available for book publishing. |
-| `--microtype off\|protrusion\|expansion` | Microtypography for justified PDF body paragraphs: `protrusion` hangs punctuation into the margin and adds ±1.5% glyph expansion; `expansion` is glyph expansion alone. Default `off` keeps output byte-identical |
+| `--microtype off\|protrusion\|full\|protrusion-only\|expansion` | Microtypography for justified PDF body paragraphs: `protrusion` hangs punctuation into the margin and adds ±1.5% glyph expansion (`full`, alias `all`, is the same combination); `protrusion-only` hangs punctuation without expansion; `expansion` is glyph expansion alone. Default `off` keeps output byte-identical |
+| `--microtype-expansion PERMILLE` | Glyph-expansion budget for justified PDF lines, 0..=50 per mille of the line width (default 15 for the expanding modes); `0` turns expansion off, a positive budget turns it on |
 | `--typography-homogeneous`, `--typography-antiriver`, `--typography-pareto` | Opt-in line-breaking refinements: gradual adjacent-line spacing demerits, whitespace-river penalties, and Pareto-front Knuth-Plass search |
 | `--pdf-optimal-pagination` | Choose page breaks with a document-wide dynamic program (Plass) instead of greedy page filling |
 | `--pdf-strict-pagination[=true\|false]` | Require the supported hard pagination rules or return a typed refusal; implies optimal pagination. See [the pagination contract](docs/JOINT_PAGINATION.md#require-the-supported-hard-pagination-rules) |
@@ -1123,7 +1124,8 @@ Resolution order for the config path:
 | `font_scale` | as `--font-scale` (`lg`, `125%`, `1.2`, ...) | `md` |
 | `html_font_format` | `woff1`, `woff2`, `ttf` | `woff1` |
 | `font_embedding` | `subset`, `full` | `subset` |
-| `microtype` | `off`, `protrusion`, `expansion` | `off` |
+| `microtype` | `off`, `protrusion`, `full`, `all`, `protrusion-only`, `expansion` | `off` |
+| `microtype_expansion` | glyph-expansion budget `0`..`50` per mille | `15` |
 | `pdf_page_numbers`, `pdf_optimal_pagination` | `true`/`false` | `false` |
 | `pdf_strict_pagination` | `true`/`false`; applies to PDF render, watch, batch and book | `false` |
 | `pdf_theme_spacing` | `true`/`false`; use shared theme spacing in PDF render, watch, batch and book | `false` |

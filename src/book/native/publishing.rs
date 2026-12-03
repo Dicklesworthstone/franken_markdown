@@ -32,9 +32,13 @@ pub(super) struct PublishingArgs {
     /// HTML/EPUB font programs: subset (compact default) or full (retain shaping).
     #[arg(long, value_parser = ["subset", "full"])]
     font_embedding: Option<String>,
-    /// PDF optical-margin alignment or glyph expansion.
-    #[arg(long, value_parser = ["off", "protrusion", "expansion"])]
+    /// PDF optical-margin alignment and/or glyph expansion: off, protrusion
+    /// (with 1.5% expansion), full (alias all), protrusion-only or expansion.
+    #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(MicrotypeOptions::MODE_NAMES))]
     microtype: Option<String>,
+    /// Glyph-expansion budget in per mille of the line width (0..=50).
+    #[arg(long, value_name = "PERMILLE", value_parser = clap::value_parser!(u16).range(0..=50))]
+    microtype_expansion: Option<u16>,
     /// Enable gradual adjacent-line spacing demerits; accepts =false.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     typography_homogeneous: Option<bool>,
@@ -242,14 +246,18 @@ pub(super) fn prepare(
             "--pdf-a-strict requires --pdf-a 2b",
         ));
     }
-    let microtype = match args.microtype.as_deref().or(defaults.microtype.as_deref()) {
-        Some("protrusion") => MicrotypeOptions::CONSERVATIVE,
-        Some("expansion") => MicrotypeOptions {
-            protrusion: false,
-            max_expansion_per_mille: 15,
-        },
-        _ => MicrotypeOptions::DISABLED,
-    };
+    let microtype = args
+        .microtype
+        .as_deref()
+        .or(defaults.microtype.as_deref())
+        .and_then(MicrotypeOptions::from_mode_name)
+        .unwrap_or(MicrotypeOptions::DISABLED);
+    let microtype = args
+        .microtype_expansion
+        .or(defaults.microtype_expansion)
+        .map_or(microtype, |budget| {
+            microtype.with_expansion_per_mille(budget)
+        });
     let spacing = if target.wants_pdf() {
         spacing_args
             .resolve(defaults)

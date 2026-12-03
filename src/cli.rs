@@ -489,12 +489,21 @@ struct RenderStyleArgs {
     /// exits 70 before publishing output, with the achieved page count.
     #[arg(long, value_name = "PAGES", visible_alias = "target-pages")]
     fit_to_pages: Option<usize>,
-    /// Opt-in microtypography for justified PDF body paragraphs: `protrusion`
-    /// enables optical-margin alignment (punctuation hangs into the margin)
-    /// via the precomputed per-box hooks in docs/MICROTYPOGRAPHY.md. Default
-    /// `off` keeps output byte-identical to previous versions.
+    /// Opt-in microtypography for justified PDF body paragraphs (see
+    /// docs/MICROTYPOGRAPHY.md). `protrusion` hangs punctuation into the
+    /// margin (optical margin alignment) and also lets justified lines scale
+    /// glyphs by up to 1.5%; `full` (alias `all`) names that combination
+    /// explicitly. `protrusion-only` hangs punctuation without scaling glyphs;
+    /// `expansion` scales glyphs without protrusion. Default `off` keeps
+    /// output byte-identical to previous versions.
     #[arg(long, value_enum)]
     microtype: Option<MicrotypeArg>,
+    /// Glyph-expansion budget for justified PDF lines, in per mille of the
+    /// line width (0..=50). The modes that expand use 15 (1.5%); `0` turns
+    /// expansion off, and a positive budget turns it on even with
+    /// `--microtype off`.
+    #[arg(long, value_name = "PERMILLE", value_parser = clap::value_parser!(u16).range(0..=50))]
+    microtype_expansion: Option<u16>,
     /// Enable gradual adjacent demerits (Verna, DocEng '25) in the
     /// Knuth-Plass breaker for justified paragraphs: replaces the coarse
     /// 4-class fitness check with a penalty proportional to the spacing
@@ -773,7 +782,13 @@ impl From<RunningImagePositionArg> for crate::PdfRunningImagePosition {
 enum MicrotypeArg {
     #[default]
     Off,
+    /// Protrusion plus up to 1.5% glyph expansion (the same as `full`).
     Protrusion,
+    /// Protrusion and glyph expansion together.
+    #[value(alias = "all")]
+    Full,
+    /// Optical margin alignment with no glyph expansion.
+    ProtrusionOnly,
     /// Glyph expansion only (Hàn Thế Thành): justified lines stretch/shrink
     /// word glyphs horizontally via the PDF `Tz` operator (±1.5%) instead of
     /// letter-spacing, keeping inter-word spaces closer to natural.
@@ -796,13 +811,22 @@ impl From<MicrotypeArg> for crate::layout::MicrotypeOptions {
             MicrotypeArg::Off => crate::layout::MicrotypeOptions::DISABLED,
             // CONSERVATIVE carries the 15 per-mille expansion budget; the
             // Tz emitter applies it as true glyph scaling on justified lines.
-            MicrotypeArg::Protrusion => crate::layout::MicrotypeOptions::CONSERVATIVE,
-            MicrotypeArg::Expansion => crate::layout::MicrotypeOptions {
-                protrusion: false,
-                max_expansion_per_mille: 15,
-            },
+            MicrotypeArg::Protrusion | MicrotypeArg::Full => {
+                crate::layout::MicrotypeOptions::CONSERVATIVE
+            }
+            MicrotypeArg::ProtrusionOnly => crate::layout::MicrotypeOptions::PROTRUSION_ONLY,
+            MicrotypeArg::Expansion => crate::layout::MicrotypeOptions::EXPANSION_ONLY,
         }
     }
+}
+
+/// `--microtype` with an optional `--microtype-expansion` budget override.
+fn microtype_options(
+    mode: Option<MicrotypeArg>,
+    expansion_per_mille: Option<u16>,
+) -> crate::layout::MicrotypeOptions {
+    let options: crate::layout::MicrotypeOptions = mode.unwrap_or_default().into();
+    expansion_per_mille.map_or(options, |budget| options.with_expansion_per_mille(budget))
 }
 
 impl From<FontArg> for FontFamily {
@@ -2194,7 +2218,7 @@ fn run_render_with_preview(
             toc: args.style.toc || frontmatter_toc.unwrap_or(false),
             toc_depth: args.style.toc_depth.or(frontmatter_toc_depth),
             fit_to_pages: args.style.fit_to_pages,
-            microtype: args.style.microtype.unwrap_or_default().into(),
+            microtype: microtype_options(args.style.microtype, args.style.microtype_expansion),
             gradual_demerits: args.style.typography_homogeneous,
             river_penalty: args.style.typography_antiriver,
             pareto_line_breaking: args.style.typography_pareto,
@@ -3094,7 +3118,7 @@ fn run_batch(mut args: BatchArgs, global_json: bool, no_config: bool) -> ExitCod
         toc: style.toc,
         toc_depth: style.toc_depth,
         fit_to_pages: style.fit_to_pages,
-        microtype: style.microtype.unwrap_or_default().into(),
+        microtype: microtype_options(style.microtype, style.microtype_expansion),
         gradual_demerits: style.typography_homogeneous,
         river_penalty: style.typography_antiriver,
         pareto_line_breaking: style.typography_pareto,
@@ -4194,6 +4218,9 @@ fn apply_config_render_defaults(
             .microtype
             .as_deref()
             .and_then(|value| MicrotypeArg::from_str(value, true).ok());
+    }
+    if style.microtype_expansion.is_none() {
+        style.microtype_expansion = defaults.microtype_expansion;
     }
     style.running.pdf_page_numbers |= defaults.pdf_page_numbers.unwrap_or(false);
     style.typography_homogeneous |= defaults.typography_homogeneous.unwrap_or(false);

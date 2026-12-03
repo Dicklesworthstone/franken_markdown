@@ -2045,11 +2045,70 @@ impl MicrotypeOptions {
         max_expansion_per_mille: 0,
     };
 
-    /// Conservative starting policy for high-quality PDF layout experiments.
+    /// Conservative starting policy for high-quality PDF layout experiments:
+    /// protrusion plus a 1.5% glyph-expansion budget. The `protrusion`,
+    /// `full` and `all` mode names all select it.
     pub const CONSERVATIVE: Self = Self {
         protrusion: true,
         max_expansion_per_mille: 15,
     };
+
+    /// Optical margin alignment with no glyph expansion (`protrusion-only`).
+    pub const PROTRUSION_ONLY: Self = Self {
+        protrusion: true,
+        max_expansion_per_mille: 0,
+    };
+
+    /// Glyph expansion with no protrusion (`expansion`).
+    pub const EXPANSION_ONLY: Self = Self {
+        protrusion: false,
+        max_expansion_per_mille: 15,
+    };
+
+    /// Largest expansion budget the front ends accept: 5% of the line
+    /// width. Beyond that, scaled glyphs stop reading as the same font.
+    pub const MAX_EXPANSION_PER_MILLE: u16 = 50;
+
+    /// The mode names every front end (CLI, config, WASM, MCP, books)
+    /// accepts, in the order help text lists them.
+    pub const MODE_NAMES: [&'static str; 6] = [
+        "off",
+        "protrusion",
+        "full",
+        "all",
+        "protrusion-only",
+        "expansion",
+    ];
+
+    /// Options for a mode name from [`Self::MODE_NAMES`], ignoring ASCII case
+    /// and surrounding whitespace. `protrusion` keeps its historical meaning,
+    /// protrusion plus expansion, so existing documents render unchanged;
+    /// `full` and `all` name the same combination explicitly.
+    #[must_use]
+    pub fn from_mode_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" => Some(Self::DISABLED),
+            "protrusion" | "full" | "all" => Some(Self::CONSERVATIVE),
+            "protrusion-only" => Some(Self::PROTRUSION_ONLY),
+            "expansion" => Some(Self::EXPANSION_ONLY),
+            _ => None,
+        }
+    }
+
+    /// The same options with a different glyph-expansion budget in per mille
+    /// of the line width, clamped to [`Self::MAX_EXPANSION_PER_MILLE`]. `0`
+    /// turns expansion off; a positive budget turns it on, even for `off`.
+    #[must_use]
+    pub const fn with_expansion_per_mille(self, per_mille: u16) -> Self {
+        Self {
+            protrusion: self.protrusion,
+            max_expansion_per_mille: if per_mille > Self::MAX_EXPANSION_PER_MILLE {
+                Self::MAX_EXPANSION_PER_MILLE
+            } else {
+                per_mille
+            },
+        }
+    }
 }
 
 impl Default for MicrotypeOptions {
@@ -5477,6 +5536,45 @@ pub fn solve_2d_optimal_pagination(
 #[cfg(test)]
 mod sota_typography_tests {
     use super::*;
+
+    #[test]
+    fn microtype_mode_names_cover_both_effects_separately_and_together() {
+        for name in MicrotypeOptions::MODE_NAMES {
+            assert!(MicrotypeOptions::from_mode_name(name).is_some(), "{name}");
+        }
+        assert_eq!(
+            MicrotypeOptions::from_mode_name("protrusion"),
+            Some(MicrotypeOptions::CONSERVATIVE),
+            "protrusion keeps its historical meaning"
+        );
+        assert_eq!(
+            MicrotypeOptions::from_mode_name(" FULL "),
+            Some(MicrotypeOptions::CONSERVATIVE)
+        );
+        let only = MicrotypeOptions::from_mode_name("protrusion-only");
+        assert_eq!(only, Some(MicrotypeOptions::PROTRUSION_ONLY));
+        assert_eq!(
+            MicrotypeOptions::from_mode_name("expansion"),
+            Some(MicrotypeOptions::EXPANSION_ONLY)
+        );
+        assert_eq!(MicrotypeOptions::from_mode_name("both"), None);
+        let widened = MicrotypeOptions::PROTRUSION_ONLY.with_expansion_per_mille(20);
+        assert!(widened.protrusion);
+        assert_eq!(widened.max_expansion_per_mille, 20);
+        assert_eq!(
+            MicrotypeOptions::CONSERVATIVE
+                .with_expansion_per_mille(500)
+                .max_expansion_per_mille,
+            MicrotypeOptions::MAX_EXPANSION_PER_MILLE
+        );
+        assert_eq!(
+            MicrotypeOptions::DISABLED.with_expansion_per_mille(10),
+            MicrotypeOptions {
+                protrusion: false,
+                max_expansion_per_mille: 10,
+            }
+        );
+    }
 
     #[test]
     fn test_ragged_right_silhouette_demerits() {

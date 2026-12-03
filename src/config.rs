@@ -41,6 +41,7 @@ pub const CONFIG_KEYS: &[&str] = &[
     "html_font_format",
     "font_embedding",
     "microtype",
+    "microtype_expansion",
     "pdf_page_numbers",
     "pdf_footnote_backlinks",
     "pdf_split_footnotes",
@@ -71,8 +72,11 @@ pub struct RenderDefaults {
     pub html_font_format: Option<String>,
     /// `subset` (compact) or `full` (preserve browser/reader shaping tables).
     pub font_embedding: Option<String>,
-    /// `off`, `protrusion` or `expansion`.
+    /// A `--microtype` mode name (`off`, `protrusion`, `full`, `all`,
+    /// `protrusion-only` or `expansion`).
     pub microtype: Option<String>,
+    /// Glyph-expansion budget in per mille of the line width (0..=50).
+    pub microtype_expansion: Option<u16>,
     pub pdf_page_numbers: Option<bool>,
     /// Link PDF note numbers back to their first citation.
     pub pdf_footnote_backlinks: Option<bool>,
@@ -136,6 +140,10 @@ impl RenderDefaults {
             ("html_font_format", self.html_font_format.clone()),
             ("font_embedding", self.font_embedding.clone()),
             ("microtype", self.microtype.clone()),
+            (
+                "microtype_expansion",
+                self.microtype_expansion.map(|budget| budget.to_string()),
+            ),
             ("pdf_page_numbers", flag(self.pdf_page_numbers)),
             ("pdf_footnote_backlinks", flag(self.pdf_footnote_backlinks)),
             ("pdf_split_footnotes", flag(self.pdf_split_footnotes)),
@@ -222,7 +230,18 @@ impl RenderDefaults {
                 choice(&["woff1", "woff2", "ttf"]).map(|v| self.html_font_format = v)
             }
             "font_embedding" => choice(&["subset", "full"]).map(|v| self.font_embedding = v),
-            "microtype" => choice(&["off", "protrusion", "expansion"]).map(|v| self.microtype = v),
+            "microtype" => {
+                choice(&crate::layout::MicrotypeOptions::MODE_NAMES).map(|v| self.microtype = v)
+            }
+            "microtype_expansion" => match value.parse::<u16>() {
+                Ok(budget)
+                    if budget <= crate::layout::MicrotypeOptions::MAX_EXPANSION_PER_MILLE =>
+                {
+                    self.microtype_expansion = Some(budget);
+                    Ok(())
+                }
+                _ => Err("microtype_expansion must be a per-mille budget from 0 to 50".to_string()),
+            },
             "pdf_line_height" | "pdf_table_cell_padding_x_em" | "pdf_table_cell_padding_y_em" => {
                 pdf_spacing::parse_value(key, value).map(|number| {
                     let slot = match key {
@@ -274,6 +293,7 @@ impl RenderDefaults {
                 "html_font_format" => "woff1",
                 "font_embedding" => "subset",
                 "microtype" => "off",
+                "microtype_expansion" => "15",
                 "pdf_baseline_grid_pt" => "0",
                 "toc"
                 | "pdf_page_numbers"
@@ -300,6 +320,7 @@ impl RenderDefaults {
                     || matches!(
                         key,
                         "toc_depth"
+                            | "microtype_expansion"
                             | "pdf_baseline_grid_pt"
                             | "pdf_line_height"
                             | "pdf_table_cell_padding_x_em"

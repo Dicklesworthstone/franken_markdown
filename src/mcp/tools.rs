@@ -176,7 +176,12 @@ const PDF_FIELDS: &[Field] = &[
     (
         "microtype",
         "string",
-        "Microtypography ('off', 'protrusion', 'expansion', 'all')",
+        "Microtypography ('off', 'protrusion', 'full', 'all', 'protrusion-only', 'expansion'); protrusion and full also allow 1.5% glyph expansion",
+    ),
+    (
+        "microtypeExpansion",
+        "integer",
+        "Glyph-expansion budget in per mille of the line width (0-50); 0 turns expansion off",
     ),
     (
         "typographyHomogeneous",
@@ -795,24 +800,30 @@ fn pdf_theme_spacing(args: &JsonValue, theme: &mut Theme) -> Result<bool, ToolEr
 }
 
 fn pdf_options(args: &JsonValue) -> Result<(PdfOptions, PdfASettings), ToolError> {
-    let microtype = match string(args, "microtype")
-        .unwrap_or("off")
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "off" => MicrotypeOptions::DISABLED,
-        "protrusion" | "all" => MicrotypeOptions::CONSERVATIVE,
-        "expansion" => MicrotypeOptions {
-            protrusion: false,
-            ..MicrotypeOptions::CONSERVATIVE
-        },
-        _ => {
+    let microtype = match MicrotypeOptions::from_mode_name(
+        string(args, "microtype").unwrap_or("off"),
+    ) {
+        Some(microtype) => microtype,
+        None => {
             return Err(invalid_options(
-                "microtype must be 'off', 'protrusion', 'expansion', or 'all'",
+                "microtype must be 'off', 'protrusion', 'full', 'all', 'protrusion-only' or 'expansion'",
                 "invalid_microtype",
             ));
         }
+    };
+    let microtype = match args.get("microtypeExpansion") {
+        None => microtype,
+        Some(value) => value
+            .as_u64()
+            .and_then(|budget| u16::try_from(budget).ok())
+            .filter(|budget| *budget <= MicrotypeOptions::MAX_EXPANSION_PER_MILLE)
+            .map(|budget| microtype.with_expansion_per_mille(budget))
+            .ok_or_else(|| {
+                invalid_options(
+                    "microtypeExpansion must be a per-mille budget from 0 to 50",
+                    "invalid_microtype_expansion",
+                )
+            })?,
     };
     let fit_to_pages = args
         .get("fitToPages")
@@ -1118,11 +1129,24 @@ mod tests {
             ("expansion", false, true),
             ("protrusion", true, true),
             ("all", true, true),
+            ("full", true, true),
+            ("protrusion-only", true, false),
+            (" Protrusion-Only ", true, false),
         ] {
             let args = parse_json(&format!("{{\"microtype\":\"{mode}\"}}")).unwrap();
             let (opts, _) = pdf_options(&args).unwrap();
             assert_eq!(opts.microtype.protrusion, protrusion);
             assert_eq!(opts.microtype.max_expansion_per_mille > 0, expansion);
+        }
+        let budget = parse_json(r#"{"microtype":"full","microtypeExpansion":25}"#).unwrap();
+        let (opts, _) = pdf_options(&budget).unwrap();
+        assert_eq!(opts.microtype.max_expansion_per_mille, 25);
+        assert!(opts.microtype.protrusion);
+        for invalid in [r#"{"microtype":"both"}"#, r#"{"microtypeExpansion":51}"#] {
+            assert!(
+                pdf_options(&parse_json(invalid).unwrap()).is_err(),
+                "{invalid}"
+            );
         }
     }
 

@@ -537,17 +537,16 @@ impl WasmRenderOptions {
                     self.strict_pagination = true;
                     self.optimal_pagination = true;
                 }
-                "protrusion" => self.microtype = crate::layout::MicrotypeOptions::CONSERVATIVE,
-                "expansion" => {
-                    self.microtype = crate::layout::MicrotypeOptions {
-                        protrusion: false,
-                        max_expansion_per_mille: 15,
-                    };
-                }
                 other => {
+                    if let Some(microtype) = crate::layout::MicrotypeOptions::from_mode_name(other)
+                    {
+                        self.microtype = microtype;
+                        continue;
+                    }
                     return Err(format!(
                         "unknown typography option '{other}'; expected homogeneous, antiriver, \
-                         pareto, optimal-pagination, strict-pagination, footnote-backlinks, split-footnotes, theme-spacing, protrusion or expansion"
+                         pareto, optimal-pagination, strict-pagination, footnote-backlinks, split-footnotes, theme-spacing, \
+                         or a microtype mode (protrusion, full, all, protrusion-only, expansion, off)"
                     ));
                 }
             }

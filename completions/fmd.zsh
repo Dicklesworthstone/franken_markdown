@@ -82,7 +82,8 @@ _fmd() {
                         '(--font-scale --type-size)'{--font-scale,--type-size}'=[Typographic scale factor or preset]:scale:(xs sm compact md normal default lg xl 2xl huge 100% 125% 150%)' \
                         '--search-index=[Write a deterministic JSON search index]:search index file:_files' \
                         '(--fit-to-pages --target-pages)'{--fit-to-pages,--target-pages}'=[Adaptive page budgeting solver]:pages:' \
-                        '--microtype=[Opt-in microtypography for PDF body paragraphs]:microtype:(off protrusion expansion all)' \
+                        '--microtype=[Opt-in microtypography for PDF body paragraphs]:microtype:(off protrusion full all protrusion-only expansion)' \
+                        '--microtype-expansion=[Glyph-expansion budget in per mille (0-50)]:permille:' \
                         '--typography-homogeneous[Enable gradual adjacent demerits in Knuth-Plass breaker]' \
                         '--pdf-line-numbers[Render muted line numbers in PDF fenced code blocks]' \
                         '--pdf-page-numbers[Render running page numbers in bottom margin of PDF pages]' \

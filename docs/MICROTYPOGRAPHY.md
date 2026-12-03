@@ -63,7 +63,13 @@ already credits word boxes ±15‰ glyph elasticity (`glue_adjustments_into`), a
 `build_segs_adjusted` now converts that credit into a uniform per-line `Tz`
 operator (exact because the credit distribution is proportional to box width)
 instead of flat letter-spacing. `--microtype expansion` enables glyph scaling
-alone; `--microtype protrusion` enables both effects. Related quality lever:
+alone; `--microtype protrusion` enables both effects, and so do `full` and
+`all`, which name the combination explicitly. `--microtype protrusion-only`
+hangs punctuation without scaling glyphs. `--microtype-expansion PERMILLE`
+(0..=50, default 15) sets the expansion budget for any mode; `0` turns
+expansion off and a positive budget turns it on. Every front end (CLI, config,
+WASM tokens, MCP `microtype`/`microtypeExpansion`, books) reads the same mode
+names from `MicrotypeOptions::MODE_NAMES`. Related quality lever:
 `--typography-homogeneous` (Verna DocEng '25 gradual adjacent demerits) refines
 the KP fitness-class penalty for smoother inter-word spacing.
 

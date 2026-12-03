@@ -1747,7 +1747,7 @@ mod tests {
     #[test]
     fn resource_spans_follow_real_html_nodes_and_preserve_markdown_only_api() {
         let source = "`<img src='code.svg'>`\n\n```html\n<a href='fenced.md'>x</a>\n```\n\n> 中 <img src='same.svg'> <a href='next.md?x=1&amp;y=2'>next</a>\n\n<div>\n<!-- <img src='comment.svg'> -->\n<img src=\"same.svg\" title=\"<a href='title.md'>\">\n<a href='block.md'>block</a>\n</div>\n\n[Markdown](real.md) ![<img src='alt.svg'>](image.svg)\n";
-        let spans = tracked_destinations(source, true, None);
+        let spans = tracked_destinations(source, DestinationCollection::Resources, None);
         let actual: Vec<_> = spans
             .iter()
             .map(|span| {
@@ -1779,7 +1779,7 @@ mod tests {
     #[test]
     fn html_block_spans_keep_container_and_crlf_coordinates() {
         let source = "> <div>\r\n> <img src='one.svg'>\r\n> <a\r\n> href=\"next.md#target\">Next</a>\r\n> </div>\r\n\r\n- <img src='two.svg'>\r\n";
-        let spans = tracked_destinations(source, true, None);
+        let spans = tracked_destinations(source, DestinationCollection::Resources, None);
         let values: Vec<_> = spans
             .iter()
             .map(|span| &source[span.token.range.clone()])

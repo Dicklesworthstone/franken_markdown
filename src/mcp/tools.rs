@@ -48,6 +48,11 @@ const AUTHORING_PROFILE: Field = (
     "string",
     "Markdown dialect ('commonmark-gfm' or 'gfm-plus'); omission preserves the default grammar",
 );
+const SMART_PUNCTUATION: Field = (
+    "smartPunctuation",
+    "boolean",
+    "Curly quotes and apostrophes, -- as an en dash, --- as an em dash and ... as an ellipsis; code, math, raw HTML and link destinations are unchanged",
+);
 const APPEARANCE: Field = (
     "appearance",
     "string",
@@ -56,6 +61,7 @@ const APPEARANCE: Field = (
 
 const HTML_FIELDS: &[Field] = &[
     AUTHORING_PROFILE,
+    SMART_PUNCTUATION,
     APPEARANCE,
     (
         "images",
@@ -115,6 +121,7 @@ const HTML_FIELDS: &[Field] = &[
 ];
 const PDF_FIELDS: &[Field] = &[
     AUTHORING_PROFILE,
+    SMART_PUNCTUATION,
     APPEARANCE,
     (
         "page",
@@ -1001,13 +1008,20 @@ pub fn handle_tool_call(
 }
 
 /// Parse once for publication while retaining the source-owned diagnostics.
+/// `smartPunctuation` applies typographic punctuation right after parsing,
+/// so every format renders, and verification measures, the same text.
 pub(super) fn parse_render_source(
     source: &str,
     profile: Option<Profile>,
+    args: &JsonValue,
 ) -> (crate::ast::Document, Vec<crate::ParseDiagnostic>) {
     let mut parsed = crate::parse_markdown_spanned_with_profile(source, profile);
     let diagnostics = std::mem::take(&mut parsed.diagnostics);
-    (parsed.into_document(), diagnostics)
+    let mut document = parsed.into_document();
+    if boolean(args, "smartPunctuation") {
+        crate::smarten_punctuation(&mut document);
+    }
+    (document, diagnostics)
 }
 
 fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolError> {
@@ -1022,7 +1036,7 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
             let assets = resources::parse(args)?;
             options.font_assets = assets.fonts;
             options.image_assets = assets.images;
-            let (doc, diagnostics) = parse_render_source(source, options.profile);
+            let (doc, diagnostics) = parse_render_source(source, options.profile, args);
             let html = if boolean(args, "interactiveHtml") {
                 crate::interactive::render_interactive_html_checked(&doc, source, &options)
                     .map_err(render_error)?
@@ -1041,7 +1055,7 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
             let assets = resources::parse(args)?;
             options.font_assets = assets.fonts;
             options.image_assets = assets.images;
-            let (doc, diagnostics) = parse_render_source(source, options.profile);
+            let (doc, diagnostics) = parse_render_source(source, options.profile, args);
             let rendered = crate::render_pdf_document_with_diagnostics(
                 &doc,
                 &options,
@@ -1079,7 +1093,11 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
                     ),
                 })
                 .collect();
-            let report = crate::verify::verify_pdf_result(&parsed.into_document(), &options)
+            let mut document = parsed.into_document();
+            if boolean(args, "smartPunctuation") {
+                crate::smarten_punctuation(&mut document);
+            }
+            let report = crate::verify::verify_pdf_result(&document, &options)
                 .map_err(|error| engine_failure(error, "Verification failed", "verify_failed"))?;
             let report = crate::verify::with_extra_findings(report, parse_findings);
             let report = if boolean(args, "a11y") {
@@ -1164,6 +1182,19 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn smart_punctuation_is_applied_after_parsing_only_on_request() {
+        let source = "\"Quote\"---and `\"code\"`...";
+        let (plain, _) = parse_render_source(source, None, &parse_json("{}").unwrap());
+        assert_eq!(plain, crate::parse_markdown(source));
+        let args = parse_json(r#"{"smartPunctuation":true}"#).unwrap();
+        let (smart, _) = parse_render_source(source, None, &args);
+        let mut expected = crate::parse_markdown(source);
+        crate::smarten_punctuation(&mut expected);
+        assert_eq!(smart, expected);
+        assert_ne!(smart, plain);
     }
 
     #[test]

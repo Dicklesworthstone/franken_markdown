@@ -93,8 +93,9 @@ pub(super) fn fields() -> Vec<Field> {
         .chain(HTML_FIELDS)
         .chain(PDF_FIELDS)
     {
-        // Both PDF modes now use the chapter-aware book pipeline.
-        if !matches!(field.0, "markdown" | "interactiveHtml") {
+        // Both PDF modes now use the chapter-aware book pipeline. Books parse
+        // their chapters themselves and do not apply smart punctuation.
+        if !matches!(field.0, "markdown" | "interactiveHtml" | "smartPunctuation") {
             fields.entry(field.0).or_insert(field);
         }
     }
@@ -108,7 +109,7 @@ pub(super) fn verification_fields() -> Vec<Field> {
         .chain(VERIFICATION_FIELDS)
         .chain(PDF_FIELDS)
     {
-        if field.0 != "markdown" {
+        if !matches!(field.0, "markdown" | "smartPunctuation") {
             fields.entry(field.0).or_insert(field);
         }
     }
@@ -121,7 +122,8 @@ pub(super) fn verification_admission_schema() -> Json {
     let pdf_only = PDF_FIELDS
         .iter()
         .filter(|field| {
-            field.0 != "markdown" && !SOURCE_FIELDS.iter().any(|source| source.0 == field.0)
+            !matches!(field.0, "markdown" | "smartPunctuation")
+                && !SOURCE_FIELDS.iter().any(|source| source.0 == field.0)
         })
         .map(|field| (field.0.to_string(), Json::Bool(false)))
         .collect();

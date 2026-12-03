@@ -70,6 +70,7 @@ complete -c fmd -n "__fish_seen_subcommand_from render" -l microtype -a "off pro
 complete -c fmd -n "__fish_seen_subcommand_from render" -l microtype-expansion -x -d "Glyph-expansion budget in per mille (0-50)"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l typography-homogeneous -d "Enable gradual adjacent demerits in Knuth-Plass breaker"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-ragged-right -d "Set PDF body paragraphs flush left with a ragged right edge"
+complete -c fmd -n "__fish_seen_subcommand_from render" -l smart-punctuation -d "Curly quotes, en/em dashes and ellipses in every format"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-line-numbers -d "Render line numbers in PDF code blocks"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-page-numbers -d "Render running page numbers in PDF bottom margin"
 complete -c fmd -n "__fish_seen_subcommand_from render" -l pdf-header-left -r -d "PDF running header left slot ({page} {pages} {title} {author} {date})"

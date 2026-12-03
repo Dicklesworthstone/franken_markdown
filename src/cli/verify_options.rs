@@ -96,6 +96,9 @@ pub(super) struct VerifyLayoutArgs {
     /// Set body paragraphs flush left with a ragged right edge.
     #[arg(long)]
     pdf_ragged_right: bool,
+    /// Apply typographic punctuation before layout, as render does.
+    #[arg(long)]
+    smart_punctuation: bool,
     /// Use bounded multi-objective paragraph breaking.
     #[arg(long)]
     typography_pareto: bool,
@@ -233,6 +236,11 @@ impl VerifyLayoutArgs {
             ..PdfOptions::default()
         };
         Ok(AdmittedLayout { options, fonts })
+    }
+
+    /// Whether `--smart-punctuation` asks for typographic punctuation.
+    pub const fn smart_punctuation(&self) -> bool {
+        self.smart_punctuation
     }
 
     /// Capture explicit resources and optional source-relative images once.

@@ -117,6 +117,7 @@ fn source_discovery_exposes_only_consumed_fields_and_shared_resource_contracts()
         "maxWidthPt",
         "toc",
         "tocDepth",
+        "smartPunctuation",
         "images",
         "fonts",
     ];
@@ -134,6 +135,7 @@ fn source_discovery_exposes_only_consumed_fields_and_shared_resource_contracts()
         "toc",
         "tocDepth",
         "fontEmbedding",
+        "smartPunctuation",
         "images",
         "fonts",
     ];

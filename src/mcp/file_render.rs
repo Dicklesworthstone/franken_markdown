@@ -259,7 +259,8 @@ pub(super) fn render_file(args: &JsonValue, limit: u64) -> Result<JsonValue, Too
         pdf_options.image_assets = assets.images;
     }
     // Parse once, including for paired HTML/PDF output.
-    let (document, diagnostics) = super::tools::parse_render_source(&markdown, prepared.profile);
+    let (document, diagnostics) =
+        super::tools::parse_render_source(&markdown, prepared.profile, args);
     let expanded = matches!(&markdown, Cow::Owned(_));
     let render_error =
         |error: crate::RenderError| engine_failure(error, "Render failed", "render_failed");

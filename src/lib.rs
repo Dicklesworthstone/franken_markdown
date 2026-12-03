@@ -82,6 +82,8 @@ pub mod pdf;
 pub mod pdfa;
 pub mod resume;
 pub mod safe_html;
+pub mod smart_punctuation;
+pub use smart_punctuation::smarten_punctuation;
 pub mod scanner;
 pub mod source_map;
 // The origin rewriter is pure; native shells and explicit-source books share it.

@@ -89,6 +89,7 @@ fn supports_output(target: &str, name: &str) -> bool {
                 | "toc"
                 | "tocDepth"
                 | "profile"
+                | "smartPunctuation"
                 | "images"
                 | "fonts"
         ),

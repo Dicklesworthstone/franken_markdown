@@ -639,7 +639,7 @@ pub(super) fn render(source: &str) -> Option<String> {
     // At most five calendar ticks: every date is authored or derived from it.
     let ticks = span.min(4);
     for index in 0..=ticks {
-        let day = first + if ticks == 0 { 0 } else { span * index / ticks };
+        let day = first + (span * index).checked_div(ticks).unwrap_or(0);
         let at = x(f64::from(day));
         svg.push_str(&format!("<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#d0d7de\" stroke-width=\"1\" class=\"fmd-gantt-grid\"/>\n", SvgNum(at), SvgNum(top - 10.0), SvgNum(at), SvgNum(y)));
         let anchor = if index == 0 {

@@ -76,8 +76,7 @@ fn fallback_keeps_source_roles_across_styled_words_tables_and_notes() {
         .replace('ᵗ', "t")
         .replace('ʰ', "h")
         .replace('ᵃ', "a")
-        .replace('ˣ', "x")
-        .replace('ₓ', "x")
+        .replace(['ˣ', 'ₓ'], "x")
         .replace('ₐ', "a")
         .replace('ₑ', "e")
         .replace('ₒ', "o");

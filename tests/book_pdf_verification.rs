@@ -63,7 +63,7 @@ fn abbreviated_chapter_links_bind_to_the_same_pdf_pages_as_exact_paths() {
 
     let report = book.verify_pdf().unwrap();
     assert_eq!(report.destinations.len(), 7);
-    for pair in report.destinations[..6].chunks_exact(2) {
+    for pair in report.destinations[..6].as_chunks::<2>().0 {
         assert_eq!(pair[0].status, "resolved");
         assert!(pair[0].page.is_some());
         assert_eq!((pair[0].page, pair[0].y), (pair[1].page, pair[1].y));

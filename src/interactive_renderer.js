@@ -1573,7 +1573,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
   // Resolve formatting in source order without rescanning or reparsing each
   // enclosed substring. Atomic code, math, HTML and accepted links keep their
   // own delimiters; link labels are resolved separately when they are rendered.
-  function emphasisIndex(text, atoms) {
+  function emphasisIndex(text, atoms, label = false) {
     const events = new Map(), bottom = Array(18).fill(-1);
     let first = null, last = null;
     for (let i = 0; i < text.length;) {
@@ -1587,9 +1587,12 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       // Treat a maximal run as a unit, including inert intraword underscores
       // and the native extension's unsupported single/long tilde runs.
       if (ch === '~' && count !== 2) { i = end; continue; }
-      let before = i ? text[i - 1] : undefined;
+      let before = i ? text[i - 1] : label ? '[' : undefined;
       if (i >= 2 && /[\udc00-\udfff]/.test(before) && /[\ud800-\udbff]/.test(text[i - 2])) before = text.slice(i - 2, i);
-      const after = end < text.length ? String.fromCodePoint(text.codePointAt(end)) : undefined;
+      // Accepted link/image labels still have their source brackets on either
+      // side. Replacing those punctuation boundaries with paragraph whitespace
+      // changes the rule of three and can discard literal description markers.
+      const after = end < text.length ? String.fromCodePoint(text.codePointAt(end)) : label ? ']' : undefined;
       const beforeSpace = before === undefined || /\p{White_Space}/u.test(before);
       const afterSpace = after === undefined || /\p{White_Space}/u.test(after);
       const beforePunct = before !== undefined && /[\p{P}\p{S}]/u.test(before);
@@ -1649,7 +1652,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     return events;
   }
-  function inline(text, depth = 0, links = true, footnotes = true, images = true, table = false, noteLinks = links, heading = null) {
+  function inline(text, depth = 0, links = true, footnotes = true, images = true, table = false, noteLinks = links, heading = null, label = false) {
     charge(text.length + 1);
     // A heading collects semantic text during its existing inline walk. Link targets,
     // image bindings, generated tags and citation numbers never enter the anchor.
@@ -1661,7 +1664,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       return value;
     };
     if (depth > MAX_DEPTH) return escape(visible(text));
-    const atoms = inlineIndex(text, links), emphasis = emphasisIndex(text, atoms);
+    const atoms = inlineIndex(text, links), emphasis = emphasisIndex(text, atoms, label);
     let out = '', i = 0, styles = 0;
     // Only prose newlines discard continuation indentation. Atomic code,
     // mathematics, markup and link targets have already claimed their source.
@@ -1714,14 +1717,22 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
           // anchors, but their marks cannot nest another anchor. If URL policy
           // removes the enclosing link, the citation keeps its own destination.
           // Image descriptions stay plain alt text and never activate notes.
+          // Collect image descriptions from semantic inline text. Stripping tags
+          // from rendered HTML retains escaped raw markup/comments and cannot
+          // distinguish them from legitimate escaped or code-span literals.
+          // An independent collector also folds breaks and nested descriptions
+          // once before contributing to a surrounding heading or image label.
+          if (image) allocate();
+          const description = image ? {text: '', label: null} : null;
           const content = inline(text.slice(atom.labelStart, atom.labelEnd), depth + styles + 1,
-            false, footnotes && !image, images && !image, table, noteLinks && url === null && !image, heading);
+            false, footnotes && !image, images && !image, table, noteLinks && url === null && !image,
+            description ?? heading, true);
           // Only emitted images consult embedded assets. Nested images in alt
           // text contribute their own readable labels without hidden expansion.
           if (image && images) url = safeUrl(atom.url, true);
           const title = atom.title ? ' title="' + escape(atom.title) + '"' : '';
           if (image) {
-            const alt = content.replace(/<[^>]*>/g, '');
+            const alt = escape(visible(description.text));
             out = append(out, url === null ? alt : '<img src="' + escape(url) + '" alt="' + alt + '"' + title + '>');
           } else out = append(out, url === null ? content : '<a href="' + escape(url) + '"' + title + '>' + content + '</a>');
         }

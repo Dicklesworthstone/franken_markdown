@@ -517,6 +517,12 @@ struct RenderStyleArgs {
     /// Works for justified and ragged text. Default off — classic behavior.
     #[arg(long = "typography-antiriver")]
     typography_antiriver: bool,
+    /// Set PDF body paragraphs flush left with a ragged right edge instead
+    /// of justified. The optimal line breaker keeps the rag even and still
+    /// hyphenates; `--microtype` and `--typography-homogeneous` act only on
+    /// justified lines and have no effect. Default off (justified).
+    #[arg(long)]
+    pdf_ragged_right: bool,
     /// Multi-objective (Pareto) line breaking (Holkner): track bounded fronts
     /// of non-dominated break paths over structure and hyphenation demerits
     /// instead of a single scalar winner. Default off — byte-identical.
@@ -2221,6 +2227,7 @@ fn run_render_with_preview(
             microtype: microtype_options(args.style.microtype, args.style.microtype_expansion),
             gradual_demerits: args.style.typography_homogeneous,
             river_penalty: args.style.typography_antiriver,
+            ragged_right: args.style.pdf_ragged_right,
             pareto_line_breaking: args.style.typography_pareto,
             optimal_pagination: args.style.pdf_optimal_pagination,
             strict_pagination: args
@@ -3121,6 +3128,7 @@ fn run_batch(mut args: BatchArgs, global_json: bool, no_config: bool) -> ExitCod
         microtype: microtype_options(style.microtype, style.microtype_expansion),
         gradual_demerits: style.typography_homogeneous,
         river_penalty: style.typography_antiriver,
+        ragged_right: style.pdf_ragged_right,
         pareto_line_breaking: style.typography_pareto,
         optimal_pagination: style.pdf_optimal_pagination,
         strict_pagination: style
@@ -4225,6 +4233,7 @@ fn apply_config_render_defaults(
     style.running.pdf_page_numbers |= defaults.pdf_page_numbers.unwrap_or(false);
     style.typography_homogeneous |= defaults.typography_homogeneous.unwrap_or(false);
     style.typography_antiriver |= defaults.typography_antiriver.unwrap_or(false);
+    style.pdf_ragged_right |= defaults.pdf_ragged_right.unwrap_or(false);
     style.typography_pareto |= defaults.typography_pareto.unwrap_or(false);
     style.pdf_optimal_pagination |= defaults.pdf_optimal_pagination.unwrap_or(false);
 }

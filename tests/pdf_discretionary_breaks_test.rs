@@ -413,3 +413,62 @@ fn hyphens_next_to_formulas_are_text_not_new_formula_objects() {
         "chosen hyphen is in the text font"
     );
 }
+
+/// `PdfOptions::ragged_right` sets body paragraphs flush left: every line
+/// starts at the margin, is painted at natural width inside the measure, and
+/// the edge is visibly ragged. The same paragraph justified fills its inner
+/// lines to the edge. Both keep every letter.
+#[test]
+fn ragged_right_body_lines_paint_at_natural_width_inside_the_measure() {
+    let source = "The paragraph engine still chooses every break for the whole paragraph \
+        when the right edge is ragged, so short lines are spread out instead of piling up \
+        at the end, and a long compound such as internationalization may still be \
+        hyphenated when that spares a visibly short line.";
+    let measure = 180.0;
+    let right = 36.0 + measure;
+    let render = |ragged: bool| {
+        let mut options = options(measure);
+        options.ragged_right = ragged;
+        let pdf = render_pdf(source, &options).unwrap();
+        // (baseline y, left edge, right edge) of each painted line.
+        let mut rows: Vec<(f32, f32, f32)> = Vec::new();
+        for run in painted_runs(&pdf) {
+            match rows.last_mut() {
+                Some((y, _, edge)) if (*y - run.y).abs() < 0.01 => {
+                    *edge = edge.max(run.x + run.width);
+                }
+                _ => rows.push((run.y, run.x, run.x + run.width)),
+            }
+        }
+        let letters: usize = lines(&pdf)
+            .iter()
+            .map(|row| row.chars().filter(|c| c.is_alphabetic()).count())
+            .sum();
+        assert_eq!(
+            letters,
+            source.chars().filter(|c| c.is_alphabetic()).count(),
+            "ragged {ragged}"
+        );
+        rows
+    };
+
+    let justified = render(false);
+    assert!(justified.len() >= 4, "{justified:?}");
+    for (_, _, edge) in &justified[..justified.len() - 1] {
+        assert!(
+            (edge - right).abs() < 0.5,
+            "justified inner line: {justified:?}"
+        );
+    }
+
+    let ragged = render(true);
+    for (_, left, edge) in &ragged {
+        assert!((left - 36.0).abs() < 0.01, "flush left: {ragged:?}");
+        assert!(*edge <= right + 0.02, "inside the measure: {ragged:?}");
+    }
+    let short = ragged[..ragged.len() - 1]
+        .iter()
+        .filter(|(_, _, edge)| right - edge > 2.0)
+        .count();
+    assert!(short >= 2, "a ragged edge: {ragged:?}");
+}

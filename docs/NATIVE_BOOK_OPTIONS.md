@@ -148,6 +148,9 @@ fmd book ./manual --to pdf --out ./manual.pdf \
   --microtype protrusion --typography-homogeneous \
   --typography-antiriver --typography-pareto --pdf-optimal-pagination
 
+fmd book ./manual --to pdf --out ./phone.pdf \
+  --page-size 288x504 --pdf-base-font-size 12 --pdf-ragged-right
+
 fmd book ./manual --to pdf --out ./compact.pdf \
   --toc=false --fit-to-pages 12 --pdf-base-font-size 12 \
   --pdf-heading-scale 1.2 --pdf-table-font-size 10

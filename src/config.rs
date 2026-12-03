@@ -52,6 +52,7 @@ pub const CONFIG_KEYS: &[&str] = &[
     "typography_homogeneous",
     "typography_antiriver",
     "typography_pareto",
+    "pdf_ragged_right",
     "pdf_optimal_pagination",
     "pdf_strict_pagination",
     "pdf_baseline_grid_pt",
@@ -92,6 +93,8 @@ pub struct RenderDefaults {
     pub pdf_table_cell_padding_y_em: Option<String>,
     pub typography_homogeneous: Option<bool>,
     pub typography_antiriver: Option<bool>,
+    /// Set PDF body paragraphs flush left (ragged right) instead of justified.
+    pub pdf_ragged_right: Option<bool>,
     pub typography_pareto: Option<bool>,
     pub pdf_optimal_pagination: Option<bool>,
     /// Require exact page-boundary planning; refuse a weaker fallback.
@@ -118,6 +121,7 @@ impl RenderDefaults {
             "pdf_theme_spacing" => &mut self.pdf_theme_spacing,
             "typography_homogeneous" => &mut self.typography_homogeneous,
             "typography_antiriver" => &mut self.typography_antiriver,
+            "pdf_ragged_right" => &mut self.pdf_ragged_right,
             "typography_pareto" => &mut self.typography_pareto,
             "pdf_optimal_pagination" => &mut self.pdf_optimal_pagination,
             "pdf_strict_pagination" => &mut self.pdf_strict_pagination,
@@ -159,6 +163,7 @@ impl RenderDefaults {
             ),
             ("typography_homogeneous", flag(self.typography_homogeneous)),
             ("typography_antiriver", flag(self.typography_antiriver)),
+            ("pdf_ragged_right", flag(self.pdf_ragged_right)),
             ("typography_pareto", flag(self.typography_pareto)),
             ("pdf_optimal_pagination", flag(self.pdf_optimal_pagination)),
             ("pdf_strict_pagination", flag(self.pdf_strict_pagination)),
@@ -301,6 +306,7 @@ impl RenderDefaults {
                 | "pdf_split_footnotes"
                 | "typography_homogeneous"
                 | "typography_antiriver"
+                | "pdf_ragged_right"
                 | "typography_pareto"
                 | "pdf_optimal_pagination"
                 | "pdf_strict_pagination" => "false",

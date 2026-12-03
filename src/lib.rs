@@ -926,6 +926,15 @@ pub struct PdfOptions {
     /// line — the two-line seed of a vertical whitespace channel ("river").
     /// Default false — classic behavior, byte-identical output.
     pub river_penalty: bool,
+    /// Set body paragraphs flush left with a ragged right edge instead of
+    /// justifying them. The Knuth-Plass breaker still chooses every break for
+    /// the whole paragraph, scoring each line's shortfall from the measure so
+    /// the rag stays even, and dictionary hyphenation stays on. Microtype
+    /// (protrusion and expansion) and gradual demerits act only on justified
+    /// lines, so they have no effect here; river demerits still apply.
+    /// Headings, table cells and code were already ragged. Default false —
+    /// justified body text, byte-identical output.
+    pub ragged_right: bool,
     /// Opt-in document-wide page planning with widow/orphan, heading, and
     /// short-caption/list-introduction keep rules.
     /// Eligible ordinary paragraphs offer measured shapes with one fewer or

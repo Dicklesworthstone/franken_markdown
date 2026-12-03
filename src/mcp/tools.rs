@@ -194,6 +194,11 @@ const PDF_FIELDS: &[Field] = &[
         "Penalize white rivers through justified paragraphs",
     ),
     (
+        "raggedRight",
+        "boolean",
+        "Set body paragraphs flush left with a ragged right edge instead of justified",
+    ),
+    (
         "typographyPareto",
         "boolean",
         "Pareto-front line breaking safety net",
@@ -897,6 +902,7 @@ fn pdf_options(args: &JsonValue) -> Result<(PdfOptions, PdfASettings), ToolError
             fit_to_pages,
             gradual_demerits: boolean(args, "typographyHomogeneous"),
             river_penalty: boolean(args, "typographyAntiriver"),
+            ragged_right: boolean(args, "raggedRight"),
             pareto_line_breaking: boolean(args, "typographyPareto"),
             optimal_pagination: boolean(args, "optimalPagination") || strict_pagination,
             strict_pagination,
@@ -1148,6 +1154,14 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn ragged_right_reaches_the_renderer_options() {
+        let (opts, _) = pdf_options(&parse_json("{}").unwrap()).unwrap();
+        assert!(!opts.ragged_right, "justified by default");
+        let (opts, _) = pdf_options(&parse_json(r#"{"raggedRight":true}"#).unwrap()).unwrap();
+        assert!(opts.ragged_right);
     }
 
     #[test]

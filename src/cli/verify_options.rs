@@ -90,6 +90,9 @@ pub(super) struct VerifyLayoutArgs {
     /// Penalize aligned whitespace channels between adjacent lines.
     #[arg(long)]
     typography_antiriver: bool,
+    /// Set body paragraphs flush left with a ragged right edge.
+    #[arg(long)]
+    pdf_ragged_right: bool,
     /// Use bounded multi-objective paragraph breaking.
     #[arg(long)]
     typography_pareto: bool,
@@ -216,6 +219,7 @@ impl VerifyLayoutArgs {
             microtype: microtype_options(self.microtype, self.microtype_expansion),
             gradual_demerits: self.typography_homogeneous,
             river_penalty: self.typography_antiriver,
+            ragged_right: self.pdf_ragged_right,
             pareto_line_breaking: self.typography_pareto,
             optimal_pagination: self.pdf_optimal_pagination,
             strict_pagination: self.pdf_strict_pagination.unwrap_or(false),

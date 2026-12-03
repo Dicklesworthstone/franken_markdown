@@ -668,6 +668,7 @@ options, never to their text values; `--` protects option-shaped input filenames
 | `--microtype off\|protrusion\|full\|protrusion-only\|expansion` | Microtypography for justified PDF body paragraphs: `protrusion` hangs punctuation into the margin and adds ±1.5% glyph expansion (`full`, alias `all`, is the same combination); `protrusion-only` hangs punctuation without expansion; `expansion` is glyph expansion alone. Default `off` keeps output byte-identical |
 | `--microtype-expansion PERMILLE` | Glyph-expansion budget for justified PDF lines, 0..=50 per mille of the line width (default 15 for the expanding modes); `0` turns expansion off, a positive budget turns it on |
 | `--typography-homogeneous`, `--typography-antiriver`, `--typography-pareto` | Opt-in line-breaking refinements: gradual adjacent-line spacing demerits, whitespace-river penalties, and Pareto-front Knuth-Plass search |
+| `--pdf-ragged-right` | Set PDF body paragraphs flush left with a ragged right edge instead of justified. The optimal breaker keeps the rag even and hyphenates only where a line would otherwise fall about 3 em short; microtype and homogeneous spacing act only on justified lines. Good for narrow phone-sized pages |
 | `--pdf-optimal-pagination` | Choose page breaks with a document-wide dynamic program (Plass) instead of greedy page filling |
 | `--pdf-strict-pagination[=true\|false]` | Require the supported hard pagination rules or return a typed refusal; implies optimal pagination. See [the pagination contract](docs/JOINT_PAGINATION.md#require-the-supported-hard-pagination-rules) |
 | `--pdf-baseline-grid-pt <POINTS>` | Opt-in body baseline grid, `1`..`144` pt (rounded once to `0.001` pt); `0` disables a configured grid. Applies to render, watch, batch and book PDF output. Incompatible with `--fit-to-pages` |
@@ -1131,6 +1132,7 @@ Resolution order for the config path:
 | `pdf_theme_spacing` | `true`/`false`; use shared theme spacing in PDF render, watch, batch and book | `false` |
 | `pdf_baseline_grid_pt` | `0` (disabled), or finite spacing `1`..`144` points | `0` |
 | `typography_homogeneous`, `typography_antiriver`, `typography_pareto` | `true`/`false` | `false` |
+| `pdf_ragged_right` | `true`/`false`; flush-left PDF body paragraphs | `false` |
 
 The render-default keys apply to `fmd render`, `watch` and `batch`. A flag
 always wins; for `lang`, `toc` and `toc_depth`, document frontmatter also beats

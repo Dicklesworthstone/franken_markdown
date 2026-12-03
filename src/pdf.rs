@@ -2570,6 +2570,10 @@ struct ParagraphPolicy {
     /// flows too — rivers form without justification, and detection uses
     /// natural-width positions, which ragged rendering preserves exactly.
     river_penalty: bool,
+    /// Rag zone for ragged lines in ems of the paragraph's font size (see
+    /// [`ParagraphLayoutScratch::set_ragged_stretch`]). Zero keeps the
+    /// measure-relative scoring of headings, table cells and other flows.
+    rag_zone_ems: u8,
 }
 
 impl ParagraphPolicy {
@@ -2580,6 +2584,7 @@ impl ParagraphPolicy {
         gradual_demerits: false,
         pareto_line_breaking: false,
         river_penalty: false,
+        rag_zone_ems: 0,
     };
     const TEX_PARAGRAPH: Self = Self {
         hyphenate: true,
@@ -2588,6 +2593,24 @@ impl ParagraphPolicy {
         gradual_demerits: false,
         pareto_line_breaking: false,
         river_penalty: false,
+        rag_zone_ems: 0,
+    };
+    /// Body text set flush left ([`crate::PdfOptions::ragged_right`]). A
+    /// 4 em rag zone lets a dictionary hyphen win only when it saves a line
+    /// about 3 em short, so the rag stays even on narrow measures without
+    /// the hyphen ladders of justified text. On a 1,900-line transcript at
+    /// 12 pt on a 258 pt measure, 2 em hyphenated 12.6% of lines (more than
+    /// the justified 10.1%, with 24 consecutive pairs), 4 em hyphenated 3.5%
+    /// with none consecutive, and no zone at all never hyphenated and took
+    /// 3 more pages.
+    const RAGGED_PARAGRAPH: Self = Self {
+        hyphenate: true,
+        justify: false,
+        microtype: crate::layout::MicrotypeOptions::DISABLED,
+        gradual_demerits: false,
+        pareto_line_breaking: false,
+        river_penalty: false,
+        rag_zone_ems: 4,
     };
 
     /// Glyph-expansion credit the line breaker may assume (±permilli of box
@@ -2613,6 +2636,17 @@ impl ParagraphPolicy {
             FlowKind::Paragraph => Self::TEX_PARAGRAPH,
             FlowKind::Heading => Self::RAGGED,
             _ => Self::RAGGED,
+        }
+    }
+
+    /// [`Self::for_flow`] under the document's alignment: body paragraphs
+    /// are ragged right when [`crate::PdfOptions::ragged_right`] is set.
+    /// Every layout path (and so every pagination estimate) must use this,
+    /// so a paragraph is measured exactly as it is set.
+    const fn for_flow_in(kind: FlowKind, opts: &PdfOptions) -> Self {
+        match kind {
+            FlowKind::Paragraph if opts.ragged_right => Self::RAGGED_PARAGRAPH,
+            _ => Self::for_flow(kind),
         }
     }
 }
@@ -5414,11 +5448,14 @@ impl LayoutCx<'_> {
         items: &[ParagraphItem],
         line_width: LayoutUnit,
         policy: ParagraphPolicy,
+        size: f32,
     ) {
         // The optimizer and painter must agree for every block. Scratch is
         // reused across headings and body paragraphs, so zero glyph expansion
         // alone cannot stop ragged lines from borrowing unpainted glue shrink.
         self.paragraph_scratch.set_justified(policy.justify);
+        self.paragraph_scratch
+            .set_ragged_stretch(lu_from_points_f32(f32::from(policy.rag_zone_ems) * size));
         self.paragraph_scratch
             .set_expansion_permilli(policy.expansion_permilli());
         self.paragraph_scratch
@@ -5920,7 +5957,7 @@ fn layout_simple_text_paragraph(
         group,
         kind: FlowKind::Paragraph,
     };
-    let policy = ParagraphPolicy::for_flow(flow.kind);
+    let policy = ParagraphPolicy::for_flow_in(flow.kind, cx.opts);
     // A baseline-only cache hit would hide alternatives from later occurrences
     // of the same paragraph. The ordinary cached rendering path is unchanged.
     let cacheable = text.len() <= SIMPLE_PARAGRAPH_LAYOUT_CACHE_MAX_TEXT_BYTES
@@ -21674,7 +21711,7 @@ fn layout_inlines(
             leading,
         );
     }
-    let mut policy = ParagraphPolicy::for_flow(flow.kind);
+    let mut policy = ParagraphPolicy::for_flow_in(flow.kind, cx.opts);
     // Microtypography is justified-paragraph-only (ragged flows get nothing,
     // mirroring the expansion-credit rule): the solver must never produce a
     // line whose fit depends on an effect the emitter does not apply.
@@ -21714,7 +21751,7 @@ fn layout_inlines(
         return;
     }
 
-    cx.break_paragraph(&built.items, content_w, policy);
+    cx.break_paragraph(&built.items, content_w, policy, size);
     if cx.line_breaks.is_empty() {
         // Emergency fallback: the optimizer produced nothing.
         layout_inlines_greedy(
@@ -21948,7 +21985,7 @@ fn layout_prefixed_inlines(
             leading,
         );
     }
-    let mut policy = ParagraphPolicy::for_flow(spec.flow.kind);
+    let mut policy = ParagraphPolicy::for_flow_in(spec.flow.kind, cx.opts);
     policy.gradual_demerits = policy.justify && cx.opts.gradual_demerits;
     policy.river_penalty = cx.opts.river_penalty;
     policy.pareto_line_breaking = cx.opts.pareto_line_breaking;
@@ -21991,7 +22028,7 @@ fn layout_prefixed_inlines(
         return;
     }
 
-    cx.break_paragraph(&built.items, content_w, policy);
+    cx.break_paragraph(&built.items, content_w, policy, spec.size);
     if cx.line_breaks.is_empty() {
         let before = out.len();
         layout_inlines_greedy(

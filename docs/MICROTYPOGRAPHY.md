@@ -114,6 +114,32 @@ needs golden-fixture review, not more wiring.
   monotonicity proof. The line DP is also not on the critical path (rank 4 /
   7.5 ms per the perf gate), so the speedup would buy nothing user-visible.
 
+## Ragged-right body text (Unreleased)
+
+`--pdf-ragged-right` (config `pdf_ragged_right`, MCP `raggedRight`, WASM
+token `ragged-right`, `fmd book --pdf-ragged-right`) sets body paragraphs flush
+left. The same Knuth-Plass search chooses every break, with each ragged line
+scored by its shortfall over a **4 em rag zone**
+(`ParagraphLayoutScratch::set_ragged_stretch`): badness is
+`100 * (shortfall / zone)^3`, capped at 9733 so a line forced short by a long
+next word stays legal. A dictionary hyphen (2500 demerits) therefore wins only
+when the unhyphenated line would fall about 3 em short. Measured on a
+1,900-line transcript at 12 pt on a 258 pt measure:
+
+| Rag zone | Soft-hyphenated lines | Consecutive hyphens | Pages |
+|---|---|---|---|
+| none (measure-relative, as headings and table cells use) | 0% | 0 | 88 |
+| 2 em | 12.6% | 24 | 85 |
+| 3 em | 8.0% | 6 | 85 |
+| **4 em (shipped)** | **3.5%** | **0** | **85** |
+| 6 em | 0.5% | 0 | 87 |
+| justified, for comparison | 10.1% | 6 | 82 |
+
+Protrusion, expansion and gradual demerits act only on justified lines, so
+`--microtype` and `--typography-homogeneous` do nothing in ragged text; river
+demerits still apply. Headings, table cells and code keep their own ragged
+scoring and are not dictionary-hyphenated.
+
 ## Multi-objective breaking + constrained tables (Unreleased)
 
 - **Pareto line breaking** (`--typography-pareto`, opt-in): the KP search

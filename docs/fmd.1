@@ -126,6 +126,12 @@ Opt-in microtypography for justified PDF paragraphs.
 Glyph-expansion budget in per mille of the line width (0 to 50; the expanding modes use 15).
 0 turns expansion off; a positive budget turns it on even with \fB\-\-microtype off\fR.
 .TP
+\fB\-\-pdf\-ragged\-right\fR
+Set PDF body paragraphs flush left with a ragged right edge instead of justified.
+The optimal line breaker still chooses every break for the whole paragraph and
+hyphenates only where a line would otherwise fall about 3 em short.
+\fB\-\-microtype\fR and \fB\-\-typography\-homogeneous\fR act only on justified lines.
+.TP
 \fB\-\-typography\-homogeneous\fR
 Enable gradual adjacent demerits in Knuth-Plass optimal paragraph breaking.
 .TP

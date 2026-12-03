@@ -45,6 +45,9 @@ pub(super) struct PublishingArgs {
     /// Penalize aligned interword spaces on adjacent lines; accepts =false.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     typography_antiriver: Option<bool>,
+    /// Set body paragraphs flush left with a ragged right edge; accepts =false.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pdf_ragged_right: Option<bool>,
     /// Enable bounded Pareto line breaking; accepts =false.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     typography_pareto: Option<bool>,
@@ -185,6 +188,7 @@ pub(super) fn prepare(
             || args.microtype.is_some()
             || args.typography_homogeneous.is_some()
             || args.typography_antiriver.is_some()
+            || args.pdf_ragged_right.is_some()
             || args.typography_pareto.is_some()
             || args.pdf_optimal_pagination.is_some()
             || args.pdf_strict_pagination.is_some()
@@ -274,6 +278,10 @@ pub(super) fn prepare(
         river_penalty: args
             .typography_antiriver
             .or(defaults.typography_antiriver)
+            .unwrap_or(false),
+        ragged_right: args
+            .pdf_ragged_right
+            .or(defaults.pdf_ragged_right)
             .unwrap_or(false),
         pareto_line_breaking: args
             .typography_pareto
@@ -437,6 +445,7 @@ impl Publishing {
         options.microtype = self.pdf.microtype;
         options.gradual_demerits = self.pdf.gradual_demerits;
         options.river_penalty = self.pdf.river_penalty;
+        options.ragged_right = self.pdf.ragged_right;
         options.pareto_line_breaking = self.pdf.pareto_line_breaking;
         options.optimal_pagination = self.pdf.optimal_pagination;
         options.strict_pagination = self.pdf.strict_pagination;

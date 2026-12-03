@@ -138,6 +138,8 @@ pub struct WasmRenderOptions {
     /// `--typography-pareto` and `--pdf-optimal-pagination`.
     pub gradual_demerits: bool,
     pub river_penalty: bool,
+    /// [`crate::PdfOptions::ragged_right`] (typography token `ragged-right`).
+    pub ragged_right: bool,
     pub pareto_line_breaking: bool,
     pub optimal_pagination: bool,
     /// Require exact PDF page breaking; implies optimal pagination and refuses
@@ -483,6 +485,7 @@ impl WasmRenderOptions {
             microtype: self.microtype,
             gradual_demerits: self.gradual_demerits,
             river_penalty: self.river_penalty,
+            ragged_right: self.ragged_right,
             optimal_pagination: self.optimal_pagination || self.strict_pagination,
             strict_pagination: self.strict_pagination,
             pareto_line_breaking: self.pareto_line_breaking,
@@ -528,6 +531,7 @@ impl WasmRenderOptions {
                 "" => {}
                 "homogeneous" => self.gradual_demerits = true,
                 "antiriver" => self.river_penalty = true,
+                "ragged-right" => self.ragged_right = true,
                 "pareto" => self.pareto_line_breaking = true,
                 "optimal-pagination" => self.optimal_pagination = true,
                 "footnote-backlinks" => self.footnote_backlinks = true,
@@ -545,7 +549,7 @@ impl WasmRenderOptions {
                     }
                     return Err(format!(
                         "unknown typography option '{other}'; expected homogeneous, antiriver, \
-                         pareto, optimal-pagination, strict-pagination, footnote-backlinks, split-footnotes, theme-spacing, \
+                         pareto, ragged-right, optimal-pagination, strict-pagination, footnote-backlinks, split-footnotes, theme-spacing, \
                          or a microtype mode (protrusion, full, all, protrusion-only, expansion, off)"
                     ));
                 }

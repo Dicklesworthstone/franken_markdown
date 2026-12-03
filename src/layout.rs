@@ -2528,6 +2528,11 @@ pub struct ParagraphLayoutScratch {
     /// is only used on lines the painter will justify; toggling the fitting
     /// policy never destroys the caller's configured value.
     expansion_permilli: u16,
+    /// Rag zone for ragged (unjustified) lines: the shortfall at which a
+    /// ragged line reaches badness 100, like a finite `\rightskip` stretch
+    /// in TeX. Zero keeps the measure-relative scoring, under which a
+    /// shortfall almost never outweighs a hyphen.
+    ragged_stretch: LayoutUnit,
     /// Enable gradual adjacent demerits (Verna DocEng '25): replaces the
     /// coarse 4-class binary fitness check with a linear penalty proportional
     /// to the fine-grained LSAR difference. Default false — classic KP
@@ -2561,6 +2566,7 @@ impl Default for ParagraphLayoutScratch {
             states: Vec::new(),
             justified: true,
             expansion_permilli: 15,
+            ragged_stretch: LayoutUnit::ZERO,
             gradual_demerits: false,
             river_penalty: false,
             pareto_breaking: false,
@@ -2590,6 +2596,24 @@ impl ParagraphLayoutScratch {
     #[must_use]
     pub const fn is_justified(&self) -> bool {
         self.justified
+    }
+
+    /// Set the rag zone for ragged lines: the shortfall from the measure at
+    /// which a line scores badness 100, like a finite `\rightskip` stretch.
+    /// Badness grows with the cube of shortfall over the zone and is capped
+    /// below the infeasible level, so a short line is never refused, only
+    /// weighed against a hyphen: a dictionary hyphen (2500 demerits) wins
+    /// only when the unhyphenated line would fall short by about 0.8 zone or
+    /// more. Zero (the default) keeps the measure-relative scoring, under
+    /// which ragged lines almost never hyphenate. Ignored for justified lines.
+    /// Like [`Self::set_justified`], this survives `clear`.
+    pub fn set_ragged_stretch(&mut self, stretch: LayoutUnit) {
+        self.ragged_stretch = stretch.max(LayoutUnit::ZERO);
+    }
+
+    #[must_use]
+    pub const fn ragged_stretch(&self) -> LayoutUnit {
+        self.ragged_stretch
     }
 
     /// Set the glyph-expansion credit for subsequent justified paragraph breaks.
@@ -2874,8 +2898,13 @@ pub fn break_paragraph_into(
                 }
                 let overfull = is_overfull;
 
-                let (badness, fitness, fitness_milli) =
-                    candidate_quality(*candidate, segment, eff_line_width, scratch.is_justified());
+                let (badness, fitness, fitness_milli) = candidate_quality(
+                    *candidate,
+                    segment,
+                    eff_line_width,
+                    scratch.is_justified(),
+                    scratch.ragged_stretch(),
+                );
                 // An underfull line that needs more stretch than its glue offers
                 // (INF badness, not overfull) is a last resort — but it never
                 // bleeds into the margin, so it must beat every overfull
@@ -3146,6 +3175,7 @@ pub fn break_paragraph_into(
                     line_width,
                     &scratch.metrics,
                     scratch.is_justified(),
+                    scratch.ragged_stretch(),
                     out,
                 );
                 return;
@@ -3178,6 +3208,7 @@ pub fn break_paragraph_into(
                     line_width,
                     &scratch.metrics,
                     scratch.is_justified(),
+                    scratch.ragged_stretch(),
                     out,
                 );
                 return;
@@ -3358,8 +3389,13 @@ pub(crate) fn break_paragraph_candidates_reported(
             if is_overfull {
                 continue;
             }
-            let (badness, fitness, fitness_milli) =
-                candidate_quality(*candidate, segment, eff_line_width, scratch.is_justified());
+            let (badness, fitness, fitness_milli) = candidate_quality(
+                *candidate,
+                segment,
+                eff_line_width,
+                scratch.is_justified(),
+                scratch.ragged_stretch(),
+            );
             // Line-count variants exist so pagination can trade a line for
             // better page breaks; they must stay good alternatives, so a
             // past-stretch underfull line stays illegal here (unlike the
@@ -3717,6 +3753,7 @@ fn candidate_quality(
     metrics: SegmentMetrics,
     line_width: LayoutUnit,
     justified: bool,
+    ragged_stretch: LayoutUnit,
 ) -> (i32, FitnessClass, i32) {
     if justified {
         return (
@@ -3730,6 +3767,15 @@ fn candidate_quality(
         INF_PENALTY
     } else if candidate.penalty == FORCED_BREAK_PENALTY || shortfall == 0 {
         0
+    } else if ragged_stretch > LayoutUnit::ZERO {
+        // Finite rag zone (ragged2e): badness 100 at one zone of shortfall,
+        // cubic like TeX's. The ratio is clamped at 4.6 zones (badness
+        // 9733) so a short line before a long word stays legal: it costs
+        // more than any hyphen, but it never becomes the past-stretch last
+        // resort.
+        let zone = i64::from(ragged_stretch.milli_points());
+        let ratio = (shortfall * 1000 / zone).min(4_600);
+        (100 * ratio * ratio * ratio / 1_000_000_000) as i32
     } else {
         // A ragged edge is not failed justification. Score its natural
         // shortfall against the measure, independently of the glue budgets.
@@ -3935,6 +3981,7 @@ fn greedy_break_paragraph_into(
     line_width: LayoutUnit,
     metrics: &MetricPrefixes,
     justified: bool,
+    ragged_stretch: LayoutUnit,
     out: &mut Vec<LineBreak>,
 ) {
     let item_count = candidates.last().map_or(0, |candidate| candidate.next);
@@ -3948,7 +3995,7 @@ fn greedy_break_paragraph_into(
     let emit =
         |out: &mut Vec<LineBreak>, start, candidate: BreakCandidate, segment: SegmentMetrics| {
             let (badness, fitness, _) =
-                candidate_quality(candidate, segment, line_width, justified);
+                candidate_quality(candidate, segment, line_width, justified, ragged_stretch);
             out.push(LineBreak {
                 start,
                 end: candidate.item_index,

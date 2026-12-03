@@ -272,3 +272,102 @@ fn deterministic_varied_ragged_paragraphs_preserve_content_and_fit() {
         );
     }
 }
+
+fn hyphen() -> ParagraphItem {
+    ParagraphItem::Penalty(Penalty {
+        width: u(3_000),
+        penalty: 50,
+        flagged: true,
+    })
+}
+
+fn run_zone(items: &[ParagraphItem], width: i32, zone: i32) -> Vec<LineBreak> {
+    let mut scratch = ParagraphLayoutScratch::new();
+    scratch.set_justified(false);
+    scratch.set_ragged_stretch(u(zone));
+    let mut lines = Vec::new();
+    break_paragraph_into(items, u(width), &mut scratch, &mut lines);
+    lines
+}
+
+/// "alpha beta" leaves 24% of the measure empty; hyphenating the next word
+/// fills the line to within 1 pt. Without a rag zone the shortfall scores
+/// badness 1 against the hyphen's 2500 demerits, so the hyphen never wins.
+/// A 10 pt zone makes 24 pt of rag cost far more than one hyphen.
+fn short_line_or_hyphen() -> Vec<ParagraphItem> {
+    vec![
+        word("alpha", 40_000),
+        glue(6_000, 3_000, 2_000),
+        word("beta", 30_000),
+        glue(6_000, 3_000, 2_000),
+        word("gam", 14_000),
+        hyphen(),
+        word("ma", 40_000),
+        forced(),
+    ]
+}
+
+#[test]
+fn finite_rag_zone_lets_a_hyphen_spare_a_short_ragged_line() {
+    let items = short_line_or_hyphen();
+    let legacy = run_zone(&items, 100_000, 0);
+    assert_eq!(content(&items, &legacy)[0], ["alpha", "beta"]);
+    assert_eq!(
+        legacy,
+        run(&items, 100_000, false, 15),
+        "zero zone is the old scoring"
+    );
+
+    let zoned = run_zone(&items, 100_000, 10_000);
+    assert_eq!(content(&items, &zoned)[0], ["alpha", "beta", "gam"]);
+    assert_eq!(
+        zoned[0].natural_width,
+        u(99_000),
+        "the hyphen glyph is part of the line"
+    );
+    assert_partition(&items, &zoned);
+    assert!(zoned.iter().all(|line| line.natural_width <= u(100_000)));
+
+    let mut scratch = ParagraphLayoutScratch::new();
+    scratch.set_ragged_stretch(u(-5_000));
+    assert_eq!(
+        scratch.ragged_stretch(),
+        LayoutUnit::ZERO,
+        "negative zones clamp to zero"
+    );
+}
+
+#[test]
+fn rag_zone_badness_is_cubic_and_never_makes_a_short_line_infeasible() {
+    // One zone of shortfall scores exactly badness 100, as in TeX.
+    let items = vec![
+        word("a", 90_000),
+        glue(6_000, 3_000, 2_000),
+        word("b", 50_000),
+        forced(),
+    ];
+    let lines = run_zone(&items, 100_000, 10_000);
+    assert_eq!(content(&items, &lines), [vec!["a"], vec!["b"]]);
+    assert_eq!(lines[0].badness, 100);
+
+    // A line forced short by a long next word is capped below INF_PENALTY:
+    // costly, but never the past-stretch last resort and never overfull.
+    let items = vec![
+        word("a", 10_000),
+        glue(6_000, 3_000, 2_000),
+        word("long", 95_000),
+        forced(),
+    ];
+    let lines = run_zone(&items, 100_000, 1_000);
+    assert_eq!(content(&items, &lines), [vec!["a"], vec!["long"]]);
+    assert_eq!(lines[0].badness, 9_733);
+    assert!(lines[0].badness < INF_PENALTY);
+
+    // Justified lines ignore the zone entirely.
+    let items = pressure();
+    let mut scratch = ParagraphLayoutScratch::new();
+    scratch.set_ragged_stretch(u(1_000));
+    let mut zoned = Vec::new();
+    break_paragraph_into(&items, u(110_000), &mut scratch, &mut zoned);
+    assert_eq!(zoned, run(&items, 110_000, true, 15));
+}

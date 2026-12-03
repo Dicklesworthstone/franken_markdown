@@ -137,6 +137,7 @@ impl PdfSettings {
         let candidate = self.0;
         options.gradual_demerits = candidate.gradual_demerits;
         options.river_penalty = candidate.river_penalty;
+        options.ragged_right = candidate.ragged_right;
         options.pareto_line_breaking = candidate.pareto_line_breaking;
         options.optimal_pagination = candidate.optimal_pagination;
         options.strict_pagination = candidate.strict_pagination;

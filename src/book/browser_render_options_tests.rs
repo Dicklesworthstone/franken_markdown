@@ -35,6 +35,7 @@ fn individual_typography_switches_match_independently_configured_native_pdf() {
         ("antiriver", 1),
         ("pareto", 2),
         ("optimal-pagination", 3),
+        ("ragged-right", 4),
     ] {
         let mut book = book();
         settings(Some(token)).apply(book.options_mut());
@@ -43,7 +44,8 @@ fn individual_typography_switches_match_independently_configured_native_pdf() {
             0 => native.gradual_demerits = true,
             1 => native.river_penalty = true,
             2 => native.pareto_line_breaking = true,
-            _ => native.optimal_pagination = true,
+            3 => native.optimal_pagination = true,
+            _ => native.ragged_right = true,
         }
         let actual = book.render_pdf().unwrap();
         assert_eq!(

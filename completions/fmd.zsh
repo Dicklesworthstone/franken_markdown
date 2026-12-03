@@ -85,6 +85,7 @@ _fmd() {
                         '--microtype=[Opt-in microtypography for PDF body paragraphs]:microtype:(off protrusion full all protrusion-only expansion)' \
                         '--microtype-expansion=[Glyph-expansion budget in per mille (0-50)]:permille:' \
                         '--typography-homogeneous[Enable gradual adjacent demerits in Knuth-Plass breaker]' \
+                        '--pdf-ragged-right[Set PDF body paragraphs flush left with a ragged right edge]' \
                         '--pdf-line-numbers[Render muted line numbers in PDF fenced code blocks]' \
                         '--pdf-page-numbers[Render running page numbers in bottom margin of PDF pages]' \
                         '--pdf-header-left=[PDF running header left slot (tokens page pages title author date)]:text:' \

@@ -2035,10 +2035,10 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     // setext meaning when neither does.
     if ((!header.includes('|') && !delimiter.includes('|')) || !tableRowSource(header)) return null;
     const cells = tableCells(delimiter);
-    // Native tables allow unmarked columns alongside at least one alignment
-    // rule. Empty cells still count when matching the delimiter to the header.
-    if (!cells.some(Boolean) || !cells.every(c => !c || /^(?::*-+:*|-{3,}\.)$/.test(c))
-        || cells.length !== tableCells(header).length) return null;
+    // As in the native scanner, every delimiter cell needs a hyphen and at
+    // most one alignment colon at either edge; empty cells and repeated colons
+    // keep the lines as paragraph text.
+    if (cells.length !== tableCells(header).length || !cells.every(c => /^:?-+:?$|^-{3,}\.$/.test(c))) return null;
     return cells.map(c => c.endsWith('.') ? 'decimal' : c.startsWith(':') && c.endsWith(':') ? 'center'
       : c.endsWith(':') ? 'right' : c.startsWith(':') ? 'left' : '');
   }

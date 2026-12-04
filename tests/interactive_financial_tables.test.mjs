@@ -83,21 +83,28 @@ test('numbers retain grouping, accounting and signs while prose and malformed am
   }
 });
 
-test('unmarked delimiter cells keep every table column and its alignment', () => {
+test('delimiter cells follow the native rules for hyphens and edge colons', () => {
   const source = delimiter => '| A | B | C |\n' + delimiter + '\n| 1 | 2 | 3 |';
   for (const [delimiter, headers, cells] of [
-    ['| - || - |', '<th>A</th><th>B</th><th>C</th>', '<td>1</td><td>2</td><td>3</td>'],
-    ['|| :-- | --: |', '<th>A</th><th style="text-align:left">B</th><th style="text-align:right">C</th>',
+    ['| - | - | - |', '<th>A</th><th>B</th><th>C</th>', '<td>1</td><td>2</td><td>3</td>'],
+    ['| - | :-- | --: |', '<th>A</th><th style="text-align:left">B</th><th style="text-align:right">C</th>',
       '<td>1</td><td style="text-align:left">2</td><td style="text-align:right">3</td>'],
-    ['| ::--:: | -- ||', '<th style="text-align:center">A</th><th>B</th><th>C</th>',
+    ['| :-: | -- | - |', '<th style="text-align:center">A</th><th>B</th><th>C</th>',
       '<td style="text-align:center">1</td><td>2</td><td>3</td>'],
   ]) {
     const html = render(source(delimiter));
     assert.ok(html.includes('<tr>' + headers + '</tr>'), delimiter);
     assert.ok(html.includes('<tr>' + cells + '</tr>'), delimiter);
   }
+  // Native parsing rejects empty cells and repeated colons (9838a1a5): the
+  // lines stay paragraph text instead of inventing a table.
+  for (const delimiter of ['| - || - |', '|| :-- | --: |', '| ::--:: | -- | - |']) {
+    const html = render(source(delimiter));
+    assert.doesNotMatch(html, /<table[ >]/, delimiter);
+    assert.ok(html.includes('1 | 2 | 3'), delimiter);
+  }
 
-  const nested = render('- A | B | C\n  | ---. || - |\n  | 10.50 | line | 3 |\noutside');
+  const nested = render('- A | B | C\n  | ---. | - | - |\n  | 10.50 | line | 3 |\noutside');
   assert.match(nested, /<li><div[^>]*><table class="fmd-financial-table"/);
   assert.match(nested, /<td>line<\/td><td>3<\/td>/);
   assert.match(nested, /<\/ul>\n<p>outside<\/p>/);

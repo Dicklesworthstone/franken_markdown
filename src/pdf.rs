@@ -21356,8 +21356,11 @@ fn pdf_camel_case_boundaries(plain: &str) -> Vec<usize> {
 /// `Frank-enDeathcare`. Each part is hyphenated as a word of its own instead,
 /// with the language's usual minima inside the part, and the join itself is a
 /// break when both neighbouring parts have [`PDF_CAMEL_CASE_PART_MIN`]
-/// characters. `bounds` comes from [`pdf_camel_case_boundaries`]; the result
-/// is sorted character offsets into `plain`.
+/// characters and the part after it contains a lowercase letter, as a word
+/// does (`Accounting`, `Hub`, `SQLite`); an all-capital run such as `AI` or
+/// the `WWΩWW` of `WWéWWΩWW` is not a word, so no hyphen is added there.
+/// `bounds` comes from [`pdf_camel_case_boundaries`]; the result is sorted
+/// character offsets into `plain`.
 fn pdf_camel_case_points(
     plain: &str,
     bounds: &[usize],
@@ -21383,6 +21386,9 @@ fn pdf_camel_case_points(
         if index > 0
             && start - edges[index - 1] >= PDF_CAMEL_CASE_PART_MIN
             && end - start >= PDF_CAMEL_CASE_PART_MIN
+            && plain[byte_at[start]..byte_at[end]]
+                .chars()
+                .any(char::is_lowercase)
         {
             points.push(start);
         }
@@ -39353,13 +39359,16 @@ mod pdf_writer_tests {
         assert_eq!(pdf_camel_case_boundaries("iPhone"), [1]);
         assert!(pdf_camel_case_boundaries("Franken").is_empty());
         assert!(pdf_camel_case_boundaries("TUI").is_empty());
-        let cases: [(&str, &[usize], &[usize]); 6] = [
+        let cases: [(&str, &[usize], &[usize]); 8] = [
             ("FrankenAccounting", &[7], &[5, 6, 8]),
             ("FrankenDeathcare", &[7], &[5, 6, 8]),
             ("FrankenGraphDB", &[7], &[12]),
+            ("FrankenSQLite", &[7], &[]),
             ("McDonald", &[], &[1, 2, 3]),
             ("OpenAI", &[], &[4]),
             ("iPhone", &[], &[1]),
+            // Not a compound: the part after the join has no lowercase letter.
+            ("WWéWWΩWW", &[], &[3]),
         ];
         for (word, must, never) in cases {
             let points = pdf_camel_case_points(word, &pdf_camel_case_boundaries(word), english);

@@ -88,11 +88,27 @@ log_check() {
 #          authoring-dialect selection, and Flow EPUB/SVG publishing.
 #          Gzip transfer budget (3,400,000) remains unchanged and passes.
 #
+#   0.10.0 (smart punctuation, ragged right, Gantt and styled Mermaid, search)
+#          measured raw=8,667,651 gzip=3,355,626 (python gzip, mtime=0;
+#          wasm-bindgen 0.2.130). budget 8,800,000 / 3,400,000
+#          (+229,912 raw / +64,535 gzip vs the 0.8.0 ratchet; +330,663 raw vs
+#          the 0.9.0 package's 8,336,988, which stayed under 8,600,000 once
+#          the embedded workspace scripts were stored once).
+#          Shipped contributors added in 0.10.0: Mermaid Gantt schedules and
+#          working calendars, flowchart styles and subgraph directions; smart
+#          punctuation; the ragged-right breaker; CMYK/YCCK ICC JPEG color;
+#          nested SVG viewport and symbol clipping; word-level diffs; the
+#          full-content and book search engine; Flow SVG images and portable
+#          projects; alignedat, split and multline* math. Embedded scripts
+#          grew 32,835 bytes net; the rest is code. No script is stored twice
+#          (the other interactive_renderer.js includes are test-only).
+#          Gzip transfer budget (3,400,000) remains unchanged and passes.
+#
 # PREVIOUS_* is the last ratchet's *measured* size (signed delta in the log).
 # Update PREVIOUS_* and BUDGET_* together.
-PREVIOUS_RAW=8437739
-PREVIOUS_GZIP=3291091
-BUDGET_RAW=8600000
+PREVIOUS_RAW=8667651
+PREVIOUS_GZIP=3355626
+BUDGET_RAW=8800000
 BUDGET_GZIP=3400000
 
 target="wasm32-unknown-unknown"

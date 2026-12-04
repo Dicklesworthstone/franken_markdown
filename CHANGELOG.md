@@ -465,6 +465,10 @@ Apple editor app (`ios/`) is not shipped.
   book verification test now asserts the contents layout the PDF has always
   had ([c0ff002d](https://github.com/Dicklesworthstone/franken_markdown/commit/c0ff002d), [d574768c](https://github.com/Dicklesworthstone/franken_markdown/commit/d574768c)). The Linux-only hyphenation render-tree golden
   now records the two line-breaking changes above ([f1debbc4](https://github.com/Dicklesworthstone/franken_markdown/commit/f1debbc4)).
+- The browser package's raw WASM size budget rises from 8,600,000 to
+  8,800,000 bytes for this release. The package measures 8,667,651 bytes raw
+  and 3,355,626 gzip, within the unchanged 3,400,000 gzip budget; the growth
+  since 0.9.0 is the new features' code, not duplicated assets.
 
 ## [0.9.0] - 2026-11-25
 

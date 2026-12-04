@@ -9,164 +9,462 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+A feature release (151 commits since 0.9.0) shipping `franken_markdown` 0.10.0
+(`fmd` CLI + Rust library), the browser/WASM package
+`@franken-suite/franken-markdown` 0.10.0 and `fmd-math` 0.5.0, which gains
+paired equation alignments and standalone `multline*` displays plus fixes.
+`fmd-font` 0.5.0 is unchanged. GitHub release binaries are built via DSR for
+x86_64 and aarch64 Linux (`gnu`, glibc 2.28 floor), x86_64 and aarch64 macOS,
+and x86_64 Windows (`msvc`), alongside the browser/WASM package tarball
+(`franken-suite-franken-markdown-0.10.0.tgz`).
+
+Most of the work is in PDF typography and layout: opt-in smart punctuation,
+ragged-right body text, a settable title size, named microtype modes with a
+settable expansion budget, CamelCase- and URL-aware line breaks, and optimal
+pagination that recovers when a heading or short introduction cannot stay with
+its subject. Mermaid gains Gantt charts, subgraph directions, edges that end on
+subgraph boundaries, and node styles. SVG artwork in PDF honors nested
+viewports and symbols. The language server adds document links, hover previews
+and reference-label search. The browser package adds appearance presets,
+full-content search, PDF verification in the editors, and SVG and embedded
+images in Flow.
+
+`fmd batch`, `fmd mcp` and `fmd-lsp` exist only in builds with the cargo
+features `batch`, `mcp` and `lsp`; the entries for them apply to such builds.
+The release binaries are built with the default `cli` feature. The native
+Apple editor app (`ios/`) is not shipped.
+
 ### Added
 
-- `--smart-punctuation` (config `smart_punctuation`, MCP `smartPunctuation`,
-  library `smarten_punctuation`) sets curly quotes and apostrophes, en and em
-  dashes and ellipses in every output format. Quote direction is decided across
+- **Smart punctuation**: `--smart-punctuation` on render, watch, batch and
+  verify (config `smart_punctuation`, MCP `smartPunctuation`, library
+  `smarten_punctuation`) sets curly quotes and apostrophes, en and em dashes and
+  ellipses in HTML, PDF, EPUB and SVG output. The text changes once, right after
+  parsing, so `fmd verify` measures what render paints and places its source
+  carets on the straight Markdown spelling. Quote direction is decided across
   emphasis, links and code spans; code, math, raw HTML, URLs, email addresses
-  and link destinations are left exactly as written. Links inside the document
-  follow a heading whose id changes because its text contained `--`. Interactive
-  HTML refuses the option, because its in-page re-render does not apply it.
-
-- `--pdf-ragged-right` (config `pdf_ragged_right`, books, MCP `raggedRight`,
-  WASM token `ragged-right`) sets PDF body paragraphs flush left. The optimal
-  breaker keeps the rag even and hyphenates only where a line would fall about
-  3 em short.
-
-- `--pdf-h1-scale RATIO` (books, MCP `h1Scale`, WASM token `h1-scale=R`) sets
-  the PDF title size as a multiple of the body size. Alone, lower levels fall
-  geometrically to body size; with `--pdf-heading-scale` they divide by that
-  ratio and stop at body size.
-
-- `--microtype protrusion-only` hangs punctuation without glyph expansion, and
-  `full`/`all` name protrusion plus expansion. `--microtype-expansion PERMILLE`
-  (config `microtype_expansion`, MCP `microtypeExpansion`, WASM
-  `microtype-expansion=N`) sets the expansion budget, 0 to 50 per mille; a
-  positive budget turns expansion on in any mode.
-
-- `--smart-punctuation` and `--pdf-ragged-right` accept `=false`, which overrides
-  a configured `true` for one run.
-
-- Browser book previews search reader-visible text across the whole book using
-  the native index and the same ranked query engine as exported sites. Results
-  retain real chapter/heading destinations, support phrases and path/title
-  filters, and are revoked when their captured book changes. The native and WASM
-  book APIs expose the index without rendering pages or loading assets.
-
-- Gantt working calendars support excluded weekdays, weekends and dates, explicit
-  inclusion overrides, and Friday/Saturday weekend definitions. Dependencies use
-  the resolved workday boundary while bars avoid trailing excluded gaps; visible
-  dates, successor labels and shaded intervals make the schedule inspectable.
-  Fixed deadlines remain fixed and fully excluded calendars terminate within
-  bounded work, preserving the complete source when they cannot resolve.
-
-- Browser Flow Canvas, semantic reading and book previews can open selected
-  HTTP(S), email and telephone links through an explicit destination display
-  and separate host-owned Open action. Source, frame and chapter ownership is
-  rechecked at activation; stale selections are revoked and existing internal
-  navigation is preserved.
-
-- Mermaid flowchart relationships can terminate on subgraph boundaries, including
-  nested group-to-group, group-to-node, ancestor and self relationships. Local
-  directions remain independent when links stop at a group's boundary; explicit
-  node/group ID conflicts retain the full source instead of inventing nodes.
-
-- Native Mermaid Gantt charts render calendar-day schedules with sections,
-  explicit dates, day/week durations, forward and multiple `after` dependencies,
-  `until` endpoints, task states and milestones. HTML, PDF, SVG, EPUB and Flow
-  share deterministic figures; unsupported syntax and malformed or cyclic
-  schedules retain the complete source instead of omitting tasks.
-
-- Mermaid flowchart subgraphs support local `TD`/`TB`, `BT`, `LR` and `RL`
-  directions, including nested groups. Groups crossed by external node edges
-  inherit their parent's direction, preserving complete boxes and edge routes.
-
-- Flow SVG previews support self-contained PNG, JPEG and GIF image data with
-  complete container validation and bounded expansion/decode costs. Animated
-  GIF previews freeze their first frame; exports preserve the original SVG
-  and embedded image bytes.
-
-- Native language-server hover previews show heading sections, reference-link
-  destinations and footnote bodies from synchronized open buffers, including
-  unsaved target edits. Previews reuse the selected grammar and navigation
-  resolver, honor client format preferences, and keep source links and HTML inert.
-
-- Flow Canvas SVG previews support local arrow markers on paths, lines,
-  polylines and polygons, with preserved orientation, view boxes and source
-  bytes. Marker placement and nested references share the existing expansion
-  budgets; inherited markers and hidden graphical descendants are refused.
-
-- Flow Canvas previews now admit authorized, self-contained static SVG images
-  with bounded XML, local references and presentation styles. Image and folder
-  pickers include SVG; canonical preview dimensions and decoder cleanup preserve
-  the existing image budgets, while publication retains exact original bytes.
-
-- Native language-server document links make parser-recognized Markdown and image
-  destinations clickable, including unopened files and explicit HTTP(S)/mailto
-  targets. Links preserve URI identity, UTF-16 source ranges and the selected
-  authoring grammar. Response size and item/target budgets are enforced, and
-  coordinate conversion walks long source lines once.
+  and image destinations are left exactly as written. When the change gives a
+  heading, footnote or citation a new id, resolved local links, including
+  supported HTML `href` attributes, are remapped so they still reach their
+  original target. A backslash escape or character reference cannot keep a
+  mark straight. Saved interactive HTML refuses the option, because its
+  editing runtime cannot keep the transform; render and watch reject that
+  combination before reading any input. `fmd book` and the browser package do
+  not offer it yet ([f93dd461](https://github.com/Dicklesworthstone/franken_markdown/commit/f93dd461), [51bf046b](https://github.com/Dicklesworthstone/franken_markdown/commit/51bf046b), [17ca960d](https://github.com/Dicklesworthstone/franken_markdown/commit/17ca960d), [31b1b80d](https://github.com/Dicklesworthstone/franken_markdown/commit/31b1b80d)).
+- **Ragged-right PDF body text**: `--pdf-ragged-right` (config
+  `pdf_ragged_right`, `fmd book --pdf-ragged-right`, MCP `raggedRight`, WASM
+  token `ragged-right`) sets PDF body paragraphs flush left in render, watch,
+  batch, verify and book output. The optimal breaker scores each line's
+  shortfall against a 4 em rag zone, which keeps the rag even and hyphenates
+  only where a line would otherwise fall about 3 em short. `--microtype` and
+  `--typography-homogeneous` have no effect on ragged lines. Justified output is
+  unchanged ([c6a7addc](https://github.com/Dicklesworthstone/franken_markdown/commit/c6a7addc)).
+- **PDF title size**: `--pdf-h1-scale RATIO` (1..=4, clamped by the CLI;
+  `fmd book`, MCP `h1Scale`, WASM token `h1-scale=R`) sets the H1 size as a
+  multiple of the body size in render, watch, batch, verify and book output.
+  Alone, H2 to H5 fall geometrically from that size to body size at H6; with
+  `--pdf-heading-scale` each level divides by that ratio and stops at body
+  size. Without the flag the output is unchanged ([bbe3afce](https://github.com/Dicklesworthstone/franken_markdown/commit/bbe3afce), [51bf046b](https://github.com/Dicklesworthstone/franken_markdown/commit/51bf046b)).
+- **Microtype modes and expansion budget**: `--microtype` accepts `off`,
+  `protrusion`, `full`, `all`, `protrusion-only` and `expansion` in the CLI,
+  `fmd verify`, config, MCP, WASM tokens and `fmd book`. `protrusion` keeps its
+  meaning (protrusion plus a 1.5% expansion budget), `full` and `all` name the
+  same combination, and `protrusion-only` hangs punctuation without glyph
+  expansion. `--microtype-expansion PERMILLE` (0..=50; config
+  `microtype_expansion`, MCP `microtypeExpansion`, WASM token
+  `microtype-expansion=N`) sets the expansion budget: 0 turns expansion off and
+  a positive budget turns it on in any mode.
+  `fmd config get microtype_expansion` prints an empty value when the key is
+  unset ([0fed3885](https://github.com/Dicklesworthstone/franken_markdown/commit/0fed3885), [51bf046b](https://github.com/Dicklesworthstone/franken_markdown/commit/51bf046b)).
+- **One-run overrides**: `--smart-punctuation=false` and
+  `--pdf-ragged-right=false` override a configured `true` for one run in
+  render, watch, batch and verify; batch keeps the configured value unless the
+  flag is given ([51bf046b](https://github.com/Dicklesworthstone/franken_markdown/commit/51bf046b)).
+- **Mermaid Gantt charts**: native Gantt charts render calendar-day schedules
+  with sections, explicit dates, day and week durations, forward and multiple
+  `after` dependencies, `until` endpoints, task states and milestones. HTML,
+  PDF, SVG, EPUB and Flow share deterministic figures that never read the
+  clock; unsupported syntax and malformed or cyclic schedules keep the complete
+  source instead of omitting tasks ([5ca0fa47](https://github.com/Dicklesworthstone/franken_markdown/commit/5ca0fa47)). Working calendars support
+  `excludes` for weekdays, weekends and dates, `includes` overrides, and
+  `weekend friday` or `weekend saturday`. Dependencies use the resolved workday
+  boundary while bars avoid trailing excluded gaps; excluded intervals are
+  shaded and successor labels show the next task boundary when it differs.
+  Fixed deadlines stay fixed, and a fully excluded calendar stops within
+  bounded work and keeps the complete source ([1fb01990](https://github.com/Dicklesworthstone/franken_markdown/commit/1fb01990)).
+- **Mermaid flowchart subgraphs**: subgraphs support local `direction TD` (or
+  `TB`), `BT`, `LR` and `RL`, including nested groups. A group crossed by edges
+  from outside nodes inherits its parent's direction, which keeps complete
+  boxes and edge routes ([6724bc4c](https://github.com/Dicklesworthstone/franken_markdown/commit/6724bc4c)). Relationships can end on a subgraph
+  boundary, including nested group-to-group, group-to-node, ancestor and self
+  relationships, without creating phantom nodes. Local directions stay
+  independent when a link stops at a group's boundary, and a node ID that
+  conflicts with a group ID keeps the full source ([5057b03c](https://github.com/Dicklesworthstone/franken_markdown/commit/5057b03c)).
+- **Mermaid styles**: flowcharts accept `classDef`, `class`, direct `style`
+  statements and inline `:::` classes, including forward references,
+  `classDef default`, multiple targets and subgraph boxes. A bounded set of safe
+  paint properties becomes inline styles that survive HTML, PDF, SVG, EPUB and
+  Flow. Unsupported or unsafe styles and unresolved references keep the whole
+  source, and styling never adds graph members or changes layout or accessible
+  text ([27939124](https://github.com/Dicklesworthstone/franken_markdown/commit/27939124)). `class` and `style` statements inside a subgraph cannot
+  claim later nodes or populate an empty group ([c6c4ffbe](https://github.com/Dicklesworthstone/franken_markdown/commit/c6c4ffbe)).
+- **Accessible flowchart titles**: flowcharts accept `accTitle:`, a single-line
+  `accDescr:` or a multiline `accDescr { ... }` block. The title (up to 1,024
+  UTF-8 bytes) and description (up to 4,096) travel with the diagram in HTML,
+  tagged PDF and SVG posters, including diagrams with subgraphs ([86ee9c5a](https://github.com/Dicklesworthstone/franken_markdown/commit/86ee9c5a)).
+- **Paired equation alignments and `multline*`** (`fmd-math` 0.5.0):
+  `alignedat`, the unnumbered `alignat*` and `split` render in HTML, PDF, SVG,
+  EPUB and Flow. Pair counts run from 1 to 128, an extra cell is rejected at its
+  source tab, and spacing between pairs is left to the author; numbered
+  `alignat` and per-row tags are still refused ([62abfaf7](https://github.com/Dicklesworthstone/franken_markdown/commit/62abfaf7)). A standalone
+  `multline*` sets its first row at the left inset, its last row at the right
+  and the rows between in the center; a single row is centered, and one outer
+  `\tag` labels the whole display. HTML and EPUB get full-width semantic MathML
+  rows. The numbered `multline` is not supported ([97dfa3ad](https://github.com/Dicklesworthstone/franken_markdown/commit/97dfa3ad)).
+- **SVG viewports in PDF**: nested `<svg>` viewports and CSS `overflow` clip
+  shapes, text, embedded images and reused content, and link annotations are
+  intersected with the clip ([00d76814](https://github.com/Dicklesworthstone/franken_markdown/commit/00d76814)). Each instantiated `<symbol>` gets its
+  own viewport, with the symbol transform applied before its `viewBox` mapping
+  ([004abe06](https://github.com/Dicklesworthstone/franken_markdown/commit/004abe06)). A local `<use>` can reference an `<svg id>` or a
+  `<symbol id>`: the referenced element's `x` and `y` offset its viewport, and
+  the instance's `width` and `height` override its size ([ec2a9ee6](https://github.com/Dicklesworthstone/franken_markdown/commit/ec2a9ee6)).
+- **CMYK and YCCK JPEG color profiles**: a complete embedded ICC v2 CMYK
+  profile with supported 8-bit or 16-bit lookup tables sets the image's color
+  space in ordinary and PDF/A-2b output. PDF/A export still rejects a used CMYK
+  image without a supported profile with `pdf_a_cmyk_image` ([869af629](https://github.com/Dicklesworthstone/franken_markdown/commit/869af629)).
+- **Word-level comparisons**: `fmd diff` HTML reviews and word counts, the Rust
+  `compute_diff` API, the browser `semanticDiff` and HTML review methods, and
+  MCP `fmd.diff` with `format: "html"` highlight the changed words in
+  paragraphs and headings, including text inside emphasis and links, instead of
+  the whole paragraph. Highlights stay inside the authored emphasis or link,
+  whitespace is replayed exactly, and code, math, images, raw HTML and note
+  references stay whole. Oversized or unsupported inputs fall back to the
+  whole-inline comparison. The separate block-change report (`diff_documents`,
+  MCP `format: "json"`) and the public schemas are unchanged ([5c6ed04e](https://github.com/Dicklesworthstone/franken_markdown/commit/5c6ed04e)).
+- **Frontmatter lists**: an empty `author:` key accepts a block list of names,
+  joined in source order with commas, and unknown keys such as `tags:` accept
+  scalar block lists. Nested collections and malformed item indentation leave
+  the original Markdown intact. The offline editor admits the same
+  frontmatter, so metadata cannot turn into body text after an edit
+  ([a939685b](https://github.com/Dicklesworthstone/franken_markdown/commit/a939685b)).
+- **Language server links and hover**: `textDocument/documentLink` makes
+  Markdown link and image destinations, reference-definition URLs, `<a href>`
+  and `<img src>` values in supported HTML, CommonMark angle autolinks and GFM
+  bare web and email addresses clickable, including targets in files the
+  editor has not opened. A bare `www.example.org` opens
+  `http://www.example.org`, and an email address opens its `mailto:` target.
+  Links keep URI identity, UTF-16 source ranges and the selected authoring
+  grammar; result count, target and response sizes are bounded, and long lines
+  are converted in one pass ([610e7ab2](https://github.com/Dicklesworthstone/franken_markdown/commit/610e7ab2), [55c47c39](https://github.com/Dicklesworthstone/franken_markdown/commit/55c47c39), [38fde099](https://github.com/Dicklesworthstone/franken_markdown/commit/38fde099)). Hover
+  previews show heading sections, reference-link destinations and footnote
+  bodies from synchronized open buffers, including unsaved target edits, follow
+  the client's content format, and keep source links and HTML inert
+  ([d8ab82f2](https://github.com/Dicklesworthstone/franken_markdown/commit/d8ab82f2)).
+- **Language server references and rename**: references and document
+  highlights on a reference label find its full, collapsed and shortcut uses in
+  links and images, optionally with the definition, without merging labels that
+  share a URL or heading. Results are complete within their bounds or an
+  explicit error ([66e1ee99](https://github.com/Dicklesworthstone/franken_markdown/commit/66e1ee99)). Heading rename can start from the fragment of a
+  Markdown link, or of an active reference definition's destination, that
+  points to the heading in the same or another open document. File paths,
+  queries, images and unused definitions cannot start a rename ([69ad2782](https://github.com/Dicklesworthstone/franken_markdown/commit/69ad2782)).
+- **Full-content search**: the full-content index includes the reader-visible
+  text of supported HTML blocks (table cells, details, summaries and image alt
+  text). Paragraphs, list items, summaries and table rows are separate entries,
+  so an exact phrase cannot join words from different passages. This applies to
+  `--search-index` and to `fmd book` site and offline search ([919bc683](https://github.com/Dicklesworthstone/franken_markdown/commit/919bc683),
+  [6154c908](https://github.com/Dicklesworthstone/franken_markdown/commit/6154c908)). The browser `searchIndex` and document workers accept
+  `{ fullContent: true }` for the native full-document index with publication
+  anchors, cancellation and bounded reports ([9652c180](https://github.com/Dicklesworthstone/franken_markdown/commit/9652c180)). Document Lab in saved
+  offline workspaces searches the full document, shows bounded excerpts,
+  navigates the preview and exports the index as JSON; results before the
+  first heading scroll to the top ([68dda994](https://github.com/Dicklesworthstone/franken_markdown/commit/68dda994), [445f2443](https://github.com/Dicklesworthstone/franken_markdown/commit/445f2443)).
+- **Book preview search**: browser book previews search reader-visible text
+  across the whole book with the native index and the same ranked query engine
+  as exported sites. Results keep real chapter and heading destinations,
+  support phrases and path and title filters, and are revoked when the captured
+  book changes. The latest query submitted while the index builds is the one
+  that runs. `BookRenderer`, `FmdBook` and the book worker expose the index
+  without rendering pages or loading assets ([c540c517](https://github.com/Dicklesworthstone/franken_markdown/commit/c540c517), [3263d456](https://github.com/Dicklesworthstone/franken_markdown/commit/3263d456)).
+- **Appearance presets in the browser**: the browser package accepts
+  `appearance` (`auto`, `light`, `dark`, `charcoal`, `high-contrast-light` or
+  `high-contrast-dark`) for HTML, PDF, SVG and EPUB rendering and PDF
+  verification, in document workers, Flow exports and retained books
+  (`FmdBook.setAppearance`). Each result acknowledges the selection, and a
+  package that cannot honor it fails with `UNSUPPORTED_WASM_PACKAGE`
+  ([e74f7f94](https://github.com/Dicklesworthstone/franken_markdown/commit/e74f7f94)). The choice persists in Flow projects and portable bundles
+  ([1659f325](https://github.com/Dicklesworthstone/franken_markdown/commit/1659f325)), saved native workspaces and source projects ([fcb8d513](https://github.com/Dicklesworthstone/franken_markdown/commit/fcb8d513)),
+  editable interactive exports through Save HTML, reopening and printing
+  ([9098c4ee](https://github.com/Dicklesworthstone/franken_markdown/commit/9098c4ee)), and book workbench projects, which use schema 8 when it is set
+  ([13119733](https://github.com/Dicklesworthstone/franken_markdown/commit/13119733)). `<fmd-view appearance="...">` applies it reactively
+  ([9e514146](https://github.com/Dicklesworthstone/franken_markdown/commit/9e514146)), and the main demo has a **Publication appearance** selector
+  ([9e778e0f](https://github.com/Dicklesworthstone/franken_markdown/commit/9e778e0f)).
+- **PDF verification in the browser editors**: **Verify PDF layout** in the
+  main demo checks the same inputs as **Download PDF** and downloads the full
+  JSON report ([14fe25df](https://github.com/Dicklesworthstone/franken_markdown/commit/14fe25df)). The book publisher accepts `{ strictPdf: true }`,
+  verifies the assembled PDF in the retained worker before returning any file,
+  and rejects the whole edition with `BOOK_PDF_FINDINGS` on any finding
+  ([ad32bd9d](https://github.com/Dicklesworthstone/franken_markdown/commit/ad32bd9d)). The book workbench offers this as **Require clean PDF layout
+  and destinations** ([21e3dbf7](https://github.com/Dicklesworthstone/franken_markdown/commit/21e3dbf7)).
+- **Archival PDF in Flow**: the Flow editor's **PDF output policy** selects
+  standard PDF, PDF/A-2b, or PDF/A-2b with strict writer checks, and projects
+  keep the choice ([821483da](https://github.com/Dicklesworthstone/franken_markdown/commit/821483da)).
+- **SVG images in Flow Canvas**: previews admit authorized, self-contained
+  static SVG images with bounded XML, local references and presentation styles.
+  Image and folder pickers include SVG, and publication keeps the exact
+  original bytes ([32207e9e](https://github.com/Dicklesworthstone/franken_markdown/commit/32207e9e)). Local arrow markers on paths, lines, polylines
+  and polygons are drawn under the same expansion budgets; inherited markers
+  and hidden graphical descendants are refused ([cb0ec419](https://github.com/Dicklesworthstone/franken_markdown/commit/cb0ec419)). PNG, JPEG and GIF
+  data embedded in an SVG is fully validated and decoded under bounded costs;
+  animated GIFs show their first frame, and exports keep the original SVG and
+  image bytes ([d30f2879](https://github.com/Dicklesworthstone/franken_markdown/commit/d30f2879)).
+- **Embedded images and portable projects in Flow**: hosts can admit
+  `data:` PNG, JPEG, GIF and SVG images carried in the Markdown through
+  `loadEmbeddedFlowImage`, which decodes locally and never fetches. Each
+  destination is limited to 65,536 UTF-8 bytes, and publication keeps the
+  original bytes ([4584833d](https://github.com/Dicklesworthstone/franken_markdown/commit/4584833d)). Flow saves and reopens `.fmdflow.bundle.json`
+  projects with the exact source, settings, selected image bytes and logical
+  paths, within the existing 128-image, 8 MiB-per-image and 32 MiB-total limits
+  ([06a36032](https://github.com/Dicklesworthstone/franken_markdown/commit/06a36032)).
+- **Safe HTML and inline images in Flow**: Flow lowers supported README HTML
+  (headings, lists, tables with spans, details summaries and styled text) into
+  native Flow content and keeps Markdown heading targets and source spans.
+  Images inside headings, table cells and mixed prose take part in measured
+  line layout at their own proportions, capped relative to the font size;
+  image-only paragraphs keep the figure layout ([b30c4c00](https://github.com/Dicklesworthstone/franken_markdown/commit/b30c4c00)).
+- **Merging connected file changes**: Flow's **Review external changes** and
+  the main editor compare the last disk baseline, the editor text and the
+  current file with the bounded three-way merger. Independent edits combine,
+  each conflict needs an explicit choice, and applying goes through the normal
+  edit path with undo; only a later Save writes the file ([e5621b76](https://github.com/Dicklesworthstone/franken_markdown/commit/e5621b76),
+  [fc5510d4](https://github.com/Dicklesworthstone/franken_markdown/commit/fc5510d4)).
+- **External links in browser readers**: Flow Canvas, semantic reading and
+  book previews show the full destination of a selected HTTP(S), `mailto:` or
+  `tel:` link and open it only through a separate host-owned **Open** action.
+  Source, frame and chapter ownership is checked again at activation, stale
+  selections are revoked, and internal navigation is unchanged ([87d11b5b](https://github.com/Dicklesworthstone/franken_markdown/commit/87d11b5b)).
+- **Author stylesheets in workspaces**: browser source projects and native
+  workspaces keep an exact `customCss` stylesheet (up to 1 MiB UTF-8) for HTML
+  and EPUB through save, reopen and later edits, where they previously refused
+  it. Raw-HTML passthrough is still unavailable ([b5b66573](https://github.com/Dicklesworthstone/franken_markdown/commit/b5b66573)).
+- **Diagrams in the offline editor**: editable HTML files can carry the SVG
+  that Rust compiled for each diagram, so the lightweight editor reuses it
+  after edits to surrounding prose, in print, and after Save HTML and
+  reopening. A new or changed diagram shows its code until a native renderer
+  compiles it. Each file keeps up to 128 diagrams within 8 MiB ([3f490dbd](https://github.com/Dicklesworthstone/franken_markdown/commit/3f490dbd)).
 
 ### Fixed
 
-- PDF hyphenation splits CamelCase names part by part and breaks at the case
-  join (`Franken-` / `Accounting`), instead of hyphenating across it.
+- **PDF line breaking and hyphenation**: CamelCase names hyphenate part by part
+  and can break at the case join when both parts have at least three letters and
+  the second has a lowercase letter (`Franken-` / `Accounting`, `Franken-` /
+  `SQLite`); `McDonald`, `OpenAI`, `iPhone` and all-capital runs do not break at
+  the join ([bb4181ae](https://github.com/Dicklesworthstone/franken_markdown/commit/bb4181ae), [373f7781](https://github.com/Dicklesworthstone/franken_markdown/commit/373f7781)). Words with leading or trailing punctuation,
+  such as a trailing comma or surrounding parentheses, hyphenate on their
+  letters; before, the punctuation turned dictionary hyphenation off for the
+  whole word ([a0958e54](https://github.com/Dicklesworthstone/franken_markdown/commit/a0958e54)). Long URLs break after `:`, `//`, `=` and `&` and
+  before dots, single slashes and other marks, so a line never ends with a URL
+  fragment that reads like the end of a sentence; prose compounds still break
+  after the hyphen or slash (#28) ([3e666341](https://github.com/Dicklesworthstone/franken_markdown/commit/3e666341)). A justified line that paints
+  less than 0.5 pt past the measure is kept, as the breaker and `fmd verify`
+  already allow, instead of being rewrapped into a one-word stub, and a
+  justified paragraph that strands a line short beyond its stretch is retried
+  once with emergency stretch of one eighth of the measure ([248c7c8e](https://github.com/Dicklesworthstone/franken_markdown/commit/248c7c8e)).
+- **PDF microtypography**: optical punctuation uses a fraction of the final
+  glyph's measured advance instead of the full font em. Quoted prose keeps glyph
+  expansion but does not protrude beyond its painted background; unboxed prose
+  keeps bounded optical margins in its actual styled or fallback font
+  ([35ba2b50](https://github.com/Dicklesworthstone/franken_markdown/commit/35ba2b50)). Each justified body line records its protrusion, and
+  `fmd verify` adds it to the content edge, so punctuation hung by `--microtype`
+  is no longer reported as overflow ([3338f348](https://github.com/Dicklesworthstone/franken_markdown/commit/3338f348)).
+- **PDF pagination**: best-effort optimal pagination keeps its measured-height
+  planner when a heading chain cannot fit with its subject. Only that
+  impossible keep is relaxed; other hard constraints, figure sizes and baseline
+  grids stay intact. Reports expose the `relaxed_height` strategy with the
+  original infeasibility, and `--pdf-strict-pagination` keeps its refusal
+  ([ff49fd91](https://github.com/Dicklesworthstone/franken_markdown/commit/ff49fd91)). The recovery covers the smallest legal first fragment of a
+  paragraph or table ([e2b2f7c9](https://github.com/Dicklesworthstone/franken_markdown/commit/e2b2f7c9)), introductions of up to three lines before a
+  figure, table, code block or child list ([15825d19](https://github.com/Dicklesworthstone/franken_markdown/commit/15825d19)), chains longer than a
+  page ([7f8ffe84](https://github.com/Dicklesworthstone/franken_markdown/commit/7f8ffe84)), chains across protected internal breaks ([6cc8bb66](https://github.com/Dicklesworthstone/franken_markdown/commit/6cc8bb66)), and
+  `--pdf-split-footnotes` layouts, including keeps made impossible by the
+  opening rows of a newly cited note ([f9620f2b](https://github.com/Dicklesworthstone/franken_markdown/commit/f9620f2b), [550fbf3a](https://github.com/Dicklesworthstone/franken_markdown/commit/550fbf3a)). A table's
+  closing rule stays on the page with its last body row ([be7967e3](https://github.com/Dicklesworthstone/franken_markdown/commit/be7967e3)). Short
+  baseline-grid pages with a single printable baseline paginate instead of
+  failing, and full grid pages no longer lose a milli-point of capacity to
+  rounding ([22223aec](https://github.com/Dicklesworthstone/franken_markdown/commit/22223aec)). Cached table fits include the preceding heading chain,
+  so identical tables after different headings get their own formula scaling
+  ([c558ca70](https://github.com/Dicklesworthstone/franken_markdown/commit/c558ca70)).
+- **PDF text and metadata**: glyph fallbacks keep the original Unicode text for
+  selection, copying, searching and verification; missing subscript,
+  superscript and phonetic glyphs can still use the visual approximation, but
+  their source characters no longer become ordinary letters or digits in the
+  text layer ([4dfd450d](https://github.com/Dicklesworthstone/franken_markdown/commit/4dfd450d)). Decomposed Greek and Cyrillic letter and mark pairs
+  (74 more) shape with the face's precomposed glyph in Flow, PDF and SVG while
+  keeping the source text ([cc6cb50e](https://github.com/Dicklesworthstone/franken_markdown/commit/cc6cb50e)). A titled PDF sets `/DisplayDocTitle`,
+  line feeds survive in PDF strings, PDF/A writes the same title, author and
+  dates to Info and XMP (clamped at year 9999), and metadata with a character
+  XML cannot represent fails before layout with `pdf_a_metadata_character`
+  ([740eaa8f](https://github.com/Dicklesworthstone/franken_markdown/commit/740eaa8f)). Control characters other than tab, CR and LF are written as
+  UTF-16 instead of PDFDocEncoding, which maps them to other characters
+  ([10ff269b](https://github.com/Dicklesworthstone/franken_markdown/commit/10ff269b)). Display math that cannot be laid out falls back to its literal
+  source lines at the configured body size, instead of reflowed prose at 11 pt
+  ([a2666165](https://github.com/Dicklesworthstone/franken_markdown/commit/a2666165)).
+- **SVG artwork in PDF**: percentage geometry, embedded images, text coordinate
+  lists and `<use>` instances resolve against the correct viewport axis or
+  diagonal ([3539c3cb](https://github.com/Dicklesworthstone/franken_markdown/commit/3539c3cb)). A missing or percentage root width or height is
+  derived from the other dimension and the `viewBox` aspect ratio, for figures
+  and running header and footer artwork ([8297a602](https://github.com/Dicklesworthstone/franken_markdown/commit/8297a602)). Nested `<svg>` elements
+  apply their `x`/`y` placement and `viewBox` mapping (`meet`, `slice` or
+  `none`) after the parent and authored transforms ([cb0454db](https://github.com/Dicklesworthstone/franken_markdown/commit/cb0454db)). `<symbol>`
+  definitions paint only where they are used ([ec2a9ee6](https://github.com/Dicklesworthstone/franken_markdown/commit/ec2a9ee6)), and a `<use>` that
+  references an enclosing element no longer repaints it ([6e9acb7f](https://github.com/Dicklesworthstone/franken_markdown/commit/6e9acb7f)).
+- **HTML table spans**: PDF and SVG keep each `rowspan` and `colspan` cell at
+  its grid origin and leave covered slots empty, so later values stay under
+  their columns; overlapping or excessive spans fall back to readable rows
+  ([b2451796](https://github.com/Dicklesworthstone/franken_markdown/commit/b2451796)). EPUB publication keeps sanitized HTML table spans, row groups,
+  captions and rich cell content instead of projecting merged cells onto empty
+  native slots. Single-document and book exports share the XHTML preparation,
+  heading remapping and image and link handling ([1d1b3a65](https://github.com/Dicklesworthstone/franken_markdown/commit/1d1b3a65)).
+- **Currency and inline math**: dollar amounts no longer consume adjacent
+  financial prose, emphasis, links or later inline formulas. Native and
+  standalone interactive parsing agree on currency-safe closing dollars,
+  including in table cells and grouped TeX prices, while keeping numeric
+  formulas, escaped dollars, TeX groups, display math and table cell boundaries
+  ([a319b64a](https://github.com/Dicklesworthstone/franken_markdown/commit/a319b64a), [c175a288](https://github.com/Dicklesworthstone/franken_markdown/commit/c175a288), [fe75c8d4](https://github.com/Dicklesworthstone/franken_markdown/commit/fe75c8d4), [bd11e58d](https://github.com/Dicklesworthstone/franken_markdown/commit/bd11e58d)). Nested dollar-delimited
+  math inside complete TeX groups stays inside its formula in both parsers.
+  Inner links, images, notes and table pipes stay mathematical, enclosing links
+  and later prose keep their source ranges, unmatched braces cannot make prices
+  consume later formulas, and repeated probes share bounded indexes
+  ([c23d623e](https://github.com/Dicklesworthstone/franken_markdown/commit/c23d623e), [574bfdd5](https://github.com/Dicklesworthstone/franken_markdown/commit/574bfdd5)).
+- **Parser**: reference definitions stop at real paragraph boundaries in native
+  and standalone parsing, so unfinished labels, destinations and titles cannot
+  consume following code fences, headings, lists, quotes, HTML blocks or setext
+  underlines and expose example links or images. Escaped and indented multiline
+  continuations stay valid ([c9854471](https://github.com/Dicklesworthstone/franken_markdown/commit/c9854471)). Delimiter rows with empty cells or
+  repeated colons no longer form tables that drop trailing text and links or
+  expose false reference definitions ([9838a1a5](https://github.com/Dicklesworthstone/franken_markdown/commit/9838a1a5)). The offline editor applies
+  the same rule; an interim change that made it accept such rows was reverted
+  ([18fc3d27](https://github.com/Dicklesworthstone/franken_markdown/commit/18fc3d27), [accc0f4c](https://github.com/Dicklesworthstone/franken_markdown/commit/accc0f4c)). Only ASCII spaces and tabs pad table cells:
+  Unicode spaces stay in the cell text, and a delimiter row padded with
+  Unicode spaces is not a table, so its lines keep their prose, links and
+  reference definitions ([feb01e11](https://github.com/Dicklesworthstone/franken_markdown/commit/feb01e11)). Under the `commonmark-gfm`
+  profile an unescaped `|` inside a code span or formula ends the table cell,
+  as GFM specifies; `gfm-plus` keeps such pipes inside ([844dcad9](https://github.com/Dicklesworthstone/franken_markdown/commit/844dcad9)). Many
+  unmatched backtick runs no longer exhaust the inline budget and turn later
+  code spans and links into text ([ff604133](https://github.com/Dicklesworthstone/franken_markdown/commit/ff604133)). A setext heading followed by a
+  definition list keeps its heading and anchor in native and offline rendering
+  ([4d2f6050](https://github.com/Dicklesworthstone/franken_markdown/commit/4d2f6050)).
+- **Heading links**: GitHub-style fragments with repeated separators,
+  underscores (`#read_value`), numbered duplicates (`#usage-1`) and leading
+  decorations resolve to their source headings across HTML, PDF, EPUB, SVG,
+  books, offline workspaces and language-server navigation. Exact IDs and note
+  targets keep precedence, heading identity survives HTML lowering and note
+  reordering, and editor rename keeps aliases stable without reassigning
+  another heading's links ([b5f2fb6f](https://github.com/Dicklesworthstone/franken_markdown/commit/b5f2fb6f), [e7a750bc](https://github.com/Dicklesworthstone/franken_markdown/commit/e7a750bc)). Static HTML publishes these
+  spellings as named anchors inside the heading, so incoming bookmarks reach it
+  ([cbad5e6e](https://github.com/Dicklesworthstone/franken_markdown/commit/cbad5e6e)). Flow readers and Canvas navigation resolve the same aliases
+  ([0585c226](https://github.com/Dicklesworthstone/franken_markdown/commit/0585c226)), and a book workspace reparses unchanged chapters whose links
+  use an alias that changed ([b71f81f6](https://github.com/Dicklesworthstone/franken_markdown/commit/b71f81f6)).
+- **Math**: `\operatorname` decodes spacing escapes, accents and the starred
+  form, so `Operating\ ROIC` no longer shows a backslash and
+  `\operatorname*` sets limits ([c06edd2b](https://github.com/Dicklesworthstone/franken_markdown/commit/c06edd2b)). In a standalone `align*` or bare
+  alignment, PDF, SVG and Flow spread spare width between equation pairs and
+  close those gaps to one em before shrinking the equation ([edffcc98](https://github.com/Dicklesworthstone/franken_markdown/commit/edffcc98)).
+  Display math with `\\` rows and `&` alignment points but no environment
+  becomes a MathML table in HTML and EPUB ([29a1a343](https://github.com/Dicklesworthstone/franken_markdown/commit/29a1a343)).
+- **Mermaid**: cyclic flowcharts keep parallel branches and downstream
+  dependencies instead of placing every unresolved node on its own layer;
+  bounded component analysis keeps every feedback edge and leaves acyclic
+  layering unchanged ([d4eaa0b8](https://github.com/Dicklesworthstone/franken_markdown/commit/d4eaa0b8)). Within a cycle, layering follows either
+  declaration order or the order nodes first appear on edges, whichever keeps
+  more edges forward, so workflows whose nodes are declared first keep their
+  forward edges ([94c81870](https://github.com/Dicklesworthstone/franken_markdown/commit/94c81870)). Sequence diagrams use their accessible or visible
+  title and description as the alternative text of the tagged PDF figure and
+  the SVG poster ([3e038bb0](https://github.com/Dicklesworthstone/franken_markdown/commit/3e038bb0)). Entities in accessible flowchart and sequence
+  text are decoded exactly once ([4405893d](https://github.com/Dicklesworthstone/franken_markdown/commit/4405893d)), and an escaped reference such as
+  `&amp;lt;` no longer loses its final `;` to statement splitting, which
+  truncated sequence labels and descriptions ([c6c4ffbe](https://github.com/Dicklesworthstone/franken_markdown/commit/c6c4ffbe)).
+- **EPUB**: the reader outline honors the table-of-contents depth
+  (`--toc-depth`, frontmatter or config `toc_depth`) while hidden headings keep
+  their IDs, and book EPUBs take the title, language and outline depth from the
+  first chapter's frontmatter when no option sets them ([4ffad8c1](https://github.com/Dicklesworthstone/franken_markdown/commit/4ffad8c1)). An endnote
+  cited several times has a numbered return link for each citation, including
+  citations inside other notes (for example `#fnref-5.3`) ([37ebf855](https://github.com/Dicklesworthstone/franken_markdown/commit/37ebf855)).
+- **Books**: links to the HTML edition's flat chapter filename
+  (`./guide__intro.html#setup`) and directory or extensionless chapter links
+  bind to PDF destinations and EPUB spine items, with one lookup shared by
+  verification and publication ([9663bce2](https://github.com/Dicklesworthstone/franken_markdown/commit/9663bce2)). Book PDF verification places each
+  autolink on its visible address, including inside included files
+  ([38fde099](https://github.com/Dicklesworthstone/franken_markdown/commit/38fde099)). Browser book previews follow internal chapter links that carry
+  a query string ([b6a4efa9](https://github.com/Dicklesworthstone/franken_markdown/commit/b6a4efa9)), and browser search, link and parser reports use
+  canonical source paths and map them back to the editor's paths
+  ([4464eed0](https://github.com/Dicklesworthstone/franken_markdown/commit/4464eed0)).
+- **Images**: the first matching host image binding is kept across HTML, saved
+  interactive workspaces, EPUB and book sites, including when its bytes are
+  invalid; a later duplicate binding no longer replaces a rejected image
+  ([4f41eabd](https://github.com/Dicklesworthstone/franken_markdown/commit/4f41eabd)).
+- **MCP**: PDF verification reports parser diagnostics (source degradation,
+  malformed references, unclosed fences) as findings with their original byte
+  ranges ([f0778571](https://github.com/Dicklesworthstone/franken_markdown/commit/f0778571)). HTML, PDF, SVG, EPUB and file renders append parser
+  findings to their warnings without changing the output bytes, and label
+  ranges that come from expanded includes ([3574aea4](https://github.com/Dicklesworthstone/franken_markdown/commit/3574aea4)).
+- **Browser package**: direct rendering, analysis and comparison reject
+  malformed Unicode before native encoding; source, image and font limits apply
+  to ordinary HTML and every PDF route before any copy; byte inputs are read
+  through intrinsic accessors, and shared or detached buffers are refused
+  ([7ad2b09d](https://github.com/Dicklesworthstone/franken_markdown/commit/7ad2b09d)).
+- **Offline editor**: after an edit, the lightweight renderer in self-hosting
+  HTML keeps financial statement tables, their total rules and decimal amounts
+  aligned on shared per-column tracks ([1218d2e4](https://github.com/Dicklesworthstone/franken_markdown/commit/1218d2e4), [dce98f6f](https://github.com/Dicklesworthstone/franken_markdown/commit/dce98f6f)). Pipe-shaped
+  lines that continue a paragraph no longer start a table ([cab72544](https://github.com/Dicklesworthstone/franken_markdown/commit/cab72544)). A task
+  checkbox consumes only one space or tab, so indented code after it stays
+  literal and cannot create citations ([f2f81352](https://github.com/Dicklesworthstone/franken_markdown/commit/f2f81352)). Literal tabs, blank lines
+  and list tightness survive in fenced and indented code, inline code, HTML and
+  TeX inside lists, quotes and notes, measured at physical tab stops
+  ([ee82aef3](https://github.com/Dicklesworthstone/franken_markdown/commit/ee82aef3), [624a6803](https://github.com/Dicklesworthstone/franken_markdown/commit/624a6803), [b078cd02](https://github.com/Dicklesworthstone/franken_markdown/commit/b078cd02), [71931f99](https://github.com/Dicklesworthstone/franken_markdown/commit/71931f99)). Hanging footnotes after a
+  hidden reference prefix keep their text ([39777227](https://github.com/Dicklesworthstone/franken_markdown/commit/39777227)), image alt text no
+  longer includes raw tags, and link labels keep literal brackets
+  ([4a011e06](https://github.com/Dicklesworthstone/franken_markdown/commit/4a011e06)).
 
-- Long URLs in PDF text break before dots and single slashes, so a line never
-  ends with a URL fragment that reads like the end of a sentence (#28).
+### Performance
 
-- `fmd verify --smart-punctuation` places its source carets on the straight
-  Markdown text the smartened finding came from.
+- When the exact page planner exhausts its search budget,
+  `--pdf-optimal-pagination` falls back to the local page filler (strategy
+  `greedy`) instead of starting a second document-wide search ([36a1b766](https://github.com/Dicklesworthstone/franken_markdown/commit/36a1b766)).
+- Raw HTML entity decoding looks at most 32 bytes ahead for a closing `;`, so
+  repeated unterminated `&` no longer rescan the rest of the document, and
+  leading blank inline nodes are compacted in one pass ([a59ba096](https://github.com/Dicklesworthstone/franken_markdown/commit/a59ba096)).
+- Book site search and the full-content index check their 32 MiB and entry
+  limits while extracting and serializing entries, counting JSON escapes,
+  instead of after building the whole index ([fa191f69](https://github.com/Dicklesworthstone/franken_markdown/commit/fa191f69)).
 
-- Semantic document comparisons highlight changed words within paragraphs and
-  headings, retaining unchanged prose and the original emphasis/link containers.
-  Word counts reflect the refined edits, with lossless whitespace, opaque code
-  and mathematics, and bounded fallback for oversized or unsupported inputs.
+### Maintenance
 
-- EPUB publication retains sanitized HTML table spans, row groups, captions
-  and rich cell content instead of projecting merged cells onto empty native
-  slots. Single-document and book exports share balanced XHTML preparation,
-  heading remapping and existing image/link resource handling.
-
-- Native and standalone browser reference definitions stop at actual paragraph
-  boundaries. Unfinished labels, destinations and titles can no longer consume
-  following code fences, headings, lists, quotes, HTML blocks or setext underlines
-  and expose example links or images. Escaped and indented multiline continuations
-  remain valid, with matching source/destination spans and container ownership.
-
-- Nested dollar-delimited math inside complete TeX groups stays inside its
-  containing formula across native and standalone interactive parsing. Inner
-  links, images, notes and table pipes retain mathematical ownership; enclosing
-  links and later prose keep their source ranges. Unmatched braces cannot make
-  prices consume later formulas, and repeated probes share bounded indexes.
-
-- GitHub-style heading fragments with repeated separators resolve to their
-  source headings across HTML, PDF, EPUB, SVG, books, offline workspaces and
-  language-server navigation. Exact IDs and note targets retain precedence;
-  heading identity survives HTML lowering and note reordering. Editor rename
-  stabilizes aliases without silently reassigning another heading's links.
-
-- Best-effort optimal PDF pagination can retain its measured-height planner
-  when a heading chain and an indivisible subject cannot fit together. Only
-  that impossible keep is relaxed; other hard constraints and figure dimensions
-  remain intact. Reports expose `relaxed_height` and the original infeasibility;
-  strict pagination keeps its existing refusal.
-
-- PDF optical punctuation uses a fraction of the final glyph's measured
-  advance instead of the full font em. Quoted prose retains glyph expansion
-  but does not protrude beyond its painted background; unboxed prose keeps
-  bounded optical margins in its actual styled or fallback font.
-
-- Dollar amounts no longer consume adjacent financial prose, emphasis, links,
-  or later inline formulas. Native and standalone interactive parsing agree
-  on currency-safe closing dollars while preserving numeric formulas, escaped
-  dollars, TeX groups, display mathematics and table cell boundaries.
-
-- Cyclic flowcharts preserve parallel branches and downstream dependencies
-  instead of placing every unresolved node on a separate layer. Bounded,
-  deterministic component analysis retains every feedback edge and leaves
-  acyclic longest-path layering unchanged.
-
-- PDF glyph fallbacks preserve the original Unicode text for selection, copying,
-  searching and verification. Missing subscript, superscript and phonetic glyphs
-  can still use the existing visual approximation, but their source characters
-  no longer become ordinary letters or digits in the document's text layer.
-
-- Preserve the first matching host image binding across HTML, saved interactive
-  workspaces, EPUB and book sites, including when its bytes are invalid. Later
-  duplicate bindings no longer silently replace a rejected image; ordinary safe
-  URL fallbacks and source data-image rejection remain intact.
+- Two merges of parallel work. The first joined the local protrusion
+  bookkeeping and `\operatorname` decoding with seven upstream commits and kept
+  the upstream glyph-bounded `word_protrusion` ([a133b36d](https://github.com/Dicklesworthstone/franken_markdown/commit/a133b36d)); the second joined
+  a formatting pass with the book report, preview link and table delimiter
+  fixes, without conflicts ([f5e20a77](https://github.com/Dicklesworthstone/franken_markdown/commit/f5e20a77)).
+- Formatting and strict Clippy fixes with no behavior change, including six
+  findings that only `--all-features` builds compile ([11204146](https://github.com/Dicklesworthstone/franken_markdown/commit/11204146), [54a7a02d](https://github.com/Dicklesworthstone/franken_markdown/commit/54a7a02d),
+  [2f98c9c5](https://github.com/Dicklesworthstone/franken_markdown/commit/2f98c9c5), [d8369ef6](https://github.com/Dicklesworthstone/franken_markdown/commit/d8369ef6), [d07d6ef1](https://github.com/Dicklesworthstone/franken_markdown/commit/d07d6ef1), [3e677d0f](https://github.com/Dicklesworthstone/franken_markdown/commit/3e677d0f)).
+- Tests match the shipped code again: scalar-fallback and destination tests
+  compile against the current APIs ([011ba7f3](https://github.com/Dicklesworthstone/franken_markdown/commit/011ba7f3), [3ac3e0b8](https://github.com/Dicklesworthstone/franken_markdown/commit/3ac3e0b8)), the
+  discretionary-break test holds runs without a chosen hyphen to the shared
+  0.5 pt tolerance (#27) ([db703cdf](https://github.com/Dicklesworthstone/franken_markdown/commit/db703cdf)), Flow, book and browser package fixtures
+  run their real production modules ([23ae3a92](https://github.com/Dicklesworthstone/franken_markdown/commit/23ae3a92), [52604fe2](https://github.com/Dicklesworthstone/franken_markdown/commit/52604fe2), [9cfc8e64](https://github.com/Dicklesworthstone/franken_markdown/commit/9cfc8e64)), and
+  the document-worker type test and guide cover editable palettes
+  ([7563f3be](https://github.com/Dicklesworthstone/franken_markdown/commit/7563f3be)). For the release gate, which ran every test with
+  `--all-features`, 19 tests written before a later intended change were
+  updated, each traced to that change: heading named anchors, the inline work
+  budget, CommonMark HTML blocks, SVG symbol clipping, the 64 KiB destination
+  limit, inline Flow images and comments, caption keep recovery, word-level
+  diffs, the PDF `/DisplayDocTitle` flag and the note-size math fallback. A
+  book verification test now asserts the contents layout the PDF has always
+  had ([c0ff002d](https://github.com/Dicklesworthstone/franken_markdown/commit/c0ff002d), [d574768c](https://github.com/Dicklesworthstone/franken_markdown/commit/d574768c)). The Linux-only hyphenation render-tree golden
+  now records the two line-breaking changes above ([f1debbc4](https://github.com/Dicklesworthstone/franken_markdown/commit/f1debbc4)).
 
 ## [0.9.0] - 2026-11-25
 
@@ -2150,7 +2448,8 @@ API and some default output, so it is a minor-version bump.
   - WASM compilation target with byte-for-byte output parity.
   - CommonMark 0.31.2 conformance test harness and verification test suite.
 
-[Unreleased]: https://github.com/Dicklesworthstone/franken_markdown/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Dicklesworthstone/franken_markdown/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Dicklesworthstone/franken_markdown/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Dicklesworthstone/franken_markdown/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/Dicklesworthstone/franken_markdown/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Dicklesworthstone/franken_markdown/compare/v0.7.0...v0.8.0

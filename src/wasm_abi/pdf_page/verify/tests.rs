@@ -250,9 +250,11 @@ fn bounded_parser_findings_keep_source_byte_offsets_and_recompute_the_digest() {
 #[test]
 fn strict_pagination_and_running_admission_keep_native_failures() {
     let source = "A  \nB  \nC";
-    let mut options = WasmRenderOptions::default();
-    options.base_font_size = Some(24.0);
-    options.strict_pagination = true;
+    let mut options = WasmRenderOptions {
+        base_font_size: Some(24.0),
+        strict_pagination: true,
+        ..WasmRenderOptions::default()
+    };
     options.theme.page.margins.top_pt = 360.0;
     options.theme.page.margins.bottom_pt = 360.0;
     let actual = verify_source(source, &options).unwrap_err();

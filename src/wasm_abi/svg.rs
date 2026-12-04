@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn embedded_image_destinations_share_the_aggregate_utf8_budget() {
         let exact = "é".repeat(32 * 1024);
-        assert!(admit_assets(0, &[exact.clone()], 1, &[1], &[0; 5], &[]).is_ok());
+        assert!(admit_assets(0, std::slice::from_ref(&exact), 1, &[1], &[0; 5], &[]).is_ok());
         assert!(admit_assets(0, &[format!("{exact}x")], 1, &[1], &[0; 5], &[]).is_err());
         assert!(admit_assets(0, &[exact, "b".into()], 2, &[1, 1], &[0; 5], &[]).is_err());
     }

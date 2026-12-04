@@ -510,7 +510,7 @@ mod tests {
         // Source-carried images can have a longer destination than a file path.
         // The existing total destination budget still bounds the entire pack.
         let exact = "é".repeat(32 * 1024);
-        assert!(admit_assets(0, 0, &[exact.clone()], b"a", &[1], &[]).is_ok());
+        assert!(admit_assets(0, 0, std::slice::from_ref(&exact), b"a", &[1], &[]).is_ok());
         assert!(admit_assets(0, 0, &[format!("{exact}x")], b"a", &[1], &[]).is_err());
         assert!(admit_assets(0, 0, &[exact, "b".into()], b"ab", &[1, 1], &[]).is_err());
     }

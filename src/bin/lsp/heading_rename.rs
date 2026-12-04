@@ -104,6 +104,8 @@ enum HeadingOrigin<'a> {
 }
 
 type SelectedHeading = (Heading, Document, DocumentLinkAnalysis);
+/// The linked document's URI, its selected heading and the fragment range.
+type LinkedHeading<'a> = (&'a str, SelectedHeading, Range<usize>);
 
 fn select_heading(
     parser: Parser,
@@ -502,7 +504,7 @@ fn linked_heading<'a>(
     source: &str,
     offset: usize,
     documents: &'a BTreeMap<String, Buffer>,
-) -> Result<Option<(&'a str, SelectedHeading, Range<usize>)>, Failure> {
+) -> Result<Option<LinkedHeading<'a>>, Failure> {
     let tokens = parser.destinations(source);
     if tokens.len() > MAX_TOKENS {
         return Err((

@@ -44,7 +44,7 @@ fn options() -> WasmRenderOptions {
 #[test]
 fn embedded_image_destinations_share_the_aggregate_utf8_budget() {
     let exact = "é".repeat(32 * 1024);
-    assert!(admit_inputs("", &[exact.clone()], b"a", &[1], [&[]; 5]).is_ok());
+    assert!(admit_inputs("", std::slice::from_ref(&exact), b"a", &[1], [&[]; 5]).is_ok());
     assert!(admit_inputs("", &[format!("{exact}x")], b"a", &[1], [&[]; 5]).is_err());
     assert!(admit_inputs("", &[exact, "b".into()], b"ab", &[1, 1], [&[]; 5]).is_err());
 }
@@ -230,7 +230,7 @@ fn raw_abi_resource_admission_refuses_ambiguous_or_broken_packs() {
         (vec!["a".into()], vec![], vec![33 * 1024 * 1024]),
         (vec!["a".into(), "a".into()], vec![7, 8], vec![1, 1]),
         (vec![" ".into()], vec![7], vec![1]),
-        (vec!["x".repeat(8193)], vec![7], vec![1]),
+        (vec!["x".repeat(64 * 1024 + 1)], vec![7], vec![1]),
         (vec!["x".into(); 4097], vec![], vec![1; 4097]),
     ] {
         assert!(admit_inputs("x", &destinations, &bytes, &lengths, empty).is_err());

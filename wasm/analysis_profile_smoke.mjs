@@ -76,7 +76,8 @@ if (!isMainThread) {
   try {
     const searchable = "# fn-a\n\n```rust\ncodeneedle();\n```\n\n"
       + "| Col |\n| --- |\n| tableneedle |\n\nTerm\n: definitionneedle\n\n"
-      + "$$mathneedle^2$$\n\n<div><p>htmlneedle</p><script>hiddenneedle</script></div>\n\n"
+      // The comment is inert; the safe renderer shows <script> as literal text.
+      + "$$mathneedle^2$$\n\n<div><p>htmlneedle</p><!-- hiddenneedle --></div>\n\n"
       + "Body[^a].\n\n[^a]: noteneedle.\n\n[^unused]: unusedneedle.\n";
     for (const profile of [undefined, "gfm-plus"]) {
       const options = { fullContent: true, ...(profile === undefined ? {} : { profile }) };

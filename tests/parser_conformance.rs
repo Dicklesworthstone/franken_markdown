@@ -902,7 +902,9 @@ fn atx_closing_hashes_must_be_space_separated() {
     let out = html("# title#\n\n# title ###\n\n# ###\n");
 
     assert!(out.contains("<h1 id=\"title\">title#</h1>"));
-    assert!(out.contains("<h1 id=\"title-2\">title</h1>"));
+    assert!(
+        out.contains("<h1 id=\"title-2\"><a name=\"title-1\" aria-hidden=\"true\"></a>title</h1>")
+    );
     assert!(out.contains("<h1 id=\"section\"></h1>"));
 }
 

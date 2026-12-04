@@ -407,11 +407,6 @@ mod tests {
         hyphen[0].hyphenated = true;
         hyphen[1].hyphenated = true;
         cases.push(hyphen);
-        let mut caption = fixture();
-        caption[0].flow.kind = FlowKind::Paragraph;
-        caption.remove(1);
-        caption[1].size = 90.0;
-        cases.push(caption);
         let mut code = fixture();
         code[2].flow.kind = FlowKind::Code;
         code[2].size = 60.0;
@@ -420,14 +415,28 @@ mod tests {
         continuation.flow.index = 1;
         code.insert(3, continuation);
         cases.push(code);
-        for lines in cases {
-            assert!(
-                boundaries(&lines, page, LayoutUnit::ZERO, |_| 0.0)
-                    .unwrap()
-                    .is_empty()
+        for (case, lines) in cases.iter().enumerate() {
+            assert_eq!(
+                boundaries(lines, page, LayoutUnit::ZERO, |_| 0.0),
+                Some(Vec::new()),
+                "case {case}"
             );
-            assert!(plan(&lines, page, LayoutUnit::ZERO, |_| 0.0).is_none());
+            assert!(
+                plan(lines, page, LayoutUnit::ZERO, |_| 0.0).is_none(),
+                "case {case}"
+            );
         }
+        // A short introduction such as a caption that cannot share a page
+        // with its subject is recovered like a heading since 15825d19.
+        let mut caption = fixture();
+        caption[0].flow.kind = FlowKind::Paragraph;
+        caption.remove(1);
+        caption[1].size = 90.0;
+        assert_eq!(
+            boundaries(&caption, page, LayoutUnit::ZERO, |_| 0.0),
+            Some(vec![0])
+        );
+        assert!(plan(&caption, page, LayoutUnit::ZERO, |_| 0.0).is_some());
     }
 
     #[test]

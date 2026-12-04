@@ -14,7 +14,9 @@ fn full_binding_exposes_reader_content_omitted_by_legacy_search() {
         "| Col |\n| --- |\n| tableneedle |\n\n",
         "Term\n: definitionneedle\n\n",
         "$$mathneedle^2$$\n\n",
-        "<div><p>htmlneedle</p><script>hiddenneedle</script></div>\n\n",
+        // A comment is the inert part: the safe renderer shows an unsupported
+        // element such as <script> as literal text, which search then indexes.
+        "<div><p>htmlneedle</p><!-- hiddenneedle --></div>\n\n",
         "Body[^a].\n\n[^a]: noteneedle.\n\n[^unused]: unusedneedle.\n",
     );
     let legacy = search_index(source);

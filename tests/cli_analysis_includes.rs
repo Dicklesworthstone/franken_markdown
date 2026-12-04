@@ -184,8 +184,15 @@ fn diff_sees_changed_bodies_behind_identical_directives_in_separate_revision_roo
     let html = String::from_utf8(dir.bytes("review.html")).unwrap();
     assert!(!html.contains("{{#include"), "{html}");
     assert!(html.contains("Chapter"));
-    assert!(html.contains("old conclusion"));
-    assert!(html.contains("new conclusion"));
+    // Prose changes are marked word by word since 5c6ed04e.
+    assert!(
+        html.contains(r#"<del class="diff-inline">old</del> conclusion"#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<ins class="diff-inline">new</ins> conclusion"#),
+        "{html}"
+    );
     assert_eq!(dir.bytes("before/main.md"), source.as_bytes());
     assert_eq!(dir.bytes("after/main.md"), source.as_bytes());
     assert_eq!(dir.bytes("before/parts/body.md"), old_body.as_bytes());

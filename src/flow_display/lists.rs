@@ -85,8 +85,10 @@ mod tests {
 
     #[test]
     fn code_first_items_tables_images_and_empty_items_keep_their_owner() {
+        // The image is a paragraph of its own: an image sharing a line with
+        // text is laid out inline since b30c4c00 and is not an asset block.
         let engine = project(
-            "-\n\n- ```\n  code\n  ```\n\n- ![pic](x.png) tail\n\n  | A |\n  | --- |\n  | B |\n",
+            "-\n\n- ```\n  code\n  ```\n\n- ![pic](x.png)\n\n  tail\n\n  | A |\n  | --- |\n  | B |\n",
             2,
         );
         let mut previous = None;

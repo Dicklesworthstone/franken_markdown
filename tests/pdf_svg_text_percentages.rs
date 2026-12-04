@@ -52,9 +52,12 @@ fn per_character_and_nested_tspan_positions_match_explicit_pdf() {
 
 #[test]
 fn reused_labels_get_each_symbol_instance_viewport() {
+    // Symbol instances clip to their viewport since 004abe06. Visible overflow
+    // keeps this byte-for-byte comparison about placement against the
+    // equivalent unclipped text, as in pdf_svg_percentage_geometry.rs.
     equivalent(
         r##"<svg width="400" height="200">
-            <defs><symbol id="label"><text x="50%" y="50%">Instance</text></symbol></defs>
+            <defs><symbol id="label" overflow="visible"><text x="50%" y="50%">Instance</text></symbol></defs>
             <use href="#label" width="100" height="40"/>
             <use href="#label" x="150" width="200" height="80"/>
         </svg>"##,

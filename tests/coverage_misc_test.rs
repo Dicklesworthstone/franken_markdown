@@ -63,7 +63,12 @@ fn duplicate_heading_ids_get_deterministic_numeric_suffixes() {
         .expect("render succeeds");
     assert!(html.contains("<h1 id=\"a\">A</h1>"), "{html}");
     assert!(html.contains("<h1 id=\"a-2\">A-2</h1>"), "{html}");
-    assert!(html.contains("<h1 id=\"a-3\">A</h1>"), "{html}");
+    // GitHub names the second "A" a-1, published as a named anchor; the
+    // third's GitHub name, a-2, is already the explicit heading's id.
+    assert!(
+        html.contains("<h1 id=\"a-3\"><a name=\"a-1\" aria-hidden=\"true\"></a>A</h1>"),
+        "{html}"
+    );
     assert!(html.contains("<h1 id=\"a-4\">A</h1>"), "{html}");
 }
 

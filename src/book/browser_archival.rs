@@ -420,7 +420,9 @@ mod tests {
             let fields: Vec<_> = tail.split_once(']').unwrap().0.split_whitespace().collect();
             assert_eq!(fields.len() % 3, 0);
             fields
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .map(|reference| {
                     assert_eq!(&reference[1..], &["0", "R"]);
                     reference[0].parse().unwrap()
@@ -532,7 +534,10 @@ mod tests {
             assert_eq!(target.page, Some(page));
             assert!((target.y.unwrap() - y).abs() <= 0.011);
         }
-        assert!(authored[0].0 > 1, "contents occupies a physical page");
+        // The generated contents shares the first physical page with chapter
+        // one, as `fmd book --toc` has always laid it out; chapter two starts
+        // a new page.
+        assert_eq!(authored[0].0, 1, "chapter one follows the contents");
         assert_eq!(authored[0], authored[3]);
         assert_eq!(authored[1], authored[2]);
         assert!(

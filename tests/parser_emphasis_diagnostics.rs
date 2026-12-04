@@ -213,7 +213,9 @@ fn later_tokenization_exhaustion_supersedes_a_nonfatal_emphasis_limit() {
     let source = format!(
         "[{}](/discard) {}end",
         depth_limited(),
-        "$value ".repeat(10_000)
+        // Unmatched display math still exhausts the work budget; single-dollar
+        // currency stops at the next dollar since a319b64a.
+        "$$value ".repeat(10_000)
     );
     let parsed = checked(&source);
     assert_eq!(parsed.diagnostics.len(), 1);

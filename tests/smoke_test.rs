@@ -154,7 +154,11 @@ fn heading_ids_are_unique_non_empty_and_collision_safe() {
     let html = render("# Alpha\n\n# Alpha\n\n# Alpha 2\n\n# Alpha\n\n# !!!\n\n# ???");
 
     assert!(html.contains("<h1 id=\"alpha\">Alpha</h1>"));
-    assert!(html.contains("<h1 id=\"alpha-2\">Alpha</h1>"));
+    // The second "Alpha" also carries GitHub's name for it, alpha-1, as a
+    // named anchor; the third gets none because alpha-2 is already an id.
+    assert!(
+        html.contains("<h1 id=\"alpha-2\"><a name=\"alpha-1\" aria-hidden=\"true\"></a>Alpha</h1>")
+    );
     assert!(html.contains("<h1 id=\"alpha-2-2\">Alpha 2</h1>"));
     assert!(html.contains("<h1 id=\"alpha-3\">Alpha</h1>"));
     assert!(html.contains("<h1 id=\"section\">!!!</h1>"));

@@ -166,7 +166,10 @@ fn ascii_blank_lines_still_reject_multiline_titles_and_empty_labels() {
 
 #[test]
 fn preserved_title_content_never_becomes_markup_or_an_editable_destination() {
-    let source = "[ref]: /safe \"first\n\u{a0}\n<script>[hidden](/hidden)</script>&quot; onmouseover=&quot;x\"\n\n[label][ref]\n";
+    // An unescaped `<script>` line starts an HTML block, which ends the
+    // paragraph and so the unfinished title (c9854471, as in CommonMark); the
+    // escaped line stays title text.
+    let source = "[ref]: /safe \"first\n\u{a0}\n\\<script>[hidden](/hidden)</script>&quot; onmouseover=&quot;x\"\n\n[label][ref]\n";
     let document = parse_markdown(source);
     let html = franken_markdown::html::render_fragment(&document.blocks, &HtmlOptions::default());
     assert!(html.contains("href=\"/safe\""), "{html}");
@@ -177,4 +180,15 @@ fn preserved_title_content_never_becomes_markup_or_an_editable_destination() {
     let destinations = destination_spans(source);
     assert_eq!(destinations.len(), 1);
     assert_eq!(&source[destinations[0].range.clone()], "/safe");
+
+    let interrupted = source.replace("\\<script>", "<script>");
+    let html = franken_markdown::html::render_fragment(
+        &parse_markdown(&interrupted).blocks,
+        &HtmlOptions::default(),
+    );
+    assert!(html.contains("[ref]: /safe"), "{html}");
+    for leaked in ["href=\"/safe\"", "href=\"/hidden\"", "<script>"] {
+        assert!(!html.contains(leaked), "{leaked}: {html}");
+    }
+    assert!(destination_spans(&interrupted).is_empty());
 }

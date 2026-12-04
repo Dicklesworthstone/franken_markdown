@@ -87,22 +87,26 @@ fn page_break_comments_follow_the_selected_profile_without_invented_source_spans
         let state = create(source, profile);
         let engine = state.session.engine();
         let marker = engine.blocks().get(1).unwrap();
+        let span = engine
+            .source_span_for_block(1)
+            .unwrap()
+            .slice(source)
+            .unwrap()
+            .trim();
         if profile == Some(Profile::CommonMarkGfm) {
+            // Flow lowers HTML like the other renderers since b30c4c00, so a
+            // CommonMark comment stays invisible (docs/FLOW_SAFE_HTML.md) and
+            // the next block keeps its own source.
             assert!(
-                matches!(marker, DisplayBlock::Paragraph { text } if text.trim() == "<!-- pagebreak -->")
+                matches!(marker, DisplayBlock::Paragraph { text } if text.trim() == "after"),
+                "{marker:?}"
             );
+            assert_eq!(engine.blocks().len(), 2);
+            assert_eq!(span, "after");
         } else {
             assert_eq!(marker, &DisplayBlock::Rule);
+            assert_eq!(span, "<!-- pagebreak -->");
         }
-        assert_eq!(
-            engine
-                .source_span_for_block(1)
-                .unwrap()
-                .slice(source)
-                .unwrap()
-                .trim(),
-            "<!-- pagebreak -->"
-        );
     }
 }
 

@@ -1484,10 +1484,12 @@ mod tests {
 
     #[test]
     fn source_line_offsets_count_empty_lines_unicode_and_crlf() {
-        let source = "é\r\n\r\né\r\n![image](x.png)\r\n";
+        // A blank line keeps the image a figure of its own; next to text it
+        // is laid out inline since b30c4c00.
+        let source = "é\r\n\r\né\r\n\r\n![image](x.png)\r\n";
         let mut engine = ResumableFlowDisplay::new(source, 1);
         let starts: Vec<_> = engine.lines.iter().map(|line| line.start_offset).collect();
-        assert_eq!(starts, vec![0, 4, 6, 10]);
+        assert_eq!(starts, vec![0, 4, 6, 10, 12]);
         engine.process_all().unwrap();
         let index = engine
             .blocks()
@@ -1495,14 +1497,16 @@ mod tests {
             .position(|block| matches!(block, DisplayBlock::UnresolvedAsset(_)))
             .unwrap();
         let span = engine.source_span_for_block(index).unwrap();
-        assert!(span.contains(10));
+        assert!(span.contains(12));
         assert_eq!(engine.unresolved_assets()[0].source_offset, span.start);
         assert!(span.slice(source).unwrap().contains("![image](x.png)"));
     }
 
     #[test]
     fn resolved_image_dimensions_reflow_following_content() {
-        let mut engine = ResumableFlowDisplay::new("![image](x.png)\nafter", 8);
+        // A blank line keeps the image a figure of its own; next to text it
+        // is laid out inline since b30c4c00.
+        let mut engine = ResumableFlowDisplay::new("![image](x.png)\n\nafter", 8);
         engine.process_all().unwrap();
         let id = engine.unresolved_assets()[0].id;
         let before = engine.to_display_list();

@@ -176,7 +176,9 @@ fn ordinary_destination_tracking_keeps_its_existing_contract() {
 
 #[test]
 fn exhausted_inline_work_revokes_accepted_reference_labels_and_recovers_per_paragraph() {
-    let hostile = format!("[discard][ref] {}end", "$value ".repeat(4096));
+    // Unmatched display math still exhausts the work budget; single-dollar
+    // currency stops at the next dollar since a319b64a.
+    let hostile = format!("[discard][ref] {}end", "$$value ".repeat(4096));
     let source = format!("[ref]: /target\n\n{hostile}\n\n[good][ref]\n\n{hostile}\n\n[good][ref]");
     let spans = reference_label_spans(&source);
     assert_eq!(spans.len(), 3, "fallback text has no accepted references");

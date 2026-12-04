@@ -34,11 +34,17 @@ fn unescaped_pipes_split_gfm_cells_before_inline_parsing() {
         if profile == Some(Profile::CommonMarkGfm) {
             assert_eq!(
                 table.rows[0],
-                [vec![Inline::Text("`A".into())], vec![Inline::Text("B`".into())]]
+                [
+                    vec![Inline::Text("`A".into())],
+                    vec![Inline::Text("B`".into())]
+                ]
             );
             assert_eq!(
                 table.rows[1],
-                [vec![Inline::Text("$P(A".into())], vec![Inline::Text("B)$".into())]]
+                [
+                    vec![Inline::Text("$P(A".into())],
+                    vec![Inline::Text("B)$".into())]
+                ]
             );
             assert_eq!(urls, ["/ok"]);
         } else {
@@ -83,5 +89,8 @@ fn clickable_destinations_keep_escaped_pipes_in_the_source_range() {
     let targets: Vec<_> = document_link_targets_with_profile(source, Some(Profile::CommonMarkGfm))
         .map(|(range, destination)| (&source[range], destination))
         .collect();
-    assert_eq!(targets, [(r"/résumé\|draft", String::from("/résumé|draft"))]);
+    assert_eq!(
+        targets,
+        [(r"/résumé\|draft", String::from("/résumé|draft"))]
+    );
 }

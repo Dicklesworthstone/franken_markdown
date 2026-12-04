@@ -540,7 +540,9 @@ fn cmyk_and_ycck_reassemble_source_profiles_and_share_their_pdf_color_space() {
             calibrated_image(&pdf, &ycck, 1, CMYK_ICC)
         );
         assert_eq!(
-            pdf.windows(16).filter(|part| *part == b"<< /N 4 /Length ").count(),
+            pdf.windows(16)
+                .filter(|part| *part == b"<< /N 4 /Length ")
+                .count(),
             1
         );
     }
@@ -571,24 +573,24 @@ fn invalid_or_unusable_icc_metadata_preserves_ordinary_color_and_archival_refusa
     let offset = u32::from_be_bytes(CMYK_ICC[172..176].try_into().unwrap());
     let lut_offset = usize::try_from(offset).unwrap();
     for (offset, value) in [
-        (3, 0),              // mismatching declared profile size
-        (8, 5),              // unsupported ICC version
-        (12, b'l'),          // unusable device class
-        (16, b'R'),          // mismatched source channels
-        (20, b'C'),          // device space instead of a PCS
-        (27, 13),            // invalid creation month
-        (39, 0),             // invalid header signature
-        (46, 1),             // reserved profile flag
-        (62, 1),             // reserved device-attribute bit
-        (84, 1),             // v2 reserves the v4 profile-ID location
-        (155, 8),            // textType header with no text or terminator
-        (192, 0xff),         // profile description is seven-bit ASCII
-        (284, 0xff),         // copyright payload is seven-bit ASCII
-        (168, b'B'),         // missing source transform
-        (175, 255),          // unaligned tag offset
-        (179, 255),          // tag extends beyond end of file
-        (lut_offset + 13, 3), // nonidentity matrix for CMYK input
-        (lut_offset + 8, 3), // RGB table in a CMYK profile
+        (3, 0),                 // mismatching declared profile size
+        (8, 5),                 // unsupported ICC version
+        (12, b'l'),             // unusable device class
+        (16, b'R'),             // mismatched source channels
+        (20, b'C'),             // device space instead of a PCS
+        (27, 13),               // invalid creation month
+        (39, 0),                // invalid header signature
+        (46, 1),                // reserved profile flag
+        (62, 1),                // reserved device-attribute bit
+        (84, 1),                // v2 reserves the v4 profile-ID location
+        (155, 8),               // textType header with no text or terminator
+        (192, 0xff),            // profile description is seven-bit ASCII
+        (284, 0xff),            // copyright payload is seven-bit ASCII
+        (168, b'B'),            // missing source transform
+        (175, 255),             // unaligned tag offset
+        (179, 255),             // tag extends beyond end of file
+        (lut_offset + 13, 3),   // nonidentity matrix for CMYK input
+        (lut_offset + 8, 3),    // RGB table in a CMYK profile
         (lut_offset + 10, 255), // truncated four-dimensional table
     ] {
         let mut broken = CMYK_ICC.to_vec();
@@ -631,9 +633,16 @@ fn output_device_profiles_can_share_forward_and_reverse_lut8_tables_by_intent() 
     }
 
     let tags = [
-        (*b"desc", 0), (*b"cprt", 1), (*b"wtpt", 2),
-        (*b"A2B0", 3), (*b"A2B1", 3), (*b"A2B2", 3),
-        (*b"B2A0", 4), (*b"B2A1", 4), (*b"B2A2", 4), (*b"gamt", 5),
+        (*b"desc", 0),
+        (*b"cprt", 1),
+        (*b"wtpt", 2),
+        (*b"A2B0", 3),
+        (*b"A2B1", 3),
+        (*b"A2B2", 3),
+        (*b"B2A0", 4),
+        (*b"B2A1", 4),
+        (*b"B2A2", 4),
+        (*b"gamt", 5),
     ];
     let mut profile = CMYK_ICC[..128].to_vec();
     profile[12..16].copy_from_slice(b"prtr");
@@ -641,8 +650,12 @@ fn output_device_profiles_can_share_forward_and_reverse_lut8_tables_by_intent() 
     profile.resize(132 + 12 * tags.len(), 0);
     let mut extents = Vec::new();
     for payload in [
-        CMYK_ICC[180..275].to_vec(), CMYK_ICC[276..288].to_vec(), CMYK_ICC[288..308].to_vec(),
-        lut8(4, 3), lut8(3, 4), lut8(3, 1),
+        CMYK_ICC[180..275].to_vec(),
+        CMYK_ICC[276..288].to_vec(),
+        CMYK_ICC[288..308].to_vec(),
+        lut8(4, 3),
+        lut8(3, 4),
+        lut8(3, 1),
     ] {
         extents.push((profile.len(), payload.len()));
         profile.extend(payload);
@@ -671,7 +684,8 @@ fn output_device_profiles_can_share_forward_and_reverse_lut8_tables_by_intent() 
 
         altered[20..24].copy_from_slice(b"XYZ ");
         let jpeg = tagged_jpeg(&fixtures()[0].2, &[(1, 1, &altered)]);
-        let pdf = render_pdf_pdfa(source, &options(jpeg.clone()), PdfASettings::a2b_strict()).unwrap();
+        let pdf =
+            render_pdf_pdfa(source, &options(jpeg.clone()), PdfASettings::a2b_strict()).unwrap();
         calibrated_image(&pdf, &jpeg, 0, &altered);
     }
 

@@ -4,9 +4,13 @@
 //! straight double and single quotes become curly quotes, an apostrophe
 //! inside or after a word becomes `’`, `--` becomes an en dash, `---` an em
 //! dash and `...` an ellipsis. It never touches code spans, code blocks,
-//! math, raw HTML, link destinations, link titles or image alt text, and it
-//! leaves URLs and email addresses written in the text (autolinks included)
-//! exactly as typed.
+//! math, raw HTML text, link titles or image alt text, and it leaves URLs
+//! and email addresses written in the text (autolinks included) exactly as
+//! typed. External, image and unresolved destinations stay byte-exact. A
+//! resolved local fragment is remapped only when necessary to keep addressing
+//! the same source heading, footnote or citation after its generated identifier
+//! changes. This includes supported raw HTML `href` attributes; other markup
+//! stays unchanged.
 //!
 //! Every renderer reads the same transformed document, so HTML, PDF, EPUB
 //! and SVG agree. Quote direction is decided over each paragraph, heading,
@@ -16,11 +20,11 @@
 //! (so `` `Vec`'s `` takes an apostrophe); line breaks, including a raw
 //! `<br>`, count as spaces.
 //!
-//! A heading whose text contains `--` or `---` gets a different id, because
-//! a slug keeps `-` as a word separator but drops `–` and `—`. Links inside
-//! the document that reached such a heading, by its id or by a GitHub-style
-//! spelling of its source text, are pointed at the new id, so they keep
-//! working; links from outside the document see the new id.
+//! Transforming `--` or `---` in a heading can change its id, because a
+//! slug keeps `-` as a word separator but drops `–` and `—`. Links inside
+//! the document keep addressing their original targets, including when a
+//! changed heading renumbers another heading or a reserved note identifier;
+//! links from outside the document see the new ids.
 //!
 //! Limits: the transform runs after parsing, so a backslash escape (`\"`,
 //! `\-\-`, `\.\.\.`) or a character reference (`&quot;`) cannot keep a
@@ -30,71 +34,128 @@
 //! `'til`, `'em`, `'n'` and `'cause`; any other quote at the start of a word
 //! opens.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Block, DefinitionItem, Document, Inline};
 
 /// Apply typographic punctuation to every prose run of `doc`; see the module
 /// documentation for exactly what changes. Idempotent.
 pub fn smarten_punctuation(doc: &mut Document) {
-    let before = crate::html::heading_identifiers(doc);
+    // Ordinary prose needs no anchor inventory. Only transformed heading text
+    // can change heading IDs, collision suffixes or reserved note identifiers.
+    let original = headings_need_work(&doc.blocks).then(|| crate::html::heading_identifiers(doc));
     smarten_blocks(&mut doc.blocks);
-    retarget_heading_links(doc, &before);
+    if let Some(original) = original {
+        preserve_local_navigation(doc, original);
+    }
 }
 
-/// Point same-document links at the ids their headings have after the
-/// transform. A link that resolved to a heading before (through its id or a
-/// GitHub-style alias) keeps resolving to that heading; other links are left
-/// exactly as written.
-fn retarget_heading_links(doc: &mut Document, before: &crate::html::HeadingIdentifiers) {
-    let after = crate::html::heading_identifiers(doc);
-    if before.headings.len() != after.headings.len()
-        || (before.headings == after.headings && before.aliases == after.aliases)
-    {
-        return;
+fn headings_need_work(blocks: &[Block]) -> bool {
+    fn inlines_need_work(inlines: &[Inline]) -> bool {
+        inlines.iter().any(|inline| match inline {
+            Inline::Text(text) => needs_work(text),
+            Inline::Emphasis(children)
+            | Inline::Strong(children)
+            | Inline::Strikethrough(children)
+            | Inline::Link {
+                content: children, ..
+            } => inlines_need_work(children),
+            _ => false,
+        })
     }
-    let mut moved: BTreeMap<String, String> = BTreeMap::new();
-    let mut ordinal = BTreeMap::new();
-    for (index, (old, new)) in before.headings.iter().zip(&after.headings).enumerate() {
-        if let Some(old) = old {
-            ordinal.insert(old.as_str(), index);
-            if let Some(new) = new
-                && old != new
-            {
-                moved.insert(old.clone(), new.clone());
-            }
+
+    blocks.iter().any(|block| match block {
+        Block::Heading { inlines, .. } => inlines_need_work(inlines),
+        Block::BlockQuote(children)
+        | Block::FootnoteDefinition {
+            blocks: children, ..
+        } => headings_need_work(children),
+        Block::List(list) => list
+            .items
+            .iter()
+            .any(|item| headings_need_work(&item.blocks)),
+        _ => false,
+    })
+}
+
+/// Bind navigation before any transformed title can claim another heading's
+/// old spelling. Source-order slots include omitted note headings; matching
+/// visible text or zipping publication order would lose that ownership.
+fn preserve_local_navigation(doc: &mut Document, original: crate::html::HeadingIdentifiers) {
+    let current = crate::html::heading_identifiers(doc);
+    let mut targets: BTreeMap<&str, &str> = original
+        .headings
+        .iter()
+        .zip(&current.headings)
+        .filter_map(|(old, new)| Some((old.as_deref()?, new.as_deref()?)))
+        .collect();
+    let current_notes: BTreeMap<_, _> = current
+        .footnotes
+        .iter()
+        .map(|note| (note.source_id.as_str(), note))
+        .collect();
+    for old in &original.footnotes {
+        if let Some(new) = current_notes.get(old.source_id.as_str()) {
+            targets.insert(&old.body, &new.body);
+            targets.insert(&old.reference, &new.reference);
         }
     }
-    for (alias, canonical) in before.aliases.entries() {
-        let Some(Some(new)) = ordinal
-            .get(canonical)
-            .and_then(|&index| after.headings.get(index))
-        else {
-            continue;
-        };
-        if alias != new.as_str() && after.aliases.resolve_alias(alias) != Some(new.as_str()) {
-            moved.insert(alias.to_owned(), new.clone());
-        }
-    }
-    if moved.is_empty() {
-        return;
-    }
+    let current_exact: BTreeSet<_> = current
+        .headings
+        .iter()
+        .flatten()
+        .chain(&current.other_anchors)
+        .map(String::as_str)
+        .collect();
+
     crate::safe_html::visit_destinations(&mut doc.blocks, &mut |destination, kind| {
-        if kind != crate::safe_html::UrlKind::Link {
+        if kind != crate::safe_html::UrlKind::Link || !destination.starts_with(['#', '?']) {
             return;
         }
         let Some((prefix, fragment)) = destination.split_once('#') else {
             return;
         };
-        if !(prefix.is_empty() || prefix.starts_with('?')) {
+        let Some(decoded) = crate::anchors::decode_fragment(fragment) else {
+            return;
+        };
+        let target = targets.get(decoded.as_str()).copied().or_else(|| {
+            original
+                .aliases
+                .resolve_alias(&decoded)
+                .and_then(|id| targets.get(id).copied())
+        });
+        let Some(target) = target else {
+            return;
+        };
+        let still_resolves = current_exact
+            .get(decoded.as_str())
+            .copied()
+            .or_else(|| current.aliases.resolve_alias(&decoded));
+        if still_resolves == Some(target) {
+            // Preserve the author's query and encoded spelling whenever it
+            // still reaches the original source-owned target.
             return;
         }
-        if let Some(new) =
-            crate::anchors::decode_fragment(fragment).and_then(|decoded| moved.get(&decoded))
-        {
-            *destination = format!("{prefix}#{new}");
-        }
+        let mut rebound = format!("{prefix}#");
+        push_fragment_identifier(target, &mut rebound);
+        *destination = rebound;
     });
+}
+
+/// A generated identifier is literal text, not an already escaped URL. A
+/// percent sign in a source note ID must therefore be encoded, not decoded a
+/// second time; unreserved bytes also exclude URL/HTML delimiters.
+fn push_fragment_identifier(id: &str, out: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+    }
 }
 
 fn smarten_blocks(blocks: &mut [Block]) {

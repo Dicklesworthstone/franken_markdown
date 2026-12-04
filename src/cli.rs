@@ -524,11 +524,12 @@ struct RenderStyleArgs {
     /// =false to override config.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     pdf_ragged_right: Option<bool>,
-    /// Typographic punctuation in every output format: curly quotes and
+    /// Typographic punctuation in static output formats: curly quotes and
     /// apostrophes, `--` as an en dash, `---` as an em dash and `...` as an
-    /// ellipsis. Code, math, raw HTML, URLs and link destinations are
-    /// unchanged; backslash escapes do not keep a straight mark. Not with
-    /// interactive HTML. Use =false to override config.
+    /// ellipsis. Code, math, raw HTML prose, external URLs and image destinations
+    /// are unchanged; resolved local fragments retain their original targets.
+    /// Backslash escapes do not keep a straight mark. Unavailable with interactive
+    /// HTML because edits cannot retain the transform. Use =false to override config.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     smart_punctuation: Option<bool>,
     /// Multi-objective (Pareto) line breaking (Holkner): track bounded fronts
@@ -1052,6 +1053,17 @@ fn run_watch(args: WatchArgs, global_json: bool, no_config: bool) -> ExitCode {
         Ok(config) => config,
         Err(e) => return fail_json(66, "config_error", &format!("reading config: {e}"), json),
     };
+    if let Err(code) = validate_interactive_smart_punctuation(
+        args.style
+            .smart_punctuation
+            .or(config.render.smart_punctuation)
+            .unwrap_or(false),
+        args.to,
+        false,
+        json,
+    ) {
+        return code;
+    }
     let profile = profile.or(config.render.profile);
     let mut page_theme = config.to_theme_with_appearance(args.style.appearance);
     if let Err(code) = apply_pdf_page_style(&args.style, args.to, &config, &mut page_theme, json) {
@@ -1787,6 +1799,23 @@ fn run_render(args: RenderArgs, global_json: bool, no_config: bool) -> ExitCode 
     run_render_with_preview(args, global_json, no_config, None)
 }
 
+fn validate_interactive_smart_punctuation(
+    smart_punctuation: bool,
+    target: Target,
+    interactive_html: bool,
+    json: bool,
+) -> Result<(), ExitCode> {
+    if smart_punctuation && (interactive_html || matches!(target, Target::InteractiveHtml)) {
+        return Err(fail_json(
+            64,
+            "unsupported_target_option",
+            "smart punctuation cannot be retained after editing saved interactive HTML; use --to html without --interactive-html for a static document, or pass --smart-punctuation=false for an editable workspace, overriding config",
+            json,
+        ));
+    }
+    Ok(())
+}
+
 fn run_render_with_preview(
     mut args: RenderArgs,
     global_json: bool,
@@ -1824,6 +1853,14 @@ fn run_render_with_preview(
     };
     // lang/toc/toc_depth merge below frontmatter, so they wait for it.
     apply_config_render_defaults(&mut args.style, &config.render);
+    if let Err(code) = validate_interactive_smart_punctuation(
+        args.style.smart_punctuation.unwrap_or(false),
+        args.to,
+        args.interactive_html,
+        json,
+    ) {
+        return code;
+    }
     // Source grammar also controls include protection and resource rebasing;
     // selecting it after expansion or AST parsing loses that ownership.
     let profile = match parse_profile_arg(&args.style, json) {
@@ -2020,14 +2057,6 @@ fn run_render_with_preview(
         .and_then(|fm| fm.toc_depth)
         .or(config.render.toc_depth);
     let smart_punctuation = args.style.smart_punctuation.unwrap_or(false);
-    if smart_punctuation && (args.interactive_html || matches!(args.to, Target::InteractiveHtml)) {
-        return fail_json(
-            64,
-            "unsupported_target_option",
-            "--smart-punctuation cannot be used with interactive HTML: the page re-renders edits without it. Pass --smart-punctuation=false to override config",
-            json,
-        );
-    }
     let mut doc = crate::parse_markdown_with_profile(&src, profile);
     if smart_punctuation {
         crate::smarten_punctuation(&mut doc);

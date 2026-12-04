@@ -51,7 +51,7 @@ const AUTHORING_PROFILE: Field = (
 const SMART_PUNCTUATION: Field = (
     "smartPunctuation",
     "boolean",
-    "Curly quotes and apostrophes, -- as an en dash, --- as an em dash and ... as an ellipsis; code, math, raw HTML and link destinations are unchanged",
+    "Curly quotes and apostrophes, -- as an en dash, --- as an em dash and ... as an ellipsis in static outputs; code, math, raw HTML prose, external URLs and image destinations are unchanged. Resolved local fragments track their original targets. Unavailable with interactiveHtml=true",
 );
 const APPEARANCE: Field = (
     "appearance",
@@ -111,7 +111,7 @@ const HTML_FIELDS: &[Field] = &[
     (
         "interactiveHtml",
         "boolean",
-        "Generate lightweight self-hosting interactive HTML that retains the selected authoring profile after edits and save/reopen",
+        "Generate lightweight self-hosting interactive HTML that retains the selected authoring profile after edits and save/reopen; cannot be combined with smartPunctuation=true",
     ),
     (
         "fontScale",
@@ -1013,7 +1013,7 @@ pub fn handle_tool_call(
 fn interactive_without_smart_punctuation(args: &JsonValue) -> Result<(), ToolError> {
     if boolean(args, "interactiveHtml") && boolean(args, "smartPunctuation") {
         return Err(invalid_options(
-            "smartPunctuation cannot be combined with interactiveHtml: the page re-renders edits without it",
+            "smartPunctuation=true cannot be retained after editing interactiveHtml; set interactiveHtml=false for static HTML, or smartPunctuation=false for an editable workspace",
             "smart_punctuation_incompatible",
         ));
     }

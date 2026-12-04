@@ -4861,6 +4861,29 @@ fn has_unambiguous_code_indent(text: &str) -> bool {
 
 // ---- tables -----------------------------------------------------------------
 
+fn is_table_padding(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\u{000b}' | '\u{000c}')
+}
+
+/// Delimiter padding is ASCII syntax. Unicode spacing belongs to the authored
+/// cell: accepting it around hyphens can invent a table from prose and discard
+/// the extra cells of following lines.
+fn trim_table_padding(text: &str) -> &str {
+    text.trim_matches(is_table_padding)
+}
+
+fn trim_table_cell(text: &str, after_pipe: bool) -> &str {
+    // GFM consumes ASCII table padding immediately after a separator. Within
+    // the cell itself only ordinary spaces/tabs are padding, so trailing
+    // vertical tabs/form feeds and every Unicode space remain content.
+    let text = if after_pipe {
+        text.trim_start_matches(is_table_padding)
+    } else {
+        trim_start_space_tab(text)
+    };
+    trim_end_space_tab(text)
+}
+
 fn scan_table_delimiter<F>(line: &str, mut push_align: F) -> Option<usize>
 where
     F: FnMut(Align),
@@ -4871,7 +4894,7 @@ where
     }
     let mut count = 0usize;
     for cell in table_delimiter_row_inner_from_trimmed(t).split('|') {
-        let cell = trim_unicode_ws(cell);
+        let cell = trim_table_padding(cell);
         // Financial tables opt in explicitly: a terminal dot after at least
         // three hyphens requests a measured decimal anchor. Colon alignment
         // and ordinary GFM delimiters retain their existing interpretation.
@@ -4935,6 +4958,7 @@ fn split_table_row_into<'a>(profile: Profile, line: &'a str, cells: &mut Vec<&'a
 
 fn visit_table_row_cells<'a>(profile: Profile, line: &'a str, mut emit: impl FnMut(&'a str)) {
     let t = trim_space_tab(line);
+    let leading_pipe = t.starts_with('|');
     let t = t.strip_prefix('|').unwrap_or(t);
     // GFM splits cells before parsing their inline content, even inside code
     // spans or formulas. GFM-Plus also supports protected, unescaped pipes.
@@ -4943,8 +4967,10 @@ fn visit_table_row_cells<'a>(profile: Profile, line: &'a str, mut emit: impl FnM
         .iter()
         .any(|byte| *byte == b'\\' || (profile == Profile::GfmPlus && matches!(byte, b'`' | b'$')));
     if !needs_scanner {
-        for cell in t.strip_suffix('|').unwrap_or(t).split('|') {
-            emit(trim_unicode_ws(cell));
+        let without_padding = t.trim_end_matches(is_table_padding);
+        let cells = without_padding.strip_suffix('|').unwrap_or(t);
+        for (index, cell) in cells.split('|').enumerate() {
+            emit(trim_table_cell(cell, leading_pipe || index > 0));
         }
         return;
     }
@@ -5006,7 +5032,10 @@ fn visit_table_row_cells<'a>(profile: Profile, line: &'a str, mut emit: impl FnM
                 i += 1;
             }
         } else if bytes[i] == b'|' {
-            emit(trim_unicode_ws(&t[cell_start..i]));
+            emit(trim_table_cell(
+                &t[cell_start..i],
+                leading_pipe || cell_start > 0,
+            ));
             cell_start = i + 1;
             i += 1;
         } else {
@@ -5016,7 +5045,10 @@ fn visit_table_row_cells<'a>(profile: Profile, line: &'a str, mut emit: impl FnM
     // Only an actual final separator is optional. A final escaped pipe belongs
     // to the cell and must not be stripped before the scanner sees its escape.
     if cell_start < t.len() || t.is_empty() {
-        emit(trim_unicode_ws(&t[cell_start..]));
+        let tail = &t[cell_start..];
+        if cell_start == 0 || !trim_table_padding(tail).is_empty() {
+            emit(trim_table_cell(tail, leading_pipe || cell_start > 0));
+        }
     }
 }
 
@@ -5028,6 +5060,7 @@ fn table_delimiter_row_inner(line: &str) -> &str {
 
 fn table_delimiter_row_inner_from_trimmed(t: &str) -> &str {
     let t = t.strip_prefix('|').unwrap_or(t);
+    let t = t.trim_end_matches(is_table_padding);
     t.strip_suffix('|').unwrap_or(t)
 }
 

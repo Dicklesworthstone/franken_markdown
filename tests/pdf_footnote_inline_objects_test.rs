@@ -1116,7 +1116,9 @@ fn unresolved_atomic_blocks_keep_their_visible_fallback_with_the_first_label() {
     for (first, marker) in [
         ("![IMAGEFALLBACK](missing.svg)", "IMAGEFALLBACK"),
         ("![BROKENFALLBACK](broken.svg)", "BROKENFALLBACK"),
-        ("$$\n\\notacommand{MATHFALLBACK}\n$$", "MATHFALLBACK"),
+        // One source row at the note size: since a2666165 the fallback uses
+        // the configured size instead of 11pt, and a longer command wraps.
+        ("$$\n\\nocmd{MATHFALLBACK}\n$$", "MATHFALLBACK"),
     ] {
         let body = format!("{first}\n\n{}", continued_rows(12));
         let mut source = String::from("C[^objects]\n\n[^objects]:\n");
@@ -1143,7 +1145,7 @@ fn unresolved_atomic_blocks_keep_their_visible_fallback_with_the_first_label() {
             .collect();
         assert!(
             first.contains(marker),
-            "keep the visible fallback on page one"
+            "keep the visible fallback on page one ({marker}): {first:?}"
         );
         assert!(
             !first.contains("NOTE000"),

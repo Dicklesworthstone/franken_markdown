@@ -30,6 +30,10 @@ fn refused(output: &Output) {
     assert!(output.stdout.is_empty());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("unsupported_target_option"), "{error}");
+    assert!(
+        error.contains("--smart-punctuation cannot be used with interactive HTML"),
+        "{error}"
+    );
     assert!(error.contains("static document"), "{error}");
     assert!(error.contains("--smart-punctuation=false"), "{error}");
 }

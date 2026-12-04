@@ -1809,7 +1809,7 @@ fn validate_interactive_smart_punctuation(
         return Err(fail_json(
             64,
             "unsupported_target_option",
-            "smart punctuation cannot be retained after editing saved interactive HTML; use --to html without --interactive-html for a static document, or pass --smart-punctuation=false for an editable workspace, overriding config",
+            "--smart-punctuation cannot be used with interactive HTML: the editing runtime cannot retain it; use --to html without --interactive-html for a static document, or pass --smart-punctuation=false for an editable workspace, overriding config",
             json,
         ));
     }

@@ -4,26 +4,97 @@
 //! straight double and single quotes become curly quotes, an apostrophe
 //! inside or after a word becomes `’`, `--` becomes an en dash, `---` an em
 //! dash and `...` an ellipsis. It never touches code spans, code blocks,
-//! math, raw HTML, link destinations, link titles or image alt text, so
-//! source code and URLs stay byte-exact.
+//! math, raw HTML, link destinations, link titles or image alt text, and it
+//! leaves URLs and email addresses written in the text (autolinks included)
+//! exactly as typed.
 //!
 //! Every renderer reads the same transformed document, so HTML, PDF, EPUB
 //! and SVG agree. Quote direction is decided over each paragraph, heading,
 //! table cell or definition as one stream of characters, so a quote next to
 //! emphasis, a link or a code span sees its real neighbours: `"*word*"`
 //! becomes `“*word*”`. Code spans, math and images count as word characters
-//! (so `` `Vec`'s `` takes an apostrophe), and line breaks count as spaces.
+//! (so `` `Vec`'s `` takes an apostrophe); line breaks, including a raw
+//! `<br>`, count as spaces.
 //!
-//! Limits: a backslash-escaped quote (`\"`) is indistinguishable from a
-//! plain one after parsing and is curled too; runs of four or more hyphens
-//! or dots are left alone, as are quotes with space on both sides.
+//! A heading whose text contains `--` or `---` gets a different id, because
+//! a slug keeps `-` as a word separator but drops `–` and `—`. Links inside
+//! the document that reached such a heading, by its id or by a GitHub-style
+//! spelling of its source text, are pointed at the new id, so they keep
+//! working; links from outside the document see the new id.
+//!
+//! Limits: the transform runs after parsing, so a backslash escape (`\"`,
+//! `\-\-`, `\.\.\.`) or a character reference (`&quot;`) cannot keep a
+//! straight mark; use a code span for text that must stay exact. Runs of
+//! four or more hyphens or dots are left alone, as are quotes with space on
+//! both sides. Leading elisions are recognized only for `'tis`, `'twas`,
+//! `'til`, `'em`, `'n'` and `'cause`; any other quote at the start of a word
+//! opens.
+
+use std::collections::BTreeMap;
 
 use crate::ast::{Block, DefinitionItem, Document, Inline};
 
 /// Apply typographic punctuation to every prose run of `doc`; see the module
 /// documentation for exactly what changes. Idempotent.
 pub fn smarten_punctuation(doc: &mut Document) {
+    let before = crate::html::heading_identifiers(doc);
     smarten_blocks(&mut doc.blocks);
+    retarget_heading_links(doc, &before);
+}
+
+/// Point same-document links at the ids their headings have after the
+/// transform. A link that resolved to a heading before (through its id or a
+/// GitHub-style alias) keeps resolving to that heading; other links are left
+/// exactly as written.
+fn retarget_heading_links(doc: &mut Document, before: &crate::html::HeadingIdentifiers) {
+    let after = crate::html::heading_identifiers(doc);
+    if before.headings.len() != after.headings.len()
+        || (before.headings == after.headings && before.aliases == after.aliases)
+    {
+        return;
+    }
+    let mut moved: BTreeMap<String, String> = BTreeMap::new();
+    let mut ordinal = BTreeMap::new();
+    for (index, (old, new)) in before.headings.iter().zip(&after.headings).enumerate() {
+        if let Some(old) = old {
+            ordinal.insert(old.as_str(), index);
+            if let Some(new) = new
+                && old != new
+            {
+                moved.insert(old.clone(), new.clone());
+            }
+        }
+    }
+    for (alias, canonical) in before.aliases.entries() {
+        let Some(Some(new)) = ordinal
+            .get(canonical)
+            .and_then(|&index| after.headings.get(index))
+        else {
+            continue;
+        };
+        if alias != new.as_str() && after.aliases.resolve_alias(alias) != Some(new.as_str()) {
+            moved.insert(alias.to_owned(), new.clone());
+        }
+    }
+    if moved.is_empty() {
+        return;
+    }
+    crate::safe_html::visit_destinations(&mut doc.blocks, &mut |destination, kind| {
+        if kind != crate::safe_html::UrlKind::Link {
+            return;
+        }
+        let Some((prefix, fragment)) = destination.split_once('#') else {
+            return;
+        };
+        if !(prefix.is_empty() || prefix.starts_with('?')) {
+            return;
+        }
+        if let Some(new) =
+            crate::anchors::decode_fragment(fragment).and_then(|decoded| moved.get(&decoded))
+        {
+            *destination = format!("{prefix}#{new}");
+        }
+    });
 }
 
 fn smarten_blocks(blocks: &mut [Block]) {
@@ -91,11 +162,21 @@ fn collect<'a>(inlines: &'a mut [Inline], out: &mut Vec<Piece<'a>>) {
             Inline::SoftBreak | Inline::HardBreak | Inline::DisplayMath(_) => {
                 out.push(Piece::Context(' '));
             }
-            // Raw HTML is transparent: a tag between a word and its quote
-            // must not change the quote's direction.
+            Inline::Html(raw) if is_line_break_tag(raw) => out.push(Piece::Context(' ')),
+            // Other raw HTML is transparent: a tag between a word and its
+            // quote must not change the quote's direction.
             Inline::Html(_) => {}
         }
     }
+}
+
+/// `<br>`, `<br/>` or `<br ...>` in any letter case.
+fn is_line_break_tag(raw: &str) -> bool {
+    let bytes = raw.trim().as_bytes();
+    bytes.len() >= 4
+        && bytes[0] == b'<'
+        && bytes[1..3].eq_ignore_ascii_case(b"br")
+        && matches!(bytes[3], b'>' | b'/' | b' ' | b'\t' | b'\n')
 }
 
 /// What to do with one character of the stream.
@@ -162,9 +243,79 @@ fn needs_work(text: &str) -> bool {
     text.contains(['"', '\'']) || text.contains("--") || text.contains("...")
 }
 
+/// Mark the characters of every URL or email address in the stream, so the
+/// transform leaves them exactly as written. A token is a run without
+/// whitespace; its address part excludes surrounding brackets, quotes and
+/// trailing sentence punctuation, which are still smartened.
+fn addresses(chars: &[char]) -> Vec<bool> {
+    let mut protected = vec![false; chars.len()];
+    let mut start = 0;
+    while start < chars.len() {
+        if chars[start].is_whitespace() {
+            start += 1;
+            continue;
+        }
+        let end = start
+            + chars[start..]
+                .iter()
+                .take_while(|ch| !ch.is_whitespace())
+                .count();
+        let mut first = start;
+        while first < end
+            && matches!(
+                chars[first],
+                '"' | '\'' | '(' | '[' | '{' | '<' | '\u{201C}' | '\u{2018}'
+            )
+        {
+            first += 1;
+        }
+        let mut last = end;
+        while last > first
+            && matches!(
+                chars[last - 1],
+                '"' | '\''
+                    | '.'
+                    | ','
+                    | ';'
+                    | ':'
+                    | '!'
+                    | '?'
+                    | ')'
+                    | ']'
+                    | '}'
+                    | '>'
+                    | '\u{201D}'
+                    | '\u{2019}'
+            )
+        {
+            last -= 1;
+        }
+        if is_address(&chars[first..last]) {
+            protected[first..last].fill(true);
+        }
+        start = end;
+    }
+    protected
+}
+
+fn is_address(token: &[char]) -> bool {
+    let text: String = token.iter().collect();
+    if text.contains("://") || text.to_ascii_lowercase().starts_with("www.") {
+        return true;
+    }
+    // local@domain.tld
+    text.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty()
+            && domain
+                .split_once('.')
+                .is_some_and(|(name, tld)| !name.is_empty() && !tld.is_empty())
+    })
+}
+
 /// Decide every character's action. Multi-character sequences (dashes,
 /// ellipses) are replaced only when they lie inside one text piece.
 fn plan(chars: &[char], owner: &[Option<usize>]) -> Vec<Action> {
+    let protected = addresses(chars);
     let mut actions = vec![Action::Keep; chars.len()];
     let run_len = |start: usize, ch: char| {
         chars[start..]
@@ -175,7 +326,7 @@ fn plan(chars: &[char], owner: &[Option<usize>]) -> Vec<Action> {
     };
     let mut i = 0;
     while i < chars.len() {
-        if owner[i].is_none() {
+        if owner[i].is_none() || protected[i] {
             i += 1;
             continue;
         }
@@ -236,24 +387,45 @@ fn opens_after(prev: Option<char>) -> bool {
     })
 }
 
+/// Characters before which a quote closes (when it does not open).
+fn closes_before(next: char) -> bool {
+    matches!(
+        next,
+        '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '"' | '\'' | '\u{201D}' | '\u{2019}'
+    )
+}
+
 fn quote(ch: char, prev: Option<char>, next: Option<char>, rest: &[char]) -> Option<char> {
-    let next_is_space = next.is_none_or(char::is_whitespace);
-    let opening = opens_after(prev);
-    if opening && next_is_space {
+    let prev_space = prev.is_none_or(char::is_whitespace);
+    let next_space = next.is_none_or(char::is_whitespace);
+    if prev_space && next_space {
         // Space on both sides: a stray mark, or an inch/foot sign. Leave it.
         return None;
     }
+    let opening = if opens_after(prev) && !next_space {
+        true
+    } else if next_space || next.is_some_and(closes_before) {
+        false
+    } else {
+        // Between punctuation and a word, as in key="value" or label:'x', a
+        // quote opens; after a word or a closing quote it closes.
+        !prev.is_some_and(|c| c.is_alphanumeric() || matches!(c, '\u{201D}' | '\u{2019}'))
+    };
     if ch == '"' {
         return Some(if opening { '\u{201C}' } else { '\u{201D}' });
     }
     if opening {
-        // Elided decade or year: '90s, '26.
+        // Elided decade or year ('90s, '26), but not a quoted two-digit
+        // number such as '10'.
         let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
         if digits == 2
             && rest
                 .get(2)
-                .is_none_or(|c| !c.is_alphanumeric() || *c == 's')
+                .is_none_or(|c| *c == 's' || (!c.is_alphanumeric() && *c != '\''))
         {
+            return Some('\u{2019}');
+        }
+        if leading_elision(rest) {
             return Some('\u{2019}');
         }
         return Some('\u{2018}');
@@ -261,6 +433,17 @@ fn quote(ch: char, prev: Option<char>, next: Option<char>, rest: &[char]) -> Opt
     // After a word or closing punctuation: apostrophe or closing quote,
     // which are the same character.
     Some('\u{2019}')
+}
+
+/// A word that conventionally starts with an apostrophe: 'tis, 'twas, 'til,
+/// 'em, 'n' (as in rock 'n' roll) and 'cause.
+fn leading_elision(rest: &[char]) -> bool {
+    let len = rest.iter().take_while(|c| c.is_alphabetic()).count();
+    if rest.get(len).is_some_and(|c| c.is_alphanumeric()) {
+        return false;
+    }
+    let word: String = rest[..len].iter().collect::<String>().to_lowercase();
+    matches!(word.as_str(), "tis" | "twas" | "til" | "em" | "n" | "cause")
 }
 
 #[cfg(test)]
@@ -338,6 +521,100 @@ mod tests {
     }
 
     #[test]
+    fn quote_direction_follows_both_neighbours() {
+        for (source, expected) in [
+            ("'10' and '42'", "\u{2018}10\u{2019} and \u{2018}42\u{2019}"),
+            (r#"key="value""#, "key=\u{201C}value\u{201D}"),
+            (r#"label:"x""#, "label:\u{201C}x\u{201D}"),
+            (r#"He said,"Hi""#, "He said,\u{201C}Hi\u{201D}"),
+            (r#"Say "" now"#, "Say \u{201C}\u{201D} now"),
+            (
+                r#"He wrote "as follows:" and"#,
+                "He wrote \u{201C}as follows:\u{201D} and",
+            ),
+            (r#""...and so""#, "\u{201C}\u{2026}and so\u{201D}"),
+            (
+                "'Tis rock 'n' roll, 'til 'em.",
+                "\u{2019}Tis rock \u{2019}n\u{2019} roll, \u{2019}til \u{2019}em.",
+            ),
+            ("the '26 election", "the \u{2019}26 election"),
+            ("5'10\" tall", "5\u{2019}10\u{201D} tall"),
+        ] {
+            assert_eq!(text(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_raw_line_break_reads_as_a_space() {
+        let mut doc = parse_markdown("one<br>\"two\"");
+        smarten_punctuation(&mut doc);
+        let Block::Paragraph(inlines) = &doc.blocks[0] else {
+            panic!()
+        };
+        assert!(
+            inlines.contains(&Inline::Text("\u{201C}two\u{201D}".into())),
+            "{inlines:?}"
+        );
+    }
+
+    #[test]
+    fn urls_and_email_addresses_stay_exact() {
+        assert_eq!(
+            text("See <https://example.com/a--b...c> now."),
+            "See https://example.com/a--b...c now."
+        );
+        assert_eq!(
+            text("Visit www.example.com/p--q... or mail <foo--bar@example.com>..."),
+            "Visit www.example.com/p--q\u{2026} or mail foo--bar@example.com\u{2026}"
+        );
+        assert_eq!(
+            text(r#"Plain "https://e.com/x--y" and a--b."#),
+            "Plain \u{201C}https://e.com/x--y\u{201D} and a\u{2013}b."
+        );
+        assert_eq!(
+            text("[an -- aside](https://e.com/--a)"),
+            "an \u{2013} aside",
+            "ordinary link text is still prose"
+        );
+    }
+
+    #[test]
+    fn links_follow_headings_whose_ids_change() {
+        let doc = smart(
+            "## 2019--2020 Results\n\n## Pre---and post\n\n# Don't Panic -- Really...\n\n\
+             [r](#2019-2020-results) [p](#pre-and-post) [x](#dont-panic----really) \
+             [q](?v=1#2019-2020-results) [o](#elsewhere) [e](https://e.com/#pre-and-post)\n",
+        );
+        let ids = crate::html::heading_identifiers(&doc);
+        let ids: Vec<_> = ids.headings.iter().flatten().cloned().collect();
+        assert_eq!(
+            ids,
+            ["20192020-results", "preand-post", "dont-panic-really"]
+        );
+        let Block::Paragraph(inlines) = &doc.blocks[3] else {
+            panic!()
+        };
+        let dests: Vec<_> = inlines
+            .iter()
+            .filter_map(|inline| match inline {
+                Inline::Link { dest, .. } => Some(dest.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            dests,
+            [
+                "#20192020-results",
+                "#preand-post",
+                "#dont-panic-really",
+                "?v=1#20192020-results",
+                "#elsewhere",
+                "https://e.com/#pre-and-post",
+            ]
+        );
+    }
+
+    #[test]
     fn dashes_and_ellipses() {
         assert_eq!(text("pages 10--12"), "pages 10\u{2013}12");
         assert_eq!(text("wait---what"), "wait\u{2014}what");
@@ -388,7 +665,8 @@ mod tests {
     #[test]
     fn every_prose_container_is_covered_and_the_transform_is_idempotent() {
         let src = "# \"Title\"\n\n> \"quote\"\n\n- \"item\"\n\n| \"a\" |\n|---|\n| \"b\" |\n\n\
-                   Term \"t\"\n: \"def\"\n\nNote[^n].\n\n[^n]: \"note\"\n";
+                   Term \"t\"\n: \"def\"\n\nNote[^n].\n\n[^n]: \"note\"\n\n\
+                   ## A--B\n\n[to](#a-b) 'Tis 'n' '90s <https://e.com/a--b>\n";
         let once = smart(src);
         let rendered = format!("{once:?}");
         assert!(

@@ -520,14 +520,17 @@ struct RenderStyleArgs {
     /// Set PDF body paragraphs flush left with a ragged right edge instead
     /// of justified. The optimal line breaker keeps the rag even and still
     /// hyphenates; `--microtype` and `--typography-homogeneous` act only on
-    /// justified lines and have no effect. Default off (justified).
-    #[arg(long)]
-    pdf_ragged_right: bool,
+    /// justified lines and have no effect. Default off (justified); use
+    /// =false to override config.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pdf_ragged_right: Option<bool>,
     /// Typographic punctuation in every output format: curly quotes and
     /// apostrophes, `--` as an en dash, `---` as an em dash and `...` as an
-    /// ellipsis. Code, math, raw HTML and link destinations are unchanged.
-    #[arg(long)]
-    smart_punctuation: bool,
+    /// ellipsis. Code, math, raw HTML, URLs and link destinations are
+    /// unchanged; backslash escapes do not keep a straight mark. Not with
+    /// interactive HTML. Use =false to override config.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    smart_punctuation: Option<bool>,
     /// Multi-objective (Pareto) line breaking (Holkner): track bounded fronts
     /// of non-dominated break paths over structure and hyphenation demerits
     /// instead of a single scalar winner. Default off — byte-identical.
@@ -570,7 +573,8 @@ struct RenderStyleArgs {
     #[arg(long)]
     pdf_heading_scale: Option<f32>,
     /// H1 size as a multiple of the body size (clamped to [1, 4]; default
-    /// about 2.18). Without --pdf-heading-scale, H2-H5 fall evenly to body size.
+    /// about 2.18). Without --pdf-heading-scale, H2-H5 fall geometrically to
+    /// body size; with it, each level divides by that ratio, never below body size.
     #[arg(long, value_name = "RATIO")]
     pdf_h1_scale: Option<f32>,
     /// Nominal table cell font size override in points (clamped to [5, base_font_size]).
@@ -2015,8 +2019,17 @@ fn run_render_with_preview(
         .as_ref()
         .and_then(|fm| fm.toc_depth)
         .or(config.render.toc_depth);
+    let smart_punctuation = args.style.smart_punctuation.unwrap_or(false);
+    if smart_punctuation && (args.interactive_html || matches!(args.to, Target::InteractiveHtml)) {
+        return fail_json(
+            64,
+            "unsupported_target_option",
+            "--smart-punctuation cannot be used with interactive HTML: the page re-renders edits without it. Pass --smart-punctuation=false to override config",
+            json,
+        );
+    }
     let mut doc = crate::parse_markdown_with_profile(&src, profile);
-    if args.style.smart_punctuation {
+    if smart_punctuation {
         crate::smarten_punctuation(&mut doc);
     }
     let mut image_destinations = Vec::new();
@@ -2240,7 +2253,7 @@ fn run_render_with_preview(
             microtype: microtype_options(args.style.microtype, args.style.microtype_expansion),
             gradual_demerits: args.style.typography_homogeneous,
             river_penalty: args.style.typography_antiriver,
-            ragged_right: args.style.pdf_ragged_right,
+            ragged_right: args.style.pdf_ragged_right.unwrap_or(false),
             pareto_line_breaking: args.style.typography_pareto,
             optimal_pagination: args.style.pdf_optimal_pagination,
             strict_pagination: args
@@ -3145,7 +3158,7 @@ fn run_batch(mut args: BatchArgs, global_json: bool, no_config: bool) -> ExitCod
         microtype: microtype_options(style.microtype, style.microtype_expansion),
         gradual_demerits: style.typography_homogeneous,
         river_penalty: style.typography_antiriver,
-        ragged_right: style.pdf_ragged_right,
+        ragged_right: style.pdf_ragged_right.unwrap_or(false),
         pareto_line_breaking: style.typography_pareto,
         optimal_pagination: style.pdf_optimal_pagination,
         strict_pagination: style
@@ -3177,10 +3190,12 @@ fn run_batch(mut args: BatchArgs, global_json: bool, no_config: bool) -> ExitCod
         args.style.embed_remote_images,
         args.style.svg_width_pt,
     );
-    // Batch reads per-document defaults from this snapshot; the merged
-    // flag (CLI or config) travels with them to every worker.
+    // Batch reads per-document defaults from this snapshot, so an explicit
+    // flag (including =false) replaces the configured value for every worker.
     let mut batch_defaults = config.render.clone();
-    batch_defaults.smart_punctuation = Some(args.style.smart_punctuation);
+    if let Some(smart) = args.style.smart_punctuation {
+        batch_defaults.smart_punctuation = Some(smart);
+    }
     match batch::run_batch_blocking_with_protected_inputs(
         plan,
         &opts,
@@ -4254,8 +4269,12 @@ fn apply_config_render_defaults(
     style.running.pdf_page_numbers |= defaults.pdf_page_numbers.unwrap_or(false);
     style.typography_homogeneous |= defaults.typography_homogeneous.unwrap_or(false);
     style.typography_antiriver |= defaults.typography_antiriver.unwrap_or(false);
-    style.pdf_ragged_right |= defaults.pdf_ragged_right.unwrap_or(false);
-    style.smart_punctuation |= defaults.smart_punctuation.unwrap_or(false);
+    if style.pdf_ragged_right.is_none() {
+        style.pdf_ragged_right = defaults.pdf_ragged_right;
+    }
+    if style.smart_punctuation.is_none() {
+        style.smart_punctuation = defaults.smart_punctuation;
+    }
     style.typography_pareto |= defaults.typography_pareto.unwrap_or(false);
     style.pdf_optimal_pagination |= defaults.pdf_optimal_pagination.unwrap_or(false);
 }
@@ -5001,6 +5020,20 @@ mod font_pin_warning_tests {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod helper_tests {
     use super::*;
+
+    #[test]
+    fn microtype_flag_accepts_exactly_the_shared_mode_names() {
+        for name in crate::layout::MicrotypeOptions::MODE_NAMES {
+            let arg = MicrotypeArg::from_str(name, true)
+                .unwrap_or_else(|error| panic!("--microtype {name}: {error}"));
+            assert_eq!(
+                crate::layout::MicrotypeOptions::from(arg),
+                crate::layout::MicrotypeOptions::from_mode_name(name).unwrap(),
+                "{name}"
+            );
+        }
+        assert!(MicrotypeArg::from_str("none", true).is_err());
+    }
 
     #[test]
     fn preview_broadcast_never_holds_client_registry_across_external_work() {

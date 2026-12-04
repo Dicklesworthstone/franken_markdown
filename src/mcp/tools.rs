@@ -998,6 +998,7 @@ pub fn handle_tool_call(
     // Validate the dialect before source or resource admission. Interactive
     // HTML retains it in an owned manifest for subsequent offline edits.
     let _ = authoring_profile(args)?;
+    interactive_without_smart_punctuation(args)?;
     // A palette must be admitted before source reads or resource decoding,
     // including file and multi-format book publication.
     let _ = appearance(args)?;
@@ -1005,6 +1006,18 @@ pub fn handle_tool_call(
     let result = execute(name, args, max_input_bytes);
     eprintln!("fmd mcp tool '{name}' completed in {:?}", started.elapsed());
     result
+}
+
+/// Interactive HTML re-renders edits in the page without smart punctuation,
+/// so the two cannot be combined.
+fn interactive_without_smart_punctuation(args: &JsonValue) -> Result<(), ToolError> {
+    if boolean(args, "interactiveHtml") && boolean(args, "smartPunctuation") {
+        return Err(invalid_options(
+            "smartPunctuation cannot be combined with interactiveHtml: the page re-renders edits without it",
+            "smart_punctuation_incompatible",
+        ));
+    }
+    Ok(())
 }
 
 /// Parse once for publication while retaining the source-owned diagnostics.
@@ -1195,6 +1208,19 @@ mod tests {
         crate::smarten_punctuation(&mut expected);
         assert_eq!(smart, expected);
         assert_ne!(smart, plain);
+    }
+
+    #[test]
+    fn interactive_html_refuses_smart_punctuation() {
+        let both = parse_json(r#"{"interactiveHtml":true,"smartPunctuation":true}"#).unwrap();
+        assert!(interactive_without_smart_punctuation(&both).is_err());
+        for one in [
+            r#"{"interactiveHtml":true}"#,
+            r#"{"smartPunctuation":true}"#,
+            r#"{"interactiveHtml":true,"smartPunctuation":false}"#,
+        ] {
+            assert!(interactive_without_smart_punctuation(&parse_json(one).unwrap()).is_ok());
+        }
     }
 
     #[test]

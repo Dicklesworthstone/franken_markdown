@@ -59,7 +59,7 @@ publication:
 | Input | Verification options |
 |---|---|
 | Paper and independent margins | `--page-size`, `--margin-top-pt`, `--margin-right-pt`, `--margin-bottom-pt`, `--margin-left-pt` |
-| Typography | `--font`, `--font-scale` / `--type-size`, `--lang`, `--pdf-base-font-size`, `--pdf-heading-scale`, `--pdf-table-font-size` |
+| Typography | `--font`, `--font-scale` / `--type-size`, `--lang`, `--pdf-base-font-size`, `--pdf-heading-scale`, `--pdf-h1-scale`, `--pdf-table-font-size`, `--smart-punctuation` |
 | Paragraph and page layout | `--microtype`, `--microtype-expansion`, `--typography-homogeneous`, `--typography-antiriver`, `--typography-pareto`, `--pdf-ragged-right`, `--pdf-optimal-pagination`, `--pdf-strict-pagination`, `--pdf-baseline-grid-pt`, `--fit-to-pages` / `--target-pages` |
 | Contents, code and notes | `--toc`, `--toc-depth`, `--pdf-line-numbers`, `--pdf-footnote-backlinks`, `--pdf-split-footnotes`, `--pdf-theme-spacing` |
 | Running headers and footers | The same six text slots, rules, page numbers, skip-first setting and logo destination, position and height options as PDF publication. Supply template values with `--title`, `--author` and `--metadata-epoch-seconds` |

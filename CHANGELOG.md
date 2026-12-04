@@ -11,6 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `--smart-punctuation` (config `smart_punctuation`, MCP `smartPunctuation`,
+  library `smarten_punctuation`) sets curly quotes and apostrophes, en and em
+  dashes and ellipses in every output format. Quote direction is decided across
+  emphasis, links and code spans; code, math, raw HTML, URLs, email addresses
+  and link destinations are left exactly as written. Links inside the document
+  follow a heading whose id changes because its text contained `--`. Interactive
+  HTML refuses the option, because its in-page re-render does not apply it.
+
+- `--pdf-ragged-right` (config `pdf_ragged_right`, books, MCP `raggedRight`,
+  WASM token `ragged-right`) sets PDF body paragraphs flush left. The optimal
+  breaker keeps the rag even and hyphenates only where a line would fall about
+  3 em short.
+
+- `--pdf-h1-scale RATIO` (books, MCP `h1Scale`, WASM token `h1-scale=R`) sets
+  the PDF title size as a multiple of the body size. Alone, lower levels fall
+  geometrically to body size; with `--pdf-heading-scale` they divide by that
+  ratio and stop at body size.
+
+- `--microtype protrusion-only` hangs punctuation without glyph expansion, and
+  `full`/`all` name protrusion plus expansion. `--microtype-expansion PERMILLE`
+  (config `microtype_expansion`, MCP `microtypeExpansion`, WASM
+  `microtype-expansion=N`) sets the expansion budget, 0 to 50 per mille; a
+  positive budget turns expansion on in any mode.
+
+- `--smart-punctuation` and `--pdf-ragged-right` accept `=false`, which overrides
+  a configured `true` for one run.
+
 - Browser book previews search reader-visible text across the whole book using
   the native index and the same ranked query engine as exported sites. Results
   retain real chapter/heading destinations, support phrases and path/title
@@ -72,6 +99,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   coordinate conversion walks long source lines once.
 
 ### Fixed
+
+- PDF hyphenation splits CamelCase names part by part and breaks at the case
+  join (`Franken-` / `Accounting`), instead of hyphenating across it.
+
+- Long URLs in PDF text break before dots and single slashes, so a line never
+  ends with a URL fragment that reads like the end of a sentence (#28).
+
+- `fmd verify --smart-punctuation` places its source carets on the straight
+  Markdown text the smartened finding came from.
 
 - Semantic document comparisons highlight changed words within paragraphs and
   headings, retaining unchanged prose and the original emphasis/link containers.

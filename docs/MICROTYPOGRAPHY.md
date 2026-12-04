@@ -66,10 +66,14 @@ instead of flat letter-spacing. `--microtype expansion` enables glyph scaling
 alone; `--microtype protrusion` enables both effects, and so do `full` and
 `all`, which name the combination explicitly. `--microtype protrusion-only`
 hangs punctuation without scaling glyphs. `--microtype-expansion PERMILLE`
-(0..=50, default 15) sets the expansion budget for any mode; `0` turns
-expansion off and a positive budget turns it on. Every front end (CLI, config,
-WASM tokens, MCP `microtype`/`microtypeExpansion`, books) reads the same mode
-names from `MicrotypeOptions::MODE_NAMES`. Related quality lever:
+(0..=50; unset, the expanding modes use 15) sets the expansion budget for any
+mode; `0` turns expansion off and a positive budget turns it on, even with
+`off`. Every front end (CLI, config, WASM tokens, MCP
+`microtype`/`microtypeExpansion`, books) accepts the mode names in
+`MicrotypeOptions::MODE_NAMES` (the CLI's enum is pinned to that list by a
+test), and each takes the budget: `--microtype-expansion`, config
+`microtype_expansion`, MCP `microtypeExpansion` and the WASM token
+`microtype-expansion=N`. Related quality lever:
 `--typography-homogeneous` (Verna DocEng '25 gradual adjacent demerits) refines
 the KP fitness-class penalty for smoother inter-word spacing.
 

@@ -447,8 +447,36 @@ fn find_source_span(source: &str, needle: &str) -> Option<SourceSpan> {
     if needle.is_empty() {
         return None;
     }
-    let start = source.find(needle)?;
-    Some(SourceSpan::new(start, start.saturating_add(needle.len())))
+    if let Some(start) = source.find(needle) {
+        return Some(SourceSpan::new(start, start.saturating_add(needle.len())));
+    }
+    // With --smart-punctuation the finding quotes the smartened text; look
+    // for the straight spelling the Markdown was written with.
+    let straight = unsmarten(needle)?;
+    let start = source.find(&straight)?;
+    Some(SourceSpan::new(start, start.saturating_add(straight.len())))
+}
+
+/// The ASCII spelling of text that `smarten_punctuation` rewrote, or `None`
+/// when `text` holds none of its replacements.
+fn unsmarten(text: &str) -> Option<String> {
+    if !text.contains([
+        '\u{201C}', '\u{201D}', '\u{2018}', '\u{2019}', '\u{2013}', '\u{2014}', '\u{2026}',
+    ]) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\u{201C}' | '\u{201D}' => out.push('"'),
+            '\u{2018}' | '\u{2019}' => out.push('\''),
+            '\u{2013}' => out.push_str("--"),
+            '\u{2014}' => out.push_str("---"),
+            '\u{2026}' => out.push_str("..."),
+            other => out.push(other),
+        }
+    }
+    Some(out)
 }
 
 /// Serialize the report to JSON (including the digest). Deterministic.
@@ -656,6 +684,19 @@ mod tests {
         let src = "see hyphenation in the source\n";
         let span = finding_span(src, &finding).expect("span");
         assert_eq!(&src[span.start..span.end], "hyphenation");
+    }
+
+    #[test]
+    fn smartened_finding_text_finds_its_straight_source() {
+        let finding = VerifyFinding {
+            code: "heading_level_skip",
+            detail: "heading level skips from 1 to 3: \u{201C}Quoted\u{201D} \u{2013} it\u{2019}s\u{2026}"
+                .to_string(),
+        };
+        let src = "# Top\n\n### \"Quoted\" -- it's...\n";
+        let span = finding_span(src, &finding).expect("span");
+        assert_eq!(&src[span.start..span.end], "\"Quoted\" -- it's...");
+        assert_eq!(unsmarten("plain"), None);
     }
 
     #[test]

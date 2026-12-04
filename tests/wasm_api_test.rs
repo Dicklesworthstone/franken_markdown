@@ -494,6 +494,45 @@ fn typography_tokens_match_native_pdf_options_byte_for_byte() {
 }
 
 #[test]
+fn expansion_budget_and_h1_tokens_match_native_options() {
+    use franken_markdown::layout::MicrotypeOptions;
+    // The budget applies whatever the token order.
+    for tokens in [
+        "protrusion-only,microtype-expansion=20",
+        "microtype-expansion=20,protrusion-only",
+    ] {
+        let mut options = WasmRenderOptions::default();
+        options.apply_typography_tokens(Some(tokens)).unwrap();
+        assert_eq!(
+            options.microtype,
+            MicrotypeOptions::PROTRUSION_ONLY.with_expansion_per_mille(20),
+            "{tokens}"
+        );
+    }
+    let mut options = WasmRenderOptions::default();
+    options
+        .apply_typography_tokens(Some("full, h1-scale=1.75, ragged-right"))
+        .unwrap();
+    assert_eq!(options.microtype, MicrotypeOptions::CONSERVATIVE);
+    assert_eq!(options.h1_scale, Some(1.75));
+    assert!(options.ragged_right);
+    for bad in [
+        "microtype-expansion=51",
+        "microtype-expansion=-1",
+        "h1-scale=0.5",
+        "h1-scale=nan",
+        "none",
+    ] {
+        assert!(
+            WasmRenderOptions::default()
+                .apply_typography_tokens(Some(bad))
+                .is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn footnote_return_navigation_tokens_and_typed_options_match_native_pdf() {
     let source = "A claim[^n], then a repeated citation[^n].\n\n[^n]: Supporting evidence.\n";
     let mut token_options = WasmRenderOptions::default();

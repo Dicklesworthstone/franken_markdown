@@ -96,6 +96,17 @@ Set default body typography family (default: \fBsans\fR).
 Uniform typographic scaling preset (\fBxs\fR, \fBsm\fR, \fBmd\fR, \fBlg\fR, \fBxl\fR, \fB2xl\fR),
 percentage (\fB125%\fR), multiplier (\fB1.125\fR), or size (\fB18px\fR, \fB12pt\fR).
 .TP
+\fB\-\-pdf\-base\-font\-size\fR \fIPOINTS\fR
+PDF body size in points, clamped to 6 to 24.
+.TP
+\fB\-\-pdf\-heading\-scale\fR \fIRATIO\fR
+Ratio between adjacent PDF heading levels, clamped to 1.05 to 2.0.
+.TP
+\fB\-\-pdf\-h1\-scale\fR \fIRATIO\fR
+PDF H1 size as a multiple of the body size, clamped to 1 to 4 (the default ladder's H1 is about 2.18).
+Alone, H2 to H5 fall geometrically from H1 to body size; with \fB\-\-pdf\-heading\-scale\fR,
+each level divides by that ratio from the new H1, never below body size.
+.TP
 \fB\-\-page\-size\fR \fISIZE\fR
 PDF paper: letter, a4, a5, legal, tabloid, or WIDTHxHEIGHT in points.
 Custom dimensions retain their orientation; 792x612 selects landscape Letter.
@@ -126,16 +137,20 @@ Opt-in microtypography for justified PDF paragraphs.
 Glyph-expansion budget in per mille of the line width (0 to 50; the expanding modes use 15).
 0 turns expansion off; a positive budget turns it on even with \fB\-\-microtype off\fR.
 .TP
-\fB\-\-smart\-punctuation\fR
+\fB\-\-smart\-punctuation\fR[=\fItrue|false\fR]
 Typographic punctuation in every output format: curly quotes and apostrophes,
 \-\- as an en dash, \-\-\- as an em dash and ... as an ellipsis.
-Code spans, code blocks, math, raw HTML and link destinations are unchanged.
+Code spans, code blocks, math, raw HTML, URLs, email addresses and link destinations are unchanged.
+A heading containing \-\- gets a new id, and links in the document follow it.
+Backslash escapes do not keep a straight mark; use a code span.
+Refused with interactive HTML. \fB=false\fR overrides config.
 .TP
-\fB\-\-pdf\-ragged\-right\fR
+\fB\-\-pdf\-ragged\-right\fR[=\fItrue|false\fR]
 Set PDF body paragraphs flush left with a ragged right edge instead of justified.
 The optimal line breaker still chooses every break for the whole paragraph and
 hyphenates only where a line would otherwise fall about 3 em short.
 \fB\-\-microtype\fR and \fB\-\-typography\-homogeneous\fR act only on justified lines.
+\fB=false\fR overrides config.
 .TP
 \fB\-\-typography\-homogeneous\fR
 Enable gradual adjacent demerits in Knuth-Plass optimal paragraph breaking.

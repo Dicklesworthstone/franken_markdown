@@ -98,7 +98,7 @@ _fmd() {
                     _filedir
                     return 0
                     ;;
-                --pdf-font|--pdf-image|--title|--author|--lang|--profile|--toc-depth|--fit-to-pages|--target-pages|--pdf-base-font-size|--pdf-heading-scale|--pdf-h1-scale|--pdf-table-font-size|--pdf-font-weight|--max-input-bytes|--max-pdf-image-bytes|--remote-image-timeout-secs)
+                --pdf-font|--pdf-image|--title|--author|--lang|--profile|--toc-depth|--fit-to-pages|--target-pages|--pdf-base-font-size|--pdf-heading-scale|--pdf-h1-scale|--microtype-expansion|--pdf-table-font-size|--pdf-font-weight|--max-input-bytes|--max-pdf-image-bytes|--remote-image-timeout-secs)
                     return 0
                     ;;
             esac

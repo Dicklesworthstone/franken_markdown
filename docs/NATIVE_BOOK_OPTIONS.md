@@ -177,9 +177,11 @@ optional search retains baseline shapes and reports that limitation. Chapter des
 printed contents and running page totals use the resulting physical pages. See
 [PDF footnotes](PDF_FOOTNOTES.md) for supported blocks, fallback and navigation.
 
-`--microtype` accepts `off`, `protrusion`, and `expansion`, with the same
-policies as ordinary rendering. The three typography switches and
-`--pdf-optimal-pagination` select the existing shared algorithms.
+`--microtype` accepts `off`, `protrusion`, `full` (alias `all`),
+`protrusion-only` and `expansion`, and `--microtype-expansion PERMILLE`
+(0–50) sets the expansion budget, with the same policies as ordinary
+rendering. `--pdf-ragged-right` sets body paragraphs flush left. The three
+typography switches and `--pdf-optimal-pagination` select the existing shared algorithms.
 `--fit-to-pages` (alias `--target-pages`) accepts a positive page budget for
 the entire publication, including generated contents and chapter breaks.
 The command checks the actual emitted page count after the shared solver
@@ -187,13 +189,14 @@ finishes. An infeasible budget fails with `page_budget_unmet` before any
 HTML or PDF is replaced; the error states the achieved count.
 
 Explicit PDF sizes must be finite: body size is 6–24 points, heading ratio
-is 1.05–2, and nominal table size is 5–24 points. The renderer caps table
-size by the effective body size. `--pdf-base-font-size` overrides the PDF
+is 1.05–2, H1 is 1–4 times the body size (`--pdf-h1-scale`), and nominal
+table size is 5–24 points. The renderer caps table size by the effective body size. `--pdf-base-font-size` overrides the PDF
 body size derived from `--font-scale`; HTML keeps the uniform font scale.
 
 Persistent `font_scale`, `lang`, `html_font_format`, `toc`, `toc_depth`,
-`microtype`, `pdf_page_numbers`, `pdf_optimal_pagination`, and the three
-typography defaults now apply to books. Explicit flags win over config.
+`microtype`, `microtype_expansion`, `pdf_ragged_right`, `pdf_page_numbers`,
+`pdf_optimal_pagination`, and the three typography defaults now apply to
+books. Explicit flags win over config.
 For contents and depth, source frontmatter ranks between flags and config.
 For book language, the existing order remains flag, manifest, first
 chapter frontmatter, then config. Individual HTML/EPUB chapter language

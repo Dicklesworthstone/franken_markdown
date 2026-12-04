@@ -303,7 +303,8 @@ impl RenderDefaults {
                 "html_font_format" => "woff1",
                 "font_embedding" => "subset",
                 "microtype" => "off",
-                "microtype_expansion" => "15",
+                // Unset follows the mode: 15 for modes that expand, else 0.
+                "microtype_expansion" => "",
                 "pdf_baseline_grid_pt" => "0",
                 "toc"
                 | "pdf_page_numbers"

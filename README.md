@@ -666,10 +666,10 @@ options, never to their text values; `--` protects option-shaped input filenames
 | `--html-font-format woff1\|woff2\|ttf` | Container for embedded HTML fonts: `woff1` (default), `woff2` (clean-room Brotli), or `ttf` (raw TrueType/CFF OpenType data URLs). Independent of the subset/full policy. |
 | `--font-embedding subset\|full` | HTML/EPUB font policy: compact subsets by default; `full` preserves the complete character map and OpenType shaping tables for ligatures, kerning and combining marks, with larger output. Also available for book publishing. |
 | `--microtype off\|protrusion\|full\|protrusion-only\|expansion` | Microtypography for justified PDF body paragraphs: `protrusion` hangs punctuation into the margin and adds ±1.5% glyph expansion (`full`, alias `all`, is the same combination); `protrusion-only` hangs punctuation without expansion; `expansion` is glyph expansion alone. Default `off` keeps output byte-identical |
-| `--microtype-expansion PERMILLE` | Glyph-expansion budget for justified PDF lines, 0..=50 per mille of the line width (default 15 for the expanding modes); `0` turns expansion off, a positive budget turns it on |
+| `--microtype-expansion PERMILLE` | Glyph-expansion budget for justified PDF lines, 0..=50 per mille of the line width (default 15 for the expanding modes); `0` turns expansion off, and a positive budget turns it on even with `--microtype off` |
 | `--typography-homogeneous`, `--typography-antiriver`, `--typography-pareto` | Opt-in line-breaking refinements: gradual adjacent-line spacing demerits, whitespace-river penalties, and Pareto-front Knuth-Plass search |
-| `--smart-punctuation` | Typographic punctuation in every output format: curly quotes and apostrophes (`"it's"` becomes “it’s”), `--` as an en dash, `---` as an em dash and `...` as an ellipsis. Quote direction is decided across emphasis, links and code spans; code, math, raw HTML and link destinations are never changed. Also on `fmd verify`, config `smart_punctuation`, MCP `smartPunctuation`, and the library's `smarten_punctuation` |
-| `--pdf-ragged-right` | Set PDF body paragraphs flush left with a ragged right edge instead of justified. The optimal breaker keeps the rag even and hyphenates only where a line would otherwise fall about 3 em short; microtype and homogeneous spacing act only on justified lines. Good for narrow phone-sized pages |
+| `--smart-punctuation[=true\|false]` | Typographic punctuation in every output format: curly quotes and apostrophes (`"it's"` becomes “it’s”), `--` as an en dash, `---` as an em dash and `...` as an ellipsis. Quote direction is decided across emphasis, links and code spans; code, math, raw HTML, URLs, email addresses and link destinations are never changed. A heading containing `--` gets a new id, and links in the document follow it. Backslash escapes and `&quot;` do not keep a straight mark (use a code span). Refused with interactive HTML, whose in-page re-render does not smarten. Also on `fmd verify`, config `smart_punctuation`, MCP `smartPunctuation`, and the library's `smarten_punctuation` |
+| `--pdf-ragged-right[=true\|false]` | Set PDF body paragraphs flush left with a ragged right edge instead of justified. The optimal breaker keeps the rag even and hyphenates only where a line would otherwise fall about 3 em short; microtype and homogeneous spacing act only on justified lines. Good for narrow phone-sized pages |
 | `--pdf-optimal-pagination` | Choose page breaks with a document-wide dynamic program (Plass) instead of greedy page filling |
 | `--pdf-strict-pagination[=true\|false]` | Require the supported hard pagination rules or return a typed refusal; implies optimal pagination. See [the pagination contract](docs/JOINT_PAGINATION.md#require-the-supported-hard-pagination-rules) |
 | `--pdf-baseline-grid-pt <POINTS>` | Opt-in body baseline grid, `1`..`144` pt (rounded once to `0.001` pt); `0` disables a configured grid. Applies to render, watch, batch and book PDF output. Incompatible with `--fit-to-pages` |
@@ -678,7 +678,7 @@ options, never to their text values; `--` protects option-shaped input filenames
 | `--font-scale <xs\|sm\|md\|lg\|xl\|2xl\|FLOAT\|PERCENT>` | Uniform typographic scale for HTML and PDF (alias `--type-size`) |
 | `--fit-to-pages <N>` | Fit within a positive PDF page budget (alias `--target-pages`); fail with `page_budget_unmet` before publication when the emitted PDF still exceeds it |
 | `--pdf-base-font-size`, `--pdf-heading-scale`, `--pdf-table-font-size` | Fine-grained PDF type sizes |
-| `--pdf-h1-scale RATIO` | H1 size as a multiple of the body size (1..=4; the default ladder's H1 is 24/11, about 2.18). Alone, H2-H5 fall geometrically from H1 to body size; with `--pdf-heading-scale`, each level divides by that ratio from the new H1. Useful on small pages, where the default title is oversized |
+| `--pdf-h1-scale RATIO` | H1 size as a multiple of the body size (1..=4; the default ladder's H1 is 24/11, about 2.18). Alone, H2-H5 fall geometrically from H1 to body size; with `--pdf-heading-scale`, each level divides by that ratio from the new H1, never below the body size. Useful on small pages, where the default title is oversized |
 | `--pdf-font SLOT=PATH`, `--pdf-font-weight` | Host TrueType/CFF1 OpenType faces for HTML/PDF/SVG/EPUB and variable-font weight pins |
 | `--pdf-font-face INDEX\|SLOT=INDEX` | Explicit zero-based face from a mapped TTC/OTC collection; bare index selects body regular. Available for render, watch, batch and book. See [font collections](docs/FONT_COLLECTIONS.md) |
 | `--pdf-a 2b`, `--pdf-a-strict` | Emit PDF/A-2b identification (XMP + sRGB OutputIntent); `--pdf-a-strict` fails closed on constructs PDF/A-2b cannot carry |
@@ -1128,7 +1128,7 @@ Resolution order for the config path:
 | `html_font_format` | `woff1`, `woff2`, `ttf` | `woff1` |
 | `font_embedding` | `subset`, `full` | `subset` |
 | `microtype` | `off`, `protrusion`, `full`, `all`, `protrusion-only`, `expansion` | `off` |
-| `microtype_expansion` | glyph-expansion budget `0`..`50` per mille | `15` |
+| `microtype_expansion` | glyph-expansion budget `0`..`50` per mille; a positive value turns expansion on in any mode | unset (15 for the expanding modes, else 0) |
 | `pdf_page_numbers`, `pdf_optimal_pagination` | `true`/`false` | `false` |
 | `pdf_strict_pagination` | `true`/`false`; applies to PDF render, watch, batch and book | `false` |
 | `pdf_theme_spacing` | `true`/`false`; use shared theme spacing in PDF render, watch, batch and book | `false` |
@@ -1140,8 +1140,9 @@ Resolution order for the config path:
 The render-default keys apply to `fmd render`, `watch` and `batch`. A flag
 always wins; for `lang`, `toc` and `toc_depth`, document frontmatter also beats
 the config. Most switches set to `true` here require `--no-config` to disable
-them for a run. Strict pagination and theme spacing also support explicit
-`--pdf-strict-pagination=false` and `--pdf-theme-spacing=false` overrides.
+them for a run. Strict pagination, theme spacing, ragged right and smart punctuation also
+support explicit `=false` overrides such as `--pdf-strict-pagination=false`
+and `--smart-punctuation=false`.
 The numeric `pdf_baseline_grid_pt`
 setting also applies to `book`; an explicit `--pdf-baseline-grid-pt 0` disables
 it for one invocation.

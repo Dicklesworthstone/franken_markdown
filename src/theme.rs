@@ -1034,7 +1034,7 @@ impl TypeScale {
     /// `24 / 11` anchor and is identical to [`Self::resolve`].
     ///
     /// With a `heading_scale`, the ladder starts at the new H1 and divides by
-    /// that ratio at each level, as before. Without one, H2..H5 fall
+    /// that ratio at each level, never below the body size. Without one, H2..H5 fall
     /// geometrically from H1 to H6 = body, so the hierarchy stays strictly
     /// ordered however small H1 is (at `1.0` every heading is body size).
     #[must_use]
@@ -1083,9 +1083,16 @@ impl TypeScale {
             },
             Some(ratio) => {
                 let mut prev = h1.unwrap_or(d.h[0] * proportion);
+                // A chosen H1 keeps every lower heading at least body size;
+                // the ratio-only ladder keeps its historical 6 pt floor.
+                let floor = if h1.is_some() {
+                    base
+                } else {
+                    BASE_FONT_SIZE_MIN_PT
+                };
                 let mut h = [prev; 6];
                 for slot in h.iter_mut().skip(1) {
-                    prev = (prev / ratio).max(BASE_FONT_SIZE_MIN_PT);
+                    prev = (prev / ratio).max(floor);
                     *slot = prev;
                 }
                 Self {
@@ -1457,6 +1464,13 @@ mod type_scale_tests {
         let s = TypeScale::resolve_with_h1(Some(12.0), Some(1.15), None, Some(1.8));
         assert!((s.h[0] - 21.6).abs() < 1e-4);
         assert!((s.h[1] - 21.6 / 1.15).abs() < 1e-4);
+        // A small H1 with a steep ratio stops at body size instead of
+        // setting lower headings smaller than the text under them.
+        let s = TypeScale::resolve_with_h1(Some(11.0), Some(1.2), None, Some(1.0));
+        assert_eq!(s.h, [11.0; 6], "{:?}", s.h);
+        let s = TypeScale::resolve_with_h1(Some(11.0), Some(1.2), None, Some(1.5));
+        assert!((s.h[1] - 16.5 / 1.2).abs() < 1e-4);
+        assert!(s.h.iter().all(|size| *size >= 11.0), "{:?}", s.h);
         // Clamped to [1, 4]; at 1.0 every heading is body size.
         let flat = TypeScale::resolve_with_h1(Some(10.0), None, None, Some(0.2));
         assert!(

@@ -94,11 +94,11 @@ pub(super) struct VerifyLayoutArgs {
     #[arg(long)]
     typography_antiriver: bool,
     /// Set body paragraphs flush left with a ragged right edge.
-    #[arg(long)]
-    pdf_ragged_right: bool,
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    pdf_ragged_right: Option<bool>,
     /// Apply typographic punctuation before layout, as render does.
-    #[arg(long)]
-    smart_punctuation: bool,
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    smart_punctuation: Option<bool>,
     /// Use bounded multi-objective paragraph breaking.
     #[arg(long)]
     typography_pareto: bool,
@@ -226,7 +226,7 @@ impl VerifyLayoutArgs {
             microtype: microtype_options(self.microtype, self.microtype_expansion),
             gradual_demerits: self.typography_homogeneous,
             river_penalty: self.typography_antiriver,
-            ragged_right: self.pdf_ragged_right,
+            ragged_right: matches!(self.pdf_ragged_right, Some(true)),
             pareto_line_breaking: self.typography_pareto,
             optimal_pagination: self.pdf_optimal_pagination,
             strict_pagination: self.pdf_strict_pagination.unwrap_or(false),
@@ -240,7 +240,7 @@ impl VerifyLayoutArgs {
 
     /// Whether `--smart-punctuation` asks for typographic punctuation.
     pub const fn smart_punctuation(&self) -> bool {
-        self.smart_punctuation
+        matches!(self.smart_punctuation, Some(true))
     }
 
     /// Capture explicit resources and optional source-relative images once.

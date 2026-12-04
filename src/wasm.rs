@@ -508,11 +508,14 @@ impl WasmRenderOptions {
     /// `footnote-backlinks` (return navigation from PDF notes), `split-footnotes`
     /// (text-note continuation, including optimal/strict pagination), `theme-spacing`
     /// (literal shared leading and table padding in PDF), and the
-    /// microtype modes `protrusion` (with the expansion budget, like the CLI)
-    /// or `expansion` (glyph expansion only). Empty or absent is a no-op.
-    /// `line-height=1..4`, `table-padding-x=0..8` and `table-padding-y=0..8`
-    /// override PDF spacing and imply `theme-spacing`. Numbers are admitted at
-    /// host precision before conversion to the renderer's `f32` tokens.
+    /// `ragged-right` (flush-left body text), and the microtype modes `off`,
+    /// `protrusion`, `full`, `all`, `protrusion-only` and `expansion`, as in
+    /// the CLI. Empty or absent is a no-op. `microtype-expansion=0..50` sets
+    /// the expansion budget in per mille, whatever the token order, and
+    /// `h1-scale=1..4` sets the H1 size in body sizes. `line-height=1..4`,
+    /// `table-padding-x=0..8` and `table-padding-y=0..8` override PDF spacing
+    /// and imply `theme-spacing`. Numbers are admitted at host precision
+    /// before conversion to the renderer's `f32` tokens.
     ///
     /// # Errors
     /// Names the first unknown token.
@@ -520,8 +523,34 @@ impl WasmRenderOptions {
         &mut self,
         tokens: Option<&str>,
     ) -> std::result::Result<(), String> {
+        let mut expansion = None;
         for token in tokens.unwrap_or_default().split(',').map(str::trim) {
             if let Some((name, value)) = token.split_once('=') {
+                if name == "microtype-expansion" {
+                    let budget = value
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|budget| {
+                            *budget <= crate::layout::MicrotypeOptions::MAX_EXPANSION_PER_MILLE
+                        })
+                        .ok_or_else(|| {
+                            format!(
+                                "microtype-expansion must be an integer in 0..={}",
+                                crate::layout::MicrotypeOptions::MAX_EXPANSION_PER_MILLE
+                            )
+                        })?;
+                    expansion = Some(budget);
+                    continue;
+                }
+                if name == "h1-scale" {
+                    let ratio = value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|ratio| ratio.is_finite() && (1.0..=4.0).contains(ratio))
+                        .ok_or_else(|| "h1-scale must be finite and in 1..=4".to_string())?;
+                    self.h1_scale = Some(ratio as f32);
+                    continue;
+                }
                 let (destination, min, max) = match name {
                     "line-height" => (&mut self.pdf_line_height, 1.0, 4.0),
                     "table-padding-x" => (&mut self.pdf_table_cell_padding_x_em, 0.0, 8.0),
@@ -560,10 +589,14 @@ impl WasmRenderOptions {
                     return Err(format!(
                         "unknown typography option '{other}'; expected homogeneous, antiriver, \
                          pareto, ragged-right, optimal-pagination, strict-pagination, footnote-backlinks, split-footnotes, theme-spacing, \
-                         or a microtype mode (protrusion, full, all, protrusion-only, expansion, off)"
+                         a microtype mode (protrusion, full, all, protrusion-only, expansion, off), \
+                         microtype-expansion=N or h1-scale=R"
                     ));
                 }
             }
+        }
+        if let Some(budget) = expansion {
+            self.microtype = self.microtype.with_expansion_per_mille(budget);
         }
         Ok(())
     }

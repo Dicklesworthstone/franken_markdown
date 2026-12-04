@@ -2087,7 +2087,7 @@ impl MicrotypeOptions {
     #[must_use]
     pub fn from_mode_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
-            "off" | "none" => Some(Self::DISABLED),
+            "off" => Some(Self::DISABLED),
             "protrusion" | "full" | "all" => Some(Self::CONSERVATIVE),
             "protrusion-only" => Some(Self::PROTRUSION_ONLY),
             "expansion" => Some(Self::EXPANSION_ONLY),

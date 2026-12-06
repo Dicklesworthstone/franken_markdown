@@ -258,6 +258,7 @@ fn table_row_sizing_contains_marks_in_headers_and_body_cells() {
     let cell = || vec![Inline::Text("a\u{0301}\u{0307}".into())];
     p.table(
         &Table {
+            col_spans: Vec::new(),
             align: vec![Align::Left],
             head: vec![cell()],
             rows: vec![vec![cell()]],

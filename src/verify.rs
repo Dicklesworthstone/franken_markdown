@@ -111,7 +111,8 @@ pub(crate) fn report_from_layout(
             | RenderWarning::TextShapingUnsupported { .. }
             | RenderWarning::TextShapingLimit { .. }
             | RenderWarning::PaginationFallback { .. }
-            | RenderWarning::ParagraphPaginationLimited(_) => warning.message(),
+            | RenderWarning::ParagraphPaginationLimited(_)
+            | RenderWarning::TableSpanFallback => warning.message(),
         };
         findings.push(VerifyFinding {
             code: warning.code(),

@@ -56,6 +56,7 @@ fn rich_document() -> (Document, Document) {
             }],
         }),
         Block::Table(Table {
+            col_spans: Vec::new(),
             align: vec![Align::Left],
             head: vec![vec![text("HEADERPROOF")]],
             rows: vec![vec![vec![text("CELLPROOF")]]],

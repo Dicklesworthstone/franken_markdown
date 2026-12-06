@@ -599,6 +599,7 @@ mod full_index_tests {
                     code: "fn  run() {\n  launch();\n}".into(),
                 },
                 Block::Table(Table {
+                    col_spans: Vec::new(),
                     head: vec![
                         vec![Inline::Text("Name".into())],
                         vec![Inline::Text("Value".into())],
@@ -720,6 +721,7 @@ mod full_index_tests {
         let doc = Document {
             blocks: vec![
                 Block::Table(Table {
+                    col_spans: Vec::new(),
                     head: vec![vec![Inline::Strong(vec![reference("table")])]],
                     rows: vec![],
                     align: vec![Align::Left],

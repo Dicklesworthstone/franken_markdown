@@ -160,6 +160,8 @@ impl ResumableFlowDisplay {
     /// ordinary bullets keep the existing minimum indentation.
     ///
     /// Tables share one measured column grid across headers and body rows.
+    /// Supported horizontal merged cells use their combined width, one border
+    /// and one accessibility cell; covered source positions are not painted.
     /// Compact columns reach their natural width before long narrative columns
     /// consume the remaining space. Already-prepared continuation rows also
     /// participate, so source/output batch boundaries cannot change that grid.
@@ -418,9 +420,13 @@ impl ResumableFlowDisplay {
                     }
                     let mut height = options.line_height;
                     let mut children = Vec::new();
-                    for (column, edges) in table_edges.windows(2).enumerate() {
-                        let cx = x + edges[0];
-                        let cell_width = (x + edges[1]) - cx;
+                    for column in 0..table_edges.len().saturating_sub(1) {
+                        let span_columns = meta.cell_column_span(column);
+                        if span_columns == 0 {
+                            continue;
+                        }
+                        let cx = x + table_edges[column];
+                        let cell_width = (x + table_edges[column + span_columns]) - cx;
                         let text = cells.get(column).map_or("", String::as_str);
                         let runs = super::inline::render_runs(
                             meta.cell_runs.get(column).map(Vec::as_slice).unwrap_or(&[]),
@@ -529,7 +535,7 @@ impl ResumableFlowDisplay {
                         } else {
                             AccessibleReadingRole::TableRow
                         },
-                        text: cells.join(" | "),
+                        text: meta.table_reading_text(cells),
                         source_span: span,
                         bounds: DisplayRect::new(x, y, width, height),
                         children,
@@ -726,6 +732,7 @@ where
         let mut minimum = Vec::<f64>::new();
         let mut preferred = Vec::<f64>::new();
         let mut decimals = Vec::<financial::DecimalMeasure>::new();
+        let mut spanning = Vec::new();
         for (block, meta) in rows {
             let (cells, role) = match block {
                 DisplayBlock::TableHeader { cells } => (cells, FlowTextRole::TableHeader),
@@ -743,6 +750,10 @@ where
                 decimals.resize(cells.len(), financial::DecimalMeasure::default());
             }
             for (column, text) in cells.iter().enumerate() {
+                let span_columns = meta.cell_column_span(column);
+                if span_columns == 0 {
+                    continue;
+                }
                 let runs = super::inline::render_runs(
                     meta.cell_runs.get(column).map(Vec::as_slice).unwrap_or(&[]),
                     styled,
@@ -765,9 +776,14 @@ where
                 } else {
                     self.cell_measures(text, &runs, role)?
                 };
-                minimum[column] = minimum[column].max(min);
-                preferred[column] = preferred[column].max(ideal);
-                if meta.table_source_row != Some(0)
+                if span_columns == 1 {
+                    minimum[column] = minimum[column].max(min);
+                    preferred[column] = preferred[column].max(ideal);
+                } else {
+                    spanning.push((column, span_columns, min, ideal));
+                }
+                if span_columns == 1
+                    && meta.table_source_row != Some(0)
                     && images.is_empty()
                     && let Some(anchor) = meta.table_decimal_anchors.get(column).copied().flatten()
                     && let Some(measured) = self.decimal_measure(text, &runs, role, anchor)?
@@ -776,6 +792,20 @@ where
                     decimals[column].after = decimals[column].after.max(measured.after);
                 }
             }
+        }
+        // Fit the complete group, recovering every interior padding pair.
+        // Existing single-column minima remain authoritative; only the unmet
+        // combined requirement is shared across participating columns.
+        for (column, span, min, ideal) in spanning {
+            let padding = 8.0 * (span - 1) as f64;
+            super::table_spans::distribute_deficit(
+                &mut minimum[column..column + span],
+                (min - padding).max(0.0),
+            );
+            super::table_spans::distribute_deficit(
+                &mut preferred[column..column + span],
+                (ideal - padding).max(0.0),
+            );
         }
         for (ideal, decimal) in preferred.iter_mut().zip(&decimals) {
             *ideal = (*ideal).max(f64::from(decimal.before + decimal.after));

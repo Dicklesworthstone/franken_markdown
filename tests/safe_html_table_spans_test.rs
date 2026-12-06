@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use franken_markdown::svg::{SvgOptions, render_svg_with_diagnostics};
 use franken_markdown::{
     Align, Block, Document, HtmlOptions, Inline, PdfEmitOptions, PdfOptions, PdfPageEmission,
-    Table, parse_markdown, render_html_document, render_pdf_document, render_pdf_emitted,
-    safe_html,
+    Table, TableColumnSpan, parse_markdown, render_html_document, render_pdf_document,
+    render_pdf_emitted, safe_html,
 };
 
 const RESULTS: &str = "<table><thead>\
@@ -31,6 +31,7 @@ fn text(value: &str) -> Vec<Inline> {
 fn grid(rows: &[&[&str]]) -> Document {
     Document {
         blocks: vec![Block::Table(Table {
+            col_spans: Vec::new(),
             align: vec![Align::None; rows[0].len()],
             head: rows[0].iter().map(|value| text(value)).collect(),
             rows: rows[1..]
@@ -229,13 +230,22 @@ fn synthesized_span_grid_budget_is_checked_before_allocating_or_filling_it() {
 
 #[test]
 fn span_integer_admission_matches_sanitized_html_and_caps_values() {
+    let mut expected = grid(&[&[
+        "Wide", "", "Zero", "Negative", "Invalid", "Prefix", "TooLong",
+    ]]);
+    let Block::Table(table) = &mut expected.blocks[0] else {
+        unreachable!()
+    };
+    table.col_spans = vec![TableColumnSpan {
+        row: 0,
+        column: 0,
+        span: 2,
+    }];
     assert_grid(
         "<table><tr><th colspan='&nbsp;2 '>Wide</th><th colspan=0>Zero</th>\
          <th colspan=-2>Negative</th><th colspan=bogus>Invalid</th>\
          <th colspan='+2tail'>Prefix</th><th colspan=9999999>TooLong</th></tr></table>",
-        grid(&[&[
-            "Wide", "", "Zero", "Negative", "Invalid", "Prefix", "TooLong",
-        ]]),
+        expected,
     );
     let source = parse_markdown("<table><tr><td colspan=999999>Bounded</td></tr></table>");
     let lowered = safe_html::lower(&source);
@@ -243,6 +253,14 @@ fn span_integer_admission_matches_sanitized_html_and_caps_values() {
         panic!("bounded colspan should fit the grid budget");
     };
     assert_eq!(table.head.len(), 1000);
+    assert_eq!(
+        table.col_spans,
+        vec![TableColumnSpan {
+            row: 0,
+            column: 0,
+            span: 1000
+        }]
+    );
     assert_eq!(table.head[0], text("Bounded"));
     assert!(table.head[1..].iter().all(Vec::is_empty));
     let html = render_html_document(

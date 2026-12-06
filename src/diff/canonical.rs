@@ -73,6 +73,17 @@ fn push_block(block: &Block, with_dests: bool, out: &mut String) {
             for row in &table.rows {
                 push_cells(row, with_dests, out);
             }
+            // Geometry changes are document changes even with identical text.
+            // Invalid metadata has ordinary rectangular semantics.
+            if let Some(spans) = table.column_spans().filter(|spans| !spans.is_empty()) {
+                out.push('[');
+                for span in spans {
+                    number(out, span.row as u64);
+                    number(out, span.column as u64);
+                    number(out, span.span as u64);
+                }
+                out.push(']');
+            }
         }
         Block::ThematicBreak | Block::PageBreak => {}
         Block::HtmlBlock(html) => field(out, html),

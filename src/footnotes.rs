@@ -947,6 +947,7 @@ mod tests {
                 }],
             }),
             Block::Table(Table {
+                col_spans: Vec::new(),
                 align: vec![Align::Right],
                 head: vec![vec![text("Measure")]],
                 rows: vec![vec![vec![text("42")]]],
@@ -989,6 +990,7 @@ mod tests {
     fn references_inside_tables_and_definition_lists_are_resolved() {
         let doc = document(vec![
             Block::Table(Table {
+                col_spans: Vec::new(),
                 align: vec![Align::Left],
                 head: vec![vec![reference("b")]],
                 rows: vec![vec![vec![Inline::Strong(vec![reference("a")])]]],
@@ -1008,6 +1010,7 @@ mod tests {
         assert_eq!(
             result.blocks[0],
             Block::Table(Table {
+                col_spans: Vec::new(),
                 align: vec![Align::Left],
                 head: vec![vec![text("¹")]],
                 rows: vec![vec![vec![Inline::Strong(vec![text("²")])]]]

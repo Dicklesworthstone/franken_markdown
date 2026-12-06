@@ -332,6 +332,8 @@ mod tests {
             assert!(matches!(
                 line.table_source_row,
                 Some(TableSourceRow {
+                    col_spans: None,
+                    col_span_fallback: false,
                     index: 1 | 3,
                     columns: 2,
                 })
@@ -350,6 +352,8 @@ mod tests {
         assert_eq!(
             decorated[0].table_source_row,
             Some(TableSourceRow {
+                col_spans: None,
+                col_span_fallback: false,
                 index: 1,
                 columns: 2
             })
@@ -357,6 +361,8 @@ mod tests {
         assert_eq!(
             decorated[1].table_source_row,
             Some(TableSourceRow {
+                col_spans: None,
+                col_span_fallback: false,
                 index: 3,
                 columns: 2
             })
@@ -400,6 +406,8 @@ mod tests {
                         assert_eq!(
                             placed.line.table_source_row,
                             Some(TableSourceRow {
+                                col_spans: None,
+                                col_span_fallback: false,
                                 index: 0,
                                 columns: 2
                             })
@@ -407,7 +415,7 @@ mod tests {
                     }
                     if !placed.line.table_footing.is_empty() {
                         decorated += 1;
-                        source_rows.push(placed.line.table_source_row.unwrap());
+                        source_rows.push(placed.line.table_source_row.clone().unwrap());
                         assert_eq!(placed.line.flow.kind, FlowKind::TableRow);
                         for stroke in &placed.line.table_footing {
                             assert!(
@@ -423,6 +431,8 @@ mod tests {
                 source_rows,
                 (0..32)
                     .map(|row| TableSourceRow {
+                        col_spans: None,
+                        col_span_fallback: false,
                         index: row * 2 + 1,
                         columns: 2,
                     })
@@ -443,6 +453,8 @@ mod tests {
                 assert_eq!(
                     line.table_source_row,
                     Some(TableSourceRow {
+                        col_spans: None,
+                        col_span_fallback: false,
                         index: next_source_row,
                         columns: 2,
                     })

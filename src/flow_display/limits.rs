@@ -394,6 +394,11 @@ impl<'a> Projection<'a> {
         add(marker.as_ref().map_or(0, String::len))?;
         add(item
             .meta
+            .table_col_spans
+            .len()
+            .saturating_mul(std::mem::size_of::<usize>()))?;
+        add(item
+            .meta
             .table_footing
             .len()
             .saturating_mul(std::mem::size_of::<crate::table_format::FootingRule>()))?;

@@ -255,6 +255,7 @@ fn full_renderer_uses_planned_lines_inside_nested_blocks_and_tables_deterministi
             )])]),
             Block::Paragraph(vec![Inline::Text("AV ffi e\u{301} ".repeat(12))]),
             Block::Table(Table {
+                col_spans: Vec::new(),
                 align: vec![Align::Left, Align::Right],
                 head: vec![
                     vec![Inline::Text("Column one".into())],

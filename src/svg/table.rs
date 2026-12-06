@@ -1,14 +1,11 @@
 //! Readable column layout and complete rich cells for SVG publication tables.
 
 use super::{Align, Ink, Inline, Op, Poster, RStyle, Table, Word, financial_tables};
+use franken_markdown::ast::TableColumnSpan;
 
 impl Poster {
     pub(super) fn table(&mut self, table: &Table, l: f64, r: f64) {
-        let ncols = table
-            .align
-            .len()
-            .max(table.head.len())
-            .max(table.rows.iter().map(Vec::len).max().unwrap_or(0));
+        let ncols = table.column_count();
         if ncols == 0 {
             return;
         }
@@ -51,45 +48,73 @@ impl Poster {
             Vec::new()
         };
 
-        // Measure each source column once. Panel selection borrows cells, so
-        // rich content and financial marker rows keep their source identity.
-        let mut natural = vec![size; ncols];
-        let consider = |col: usize, cells: &[Inline], bold: bool, natural: &mut Vec<f64>| {
-            let mut pieces = Vec::new();
-            self.flatten(
-                cells,
-                RStyle {
-                    bold,
-                    ..RStyle::BODY
-                },
-                &mut pieces,
-            );
-            let w = self
-                .wrap(&pieces, size, f64::MAX)
-                .iter()
-                .map(|line| self.words_width(line, size))
-                .fold(0.0_f64, f64::max)
-                + 2.0 * pad_x;
-            natural[col] = natural[col].max(w.min(avail * 0.6));
-        };
-        for (c, cell) in table.head.iter().enumerate().take(ncols) {
-            consider(c, cell, true, &mut natural);
-        }
-        for row in &rows {
-            for (c, cell) in row.iter().enumerate().take(ncols) {
-                consider(c, cell, false, &mut natural);
+        // Validate once before painting. Empty covered cells stay in the AST,
+        // while each supported span owns one measured and painted cell.
+        let mut spans = table.column_spans().unwrap_or(&[]);
+        let measure = |spans: &[TableColumnSpan]| {
+            let mut natural = vec![size; ncols];
+            let mut spanning = Vec::new();
+            let mut consider = |row: usize, col: usize, cells: &[Inline], bold: bool| {
+                let span = span_at(spans, row, col);
+                if span == 0 {
+                    return;
+                }
+                let mut pieces = Vec::new();
+                self.flatten(
+                    cells,
+                    RStyle {
+                        bold,
+                        ..RStyle::BODY
+                    },
+                    &mut pieces,
+                );
+                let w = self
+                    .wrap(&pieces, size, f64::MAX)
+                    .iter()
+                    .map(|line| self.words_width(line, size))
+                    .fold(0.0_f64, f64::max)
+                    + 2.0 * pad_x;
+                let preferred = w.min(avail * 0.6);
+                if span == 1 {
+                    natural[col] = natural[col].max(preferred);
+                } else {
+                    spanning.push((col, span, preferred));
+                }
+            };
+            for (c, cell) in table.head.iter().enumerate().take(ncols) {
+                consider(0, c, cell, true);
             }
-        }
-        if financial.is_some() {
-            // Different rows can supply the longest integer and fractional
-            // portions. Reserve their combined width before scaling a narrow
-            // table, so each fitting numeric cell shares the same anchor.
-            for (c, value) in decimal.iter().enumerate() {
-                if aligns[c] == Align::Decimal {
-                    natural[c] = natural[c].max(value.before + value.after + 2.0 * pad_x);
+            for (row_index, row) in rows.iter().enumerate() {
+                let source_row = financial
+                    .as_ref()
+                    .map_or(row_index + 1, |rows| rows[row_index].source_index + 1);
+                for (c, cell) in row.iter().enumerate().take(ncols) {
+                    consider(source_row, c, cell, false);
                 }
             }
-        }
+            // Ordinary cells establish their own column's width first. A
+            // spanning cell requests only its remaining combined deficit;
+            // interior padding is recovered because the group has two edges.
+            for (column, span, preferred) in spanning {
+                let widths = &mut natural[column..column + span];
+                let deficit = (preferred - widths.iter().sum::<f64>()).max(0.0);
+                for width in widths {
+                    *width += deficit / span as f64;
+                }
+            }
+            if financial.is_some() {
+                // Different rows can supply the longest integer and fractional
+                // portions. Reserve their combined width before scaling a narrow
+                // table, so each fitting numeric cell shares the same anchor.
+                for (c, value) in decimal.iter().enumerate() {
+                    if aligns[c] == Align::Decimal {
+                        natural[c] = natural[c].max(value.before + value.after + 2.0 * pad_x);
+                    }
+                }
+            }
+            natural
+        };
+        let mut natural = measure(spans);
         let total: f64 = natural.iter().sum();
         // A normal fitting grid retains its historical placement. Once it
         // needs compression, reserve two table ems plus the requested padding
@@ -101,6 +126,17 @@ impl Poster {
             ((avail / minimum) as usize).max(1)
         };
         let panelled = capacity < ncols;
+        if panelled && !spans.is_empty() {
+            // Horizontal panels repeat an identifier column and may cut a
+            // merged group in two. Preserve every source cell with the same
+            // readable rectangular fallback used by the PDF backend.
+            spans = &[];
+            natural = measure(spans);
+            self.warnings.push(super::SvgWarning {
+                code: "svg_table_span_fallback",
+                message: "Column spans use a rectangular projection because the table requires horizontal panels".to_owned(),
+            });
+        }
         for columns in Panels::new(ncols, capacity) {
             let floor = minimum.min(avail / columns.len() as f64);
             let preferred: Vec<f64> = columns
@@ -125,19 +161,33 @@ impl Poster {
                     bold,
                     ..RStyle::BODY
                 };
-                let wrapped: Vec<Vec<Vec<Word>>> = (0..columns.len())
-                    .map(|c| {
+                let source_row = row_index.map_or(0, |index| {
+                    financial
+                        .as_ref()
+                        .map_or(index + 1, |rows| rows[index].source_index + 1)
+                });
+                let wrapped: Vec<(usize, f64, Vec<Vec<Word>>)> = (0..columns.len())
+                    .filter_map(|c| {
+                        let span = span_at(spans, source_row, columns[c]);
+                        if span == 0 {
+                            return None;
+                        }
+                        let width = widths[c..c + span].iter().sum::<f64>();
                         let mut pieces = Vec::new();
                         if let Some(cell) = cells.get(columns[c]) {
                             poster.flatten(cell, st, &mut pieces);
                         }
-                        let padding = cell_padding(widths[c], size, pad_x);
-                        poster.wrap(&pieces, size, (widths[c] - 2.0 * padding).max(1.0))
+                        let padding = cell_padding(width, size, pad_x);
+                        Some((
+                            c,
+                            width,
+                            poster.wrap(&pieces, size, (width - 2.0 * padding).max(1.0)),
+                        ))
                     })
                     .collect();
                 let row_h = wrapped
                     .iter()
-                    .map(|lines| {
+                    .map(|(_, _, lines)| {
                         lines
                             .iter()
                             .map(|line| poster.line_metrics(line, size * 0.8, leading).1)
@@ -146,10 +196,10 @@ impl Poster {
                     .fold(leading, f64::max)
                     + 2.0 * pad_y;
                 let mut cx = l;
-                for (c, cell_lines) in wrapped.iter().enumerate() {
-                    let source_column = columns[c];
-                    let padding = cell_padding(widths[c], size, pad_x);
-                    let cell_w = widths[c] - 2.0 * padding;
+                for (c, width, cell_lines) in &wrapped {
+                    let source_column = columns[*c];
+                    let padding = cell_padding(*width, size, pad_x);
+                    let cell_w = *width - 2.0 * padding;
                     let mut line_top = top + pad_y;
                     for line in cell_lines {
                         let line_w = poster.words_width(line, size);
@@ -168,8 +218,8 @@ impl Poster {
                                             && decimal[source_column].before
                                                 + decimal[source_column].after
                                                 + 2.0 * padding
-                                                <= widths[c]
-                                            && line_w + 2.0 * padding <= widths[c]
+                                                <= *width
+                                            && line_w + 2.0 * padding <= *width
                                     })
                                     .and_then(|_| financial_tables::line_measure(line));
                                 match anchor {
@@ -188,7 +238,7 @@ impl Poster {
                         poster.draw_words(line, x, line_top + ascent, size);
                         line_top += height;
                     }
-                    cx += widths[c];
+                    cx += width;
                 }
                 row_h
             };
@@ -239,16 +289,39 @@ impl Poster {
                 });
             }
             let mut cx = l;
-            for w in widths.iter().take(widths.len().saturating_sub(1)) {
-                cx += w;
-                self.ops.push(Op::Rule {
-                    x1: cx,
-                    y1: table_top,
-                    x2: cx,
-                    y2: table_bottom,
-                    ink: Ink::BorderMuted,
-                    w: 0.5,
-                });
+            for (column, width) in widths
+                .iter()
+                .enumerate()
+                .take(widths.len().saturating_sub(1))
+            {
+                cx += width;
+                if spans.is_empty() {
+                    self.ops.push(Op::Rule {
+                        x1: cx,
+                        y1: table_top,
+                        x2: cx,
+                        y2: table_bottom,
+                        ink: Ink::BorderMuted,
+                        w: 0.5,
+                    });
+                    continue;
+                }
+                // A merged cell has no interior vertical border. Paint the
+                // boundary only for source rows in which it separates cells.
+                let mut row_top = table_top;
+                for (row, &bottom) in bottoms.iter().enumerate() {
+                    if span_at(spans, row, columns[column + 1]) != 0 {
+                        self.ops.push(Op::Rule {
+                            x1: cx,
+                            y1: row_top,
+                            x2: cx,
+                            y2: bottom,
+                            ink: Ink::BorderMuted,
+                            w: 0.5,
+                        });
+                    }
+                    row_top = bottom;
+                }
             }
             self.ops.push(Op::Rule {
                 x1: l,
@@ -352,3 +425,20 @@ fn cell_padding(width: f64, size: f64, requested: f64) -> f64 {
 #[cfg(test)]
 #[path = "table_tests.rs"]
 mod tests;
+
+/// Query already-validated sorted span metadata without allocating a dense grid.
+fn span_at(spans: &[TableColumnSpan], row: usize, column: usize) -> usize {
+    let end = spans.partition_point(|span| (span.row, span.column) <= (row, column));
+    if let Some(span) = end.checked_sub(1).and_then(|index| spans.get(index))
+        && span.row == row
+        && column < span.column + span.span
+    {
+        if column == span.column { span.span } else { 0 }
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+#[path = "table_span_tests.rs"]
+mod span_tests;

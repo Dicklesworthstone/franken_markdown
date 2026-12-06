@@ -136,6 +136,7 @@ fn table_rows_reserve_full_formula_height() {
     let formula = word.formula.unwrap();
     let expected = (formula.formula.ascent + formula.formula.descent) * formula.size;
     let table = Table {
+        col_spans: Vec::new(),
         head: vec![vec![Inline::Text("H".into())]],
         align: vec![Align::Left],
         rows: vec![vec![vec![Inline::Math(source.into())]]],

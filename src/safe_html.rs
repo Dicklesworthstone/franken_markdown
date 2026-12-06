@@ -50,9 +50,9 @@ const MAX_TABLE_PADDING_CELLS: usize = 512 * 1024;
 /// its source rows as paragraphs, with visible cell separators and a strong
 /// first row. Inline content and row order are retained without expanding the
 /// sparse grid. Tables within the limit keep their ordinary native structure.
-/// Supported HTML spans retain each cell at its original grid origin, with
-/// empty covered slots. Overlapping or row-extending spans use the same text
-/// fallback; the native AST does not claim merged-cell painting.
+/// Supported horizontal HTML spans retain merged-cell geometry and empty
+/// covered slots. Tables with vertical spans keep the rectangular projection.
+/// Overlapping or row-extending spans use the same text fallback.
 #[must_use]
 pub fn lower(doc: &Document) -> Cow<'_, Document> {
     if !blocks_have_html(&doc.blocks) {
@@ -312,6 +312,9 @@ fn lower_blocks_with_tables(
                     .collect(),
             })),
             Block::Table(table) => out.push(Block::Table(Table {
+                // Admit before lowering: removing an empty HTML wrapper must
+                // not reactivate invalid metadata that covered source content.
+                col_spans: table.column_spans().unwrap_or(&[]).to_vec(),
                 align: table.align.clone(),
                 head: table.head.iter().map(|cell| lower_inlines(cell)).collect(),
                 rows: table
@@ -1689,7 +1692,12 @@ fn table_blocks_from_spanned_rows(
                 });
             if padding.is_some_and(|padding| claim_table_padding(budget, padding)) {
                 // The grid is already rectangular; do not charge it twice.
-                table_blocks_from_rows(plan.into_grid(rows), None)
+                let spans = plan.column_spans(&rows);
+                let mut blocks = table_blocks_from_rows(plan.into_grid(rows), None);
+                if let [Block::Table(table)] = blocks.as_mut_slice() {
+                    table.col_spans = spans;
+                }
+                blocks
             } else {
                 table_rows_as_paragraphs(table_spans::source_rows(rows))
             }
@@ -1749,6 +1757,7 @@ fn table_blocks_from_rows(
         return Vec::new();
     };
     vec![Block::Table(Table {
+        col_spans: Vec::new(),
         align: vec![Align::None; columns],
         head,
         rows: rows.collect(),
@@ -2878,6 +2887,7 @@ mod tests {
                 }),
                 Block::BlockQuote(vec![Block::Paragraph(vec![text("quoted")])]),
                 Block::Table(Table {
+                    col_spans: Vec::new(),
                     align: vec![Align::None, Align::None],
                     head: vec![vec![text("A")], vec![text("B")]],
                     rows: vec![vec![

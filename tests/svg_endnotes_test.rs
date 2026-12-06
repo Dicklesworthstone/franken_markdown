@@ -197,6 +197,7 @@ fn rich_notes_retain_code_lists_tables_math_and_styles_in_order() {
             }],
         }),
         Block::Table(Table {
+            col_spans: Vec::new(),
             align: vec![Align::Right],
             head: vec![vec![text("Value")]],
             rows: vec![vec![vec![text("42")]]],

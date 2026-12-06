@@ -325,6 +325,7 @@ fn huge_tables_stream_rows_and_oversized_cells_with_financial_parity() {
     for second_align in [Align::Right, Align::Decimal] {
         let doc = Document {
             blocks: vec![Block::Table(Table {
+                col_spans: Vec::new(),
                 align: vec![Align::Left, second_align],
                 head: vec![
                     vec![Inline::Text("Name".into())],

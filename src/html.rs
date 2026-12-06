@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
-use crate::ast::{Align, Block, Document, Inline, List};
+use crate::ast::{Align, Block, Document, Inline, List, TableColumnSpan};
 use crate::fonts::{self, FontStyle};
 use crate::highlight::{Span, highlight_supported_into};
 use crate::text::Font;
@@ -1304,40 +1304,72 @@ fn render_table<'a, 'b>(
         "<div class=\"table-wrap\" role=\"region\" aria-label=\"Markdown table\" tabindex=\"0\">\n",
     );
     out.push_str("<table>\n<thead>\n<tr>");
-    render_table_cells(&table.head, &table.align, "<th", "</th>", out, opts, state);
+    let spans = table.column_spans().unwrap_or(&[]);
+    render_table_cells(
+        &table.head,
+        &table.align,
+        table_row_spans(spans, 0),
+        true,
+        out,
+        opts,
+        state,
+    );
     out.push_str("</tr>\n</thead>\n<tbody>\n");
-    for row in &table.rows {
+    for (index, row) in table.rows.iter().enumerate() {
         out.push_str("<tr>");
-        render_table_cells(row, &table.align, "<td", "</td>", out, opts, state);
+        render_table_cells(
+            row,
+            &table.align,
+            table_row_spans(spans, index + 1),
+            false,
+            out,
+            opts,
+            state,
+        );
         out.push_str("</tr>\n");
     }
     out.push_str("</tbody>\n</table>\n");
     out.push_str("</div>\n");
 }
 
+fn table_row_spans(spans: &[TableColumnSpan], row: usize) -> &[TableColumnSpan] {
+    let start = spans.partition_point(|span| span.row < row);
+    let end = spans.partition_point(|span| span.row <= row);
+    &spans[start..end]
+}
+
 fn render_table_cells(
     cells: &[Vec<Inline>],
     align: &[Align],
-    open: &str,
-    close: &str,
+    spans: &[TableColumnSpan],
+    header: bool,
     out: &mut String,
     opts: &HtmlOptions,
     state: &mut RenderState<'_>,
 ) {
-    let aligned_len = cells.len().min(align.len());
-    let (aligned_cells, unaligned_cells) = cells.split_at(aligned_len);
-    for (cell, align) in aligned_cells.iter().zip(&align[..aligned_len]) {
-        out.push_str(open);
-        out.push_str(align_attr(*align));
+    let mut spans = spans.iter().peekable();
+    let mut covered_until = 0;
+    for (column, cell) in cells.iter().enumerate() {
+        if column < covered_until {
+            continue;
+        }
+        out.push_str(if header { "<th" } else { "<td" });
+        if let Some(span) = spans.peek().filter(|span| span.column == column) {
+            out.push_str(" colspan=\"");
+            push_u64(out, span.span as u64);
+            out.push('"');
+            if header {
+                out.push_str(" scope=\"colgroup\"");
+            }
+            covered_until = column + span.span;
+            spans.next();
+        }
+        out.push_str(align_attr(
+            align.get(column).copied().unwrap_or(Align::None),
+        ));
         out.push('>');
         render_inlines(cell, out, opts, state);
-        out.push_str(close);
-    }
-    for cell in unaligned_cells {
-        out.push_str(open);
-        out.push('>');
-        render_inlines(cell, out, opts, state);
-        out.push_str(close);
+        out.push_str(if header { "</th>" } else { "</td>" });
     }
 }
 

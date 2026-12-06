@@ -186,6 +186,7 @@ mod tests {
                 }],
             })]),
             Block::Table(Table {
+                col_spans: Vec::new(),
                 align: vec![Align::Left],
                 head: vec![vec![note_ref("x")]],
                 rows: vec![vec![vec![note_ref("x")]]],

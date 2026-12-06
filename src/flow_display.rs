@@ -29,6 +29,7 @@ mod inline;
 mod limits;
 mod lists;
 mod normalize;
+mod table_spans;
 use inline::emit_inlines;
 pub use inline::{FlowInlineRun, FlowInlineStyle, FlowMathStyle, active_link_target};
 pub use lists::FlowListItem;
@@ -230,6 +231,9 @@ struct BlockMeta {
     publication_only: bool,
     // One allocation per parsed table, shared by its header and all body rows.
     table_alignments: std::sync::Arc<[Align]>,
+    // Empty means an ordinary rectangular row; zero marks a covered slot.
+    // Origins retain their physical column count for both layout paths.
+    table_col_spans: Vec<usize>,
     // Opt-in table presentation remains attached to real source rows.
     table_footing: Vec<crate::table_format::FootingRule>,
     // Numeric boundary resolved from the source AST before note projection.
@@ -788,12 +792,16 @@ impl ResumableFlowDisplay {
                         .iter()
                         .enumerate()
                         .map(|(index, cell)| {
+                            let span_columns = meta.cell_column_span(index);
+                            if span_columns == 0 {
+                                return None;
+                            }
                             images.estimate_text(
                                 cell,
                                 meta.cell_images.get(index).map_or(&[], Vec::as_slice),
                                 x + index as f32 * cell_width,
                                 y,
-                                cell_width,
+                                cell_width * span_columns as f32,
                                 14.0,
                                 20.0,
                                 role,
@@ -816,14 +824,19 @@ impl ResumableFlowDisplay {
                     let mut children = Vec::new();
                     for ((index, cell), estimated) in cells.iter().enumerate().zip(estimated_cells)
                     {
+                        let span_columns = meta.cell_column_span(index);
+                        if span_columns == 0 {
+                            continue;
+                        }
                         let cell_x = x + index as f32 * cell_width;
+                        let merged_width = cell_width * span_columns as f32;
                         if let Some(content) = estimated {
                             content.paint(&mut list);
                         } else {
                             push_text(
                                 &mut list,
                                 cell,
-                                DisplayRect::new(cell_x, y, cell_width, 20.0),
+                                DisplayRect::new(cell_x, y, merged_width, 20.0),
                                 14.0,
                                 role,
                                 span,
@@ -837,7 +850,7 @@ impl ResumableFlowDisplay {
                             },
                             text: cell.clone(),
                             source_span: span,
-                            bounds: DisplayRect::new(cell_x, y, cell_width, row_height),
+                            bounds: DisplayRect::new(cell_x, y, merged_width, row_height),
                             children: Vec::new(),
                         });
                     }
@@ -872,7 +885,7 @@ impl ResumableFlowDisplay {
                         } else {
                             AccessibleReadingRole::TableRow
                         },
-                        text: cells.join(" | "),
+                        text: meta.table_reading_text(cells),
                         source_span: span,
                         bounds,
                         children,
@@ -1186,7 +1199,8 @@ fn prepare_document(
                             FlowDisplayError::BudgetExceeded("table alignment bytes".to_owned())
                         })?;
                     let alignments: std::sync::Arc<[Align]> = table.align.as_slice().into();
-                    if table.align.contains(&Align::Decimal) {
+                    let column_spans = table.column_spans().unwrap_or(&[]);
+                    if table.align.contains(&Align::Decimal) && column_spans.is_empty() {
                         let columns = table
                             .rows
                             .iter()
@@ -1224,6 +1238,19 @@ fn prepare_document(
                         let mut cells = Vec::new();
                         let mut row_meta = meta.clone();
                         row_meta.table_alignments = std::sync::Arc::clone(&alignments);
+                        let source_row = if index == 0 {
+                            0
+                        } else {
+                            financial
+                                .as_ref()
+                                .map_or(index, |rows| rows[index - 1].source_index + 1)
+                        };
+                        row_meta.table_col_spans = table_spans::row_map(
+                            column_spans,
+                            source_row,
+                            row.len(),
+                            output.remaining_bytes(),
+                        )?;
                         if let Some(financial) = &financial {
                             row_meta.table_source_row = Some(if index == 0 {
                                 0
@@ -1251,7 +1278,8 @@ fn prepare_document(
                                     .collect();
                             }
                         }
-                        let mut remaining = output.remaining_bytes();
+                        let mut remaining = output.remaining_bytes()
+                            - row_meta.table_col_spans.len() * std::mem::size_of::<usize>();
                         for cell in row {
                             let (text, runs, images, rest) = inline::collect(
                                 &notes.inlines(cell),

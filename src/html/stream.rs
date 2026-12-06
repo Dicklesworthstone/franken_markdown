@@ -6,7 +6,7 @@
 use std::io::{self, Write};
 
 use super::{HtmlOptions, RenderState, Span, financial_tables};
-use crate::ast::{Align, Block, Document, Inline, List, Table};
+use crate::ast::{Align, Block, Document, Inline, List, Table, TableColumnSpan};
 use crate::table_format::FootingRule;
 
 const BUFFER_BYTES: usize = 64 * 1024;
@@ -455,12 +455,29 @@ fn table<W: Write + ?Sized>(
             out.text("</tr>\n")?;
         }
     } else {
+        let spans = table.column_spans().unwrap_or(&[]);
         out.text("<table>\n<thead>\n<tr>")?;
-        table_cells(&table.head, &table.align, true, out, opts, state)?;
+        table_cells(
+            &table.head,
+            &table.align,
+            super::table_row_spans(spans, 0),
+            true,
+            out,
+            opts,
+            state,
+        )?;
         out.text("</tr>\n</thead>\n<tbody>\n")?;
-        for row in &table.rows {
+        for (index, row) in table.rows.iter().enumerate() {
             out.text("<tr>")?;
-            table_cells(row, &table.align, false, out, opts, state)?;
+            table_cells(
+                row,
+                &table.align,
+                super::table_row_spans(spans, index + 1),
+                false,
+                out,
+                opts,
+                state,
+            )?;
             out.text("</tr>\n")?;
         }
     }
@@ -470,13 +487,29 @@ fn table<W: Write + ?Sized>(
 fn table_cells<W: Write + ?Sized>(
     cells: &[Vec<Inline>],
     align: &[Align],
+    spans: &[TableColumnSpan],
     header: bool,
     out: &mut Output<'_, W>,
     opts: &HtmlOptions,
     state: &mut RenderState<'_>,
 ) -> io::Result<()> {
+    let mut spans = spans.iter().peekable();
+    let mut covered_until = 0;
     for (column, cell) in cells.iter().enumerate() {
+        if column < covered_until {
+            continue;
+        }
         out.text(if header { "<th" } else { "<td" })?;
+        if let Some(span) = spans.peek().filter(|span| span.column == column) {
+            out.text(" colspan=\"")?;
+            out.number(span.span as u64)?;
+            out.text("\"")?;
+            if header {
+                out.text(" scope=\"colgroup\"")?;
+            }
+            covered_until = column + span.span;
+            spans.next();
+        }
         out.text(super::align_attr(
             align.get(column).copied().unwrap_or(Align::None),
         ))?;

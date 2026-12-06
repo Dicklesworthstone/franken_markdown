@@ -20,7 +20,11 @@ pub(crate) struct FinancialRow<'a> {
 }
 
 pub(crate) fn financial_rows(table: &Table) -> Option<Vec<FinancialRow<'_>>> {
-    if !table.align.contains(&Align::Decimal) {
+    // Footing marker rows belong to financial pipe tables. Merged cells keep
+    // their original row identity; mixed caller-built tables use right alignment.
+    if !table.align.contains(&Align::Decimal)
+        || table.column_spans().is_some_and(|spans| !spans.is_empty())
+    {
         return None;
     }
     let columns = table

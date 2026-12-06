@@ -117,15 +117,78 @@ pub enum Align {
     Decimal,
 }
 
-/// A GFM pipe table: a header row, a per-column alignment, and body rows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A horizontal merged cell in a table's physical column grid.
+///
+/// Row zero is the header; subsequent rows are indexed from one. The origin
+/// cell owns its content, and the next `span - 1` cells must be empty. Entries
+/// in [`Table::col_spans`] must be sorted by `(row, column)` and nonoverlapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TableColumnSpan {
+    pub row: usize,
+    pub column: usize,
+    pub span: usize,
+}
+
+/// A table: a header row, per-column alignment, and body rows.
+///
+/// Ordinary GFM pipe tables have no column spans. Safe HTML lowering also
+/// preserves supported horizontal merged cells in this shared representation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Table {
-    /// Per-column alignment (length defines the column count).
+    /// Per-column alignment. Missing entries use unspecified alignment.
     pub align: Vec<Align>,
     /// Header cells (one inline sequence per column).
     pub head: Vec<Vec<Inline>>,
     /// Body rows; each row is a list of cells.
     pub rows: Vec<Vec<Vec<Inline>>>,
+    /// Sparse horizontal merged-cell geometry. Covered positions remain empty
+    /// in the rectangular grid. Invalid metadata is ignored as a whole, so a
+    /// caller cannot hide nonempty cells or make renderers index outside a row.
+    pub col_spans: Vec<TableColumnSpan>,
+}
+
+impl Table {
+    /// Physical column count, including caller-provided ragged rows.
+    #[must_use]
+    pub fn column_count(&self) -> usize {
+        self.align
+            .len()
+            .max(self.head.len())
+            .max(self.rows.iter().map(Vec::len).max().unwrap_or(0))
+    }
+
+    /// Admit all merged-cell geometry once before laying out or emitting cells.
+    ///
+    /// `None` selects the ordinary rectangular representation for the complete
+    /// table. Validation is linear in the metadata and its disjoint covered
+    /// slots, and allocates no additional grid. Consumers can walk the returned
+    /// sorted slice alongside their rows without validating each cell again.
+    #[must_use]
+    pub fn column_spans(&self) -> Option<&[TableColumnSpan]> {
+        let mut previous: Option<(usize, usize)> = None;
+        for span in &self.col_spans {
+            let row = if span.row == 0 {
+                &self.head
+            } else {
+                self.rows.get(span.row - 1)?
+            };
+            let end = span.column.checked_add(span.span)?;
+            if span.span < 2
+                || end > row.len()
+                || previous.is_some_and(|(prev_row, prev_end)| {
+                    span.row < prev_row || (span.row == prev_row && span.column < prev_end)
+                })
+                || row
+                    .get(span.column + 1..end)?
+                    .iter()
+                    .any(|cell| !cell.is_empty())
+            {
+                return None;
+            }
+            previous = Some((span.row, end));
+        }
+        Some(&self.col_spans)
+    }
 }
 
 /// An inline-level element.

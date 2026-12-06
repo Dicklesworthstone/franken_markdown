@@ -1,11 +1,11 @@
 //! Bounded rectangular projection of HTML table spans.
 //!
-//! The native Markdown table has no merged-cell representation. Preserve each
-//! authored cell at its HTML grid origin and leave covered slots empty, rather
-//! than shifting later values into the wrong columns. Overlapping spans and
-//! spans requiring additional implied rows keep the original text fallback.
+//! Preserve each authored cell at its HTML grid origin. Horizontal-only tables
+//! additionally retain merged-cell geometry; tables with vertical spans keep
+//! the established rectangular projection. Overlapping spans and spans
+//! requiring additional implied rows keep the original text fallback.
 
-use crate::ast::Inline;
+use crate::ast::{Inline, TableColumnSpan};
 
 pub(super) struct Cell {
     pub inlines: Vec<Inline>,
@@ -63,6 +63,33 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    /// Keep geometry in final row order, including deferred footer groups.
+    /// Vertical spans require coupled row heights and retain the complete
+    /// rectangular projection, rather than partially merging the table.
+    pub fn column_spans(&self, rows: &[Row]) -> Vec<TableColumnSpan> {
+        if rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| cell.rows != 1)
+        {
+            return Vec::new();
+        }
+        let mut spans = Vec::new();
+        for ((row, origins), &target) in rows.iter().zip(&self.origins).zip(&self.targets) {
+            for (cell, &column) in row.cells.iter().zip(origins) {
+                if cell.columns > 1 {
+                    spans.push(TableColumnSpan {
+                        row: target,
+                        column,
+                        span: cell.columns,
+                    });
+                }
+            }
+        }
+        spans.sort_unstable_by_key(|span| (span.row, span.column));
+        spans
+    }
+
     pub fn into_grid(self, rows: Vec<Row>) -> Vec<Vec<Vec<Inline>>> {
         let mut grid = vec![vec![Vec::new(); self.columns]; rows.len()];
         for ((row, origins), target) in rows.into_iter().zip(self.origins).zip(self.targets) {

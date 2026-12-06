@@ -5136,7 +5136,12 @@ fn parse_table_profiled(
         i += 1;
     }
     Some((
-        Table { align, head, rows },
+        Table {
+            align,
+            head,
+            rows,
+            col_spans: Vec::new(),
+        },
         TableExtent {
             lines: i,
             padding_exhausted,

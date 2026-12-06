@@ -11,6 +11,7 @@ fn text(value: impl Into<String>) -> Vec<Inline> {
 
 fn table(columns: usize) -> Table {
     Table {
+        col_spans: Vec::new(),
         align: vec![Align::Left; columns],
         head: (0..columns).map(|c| text(format!("H{c:02}"))).collect(),
         rows: vec![(0..columns).map(|c| text(format!("W{c:02}"))).collect()],
@@ -192,6 +193,7 @@ fn panelled_rich_cells_keep_links_math_images_alignment_and_financial_rules() {
         }]
     };
     let table = Table {
+        col_spans: Vec::new(),
         align: vec![
             Align::Left,
             Align::Decimal,

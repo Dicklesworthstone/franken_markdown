@@ -1298,16 +1298,18 @@ Honest about what the renderer does not do yet.
   Raw HTML lowering checks the same padding budget before allocating a grid.
   An over-budget HTML table retains every source row as a paragraph, with cell
   separators and an emphasized header; styles, links and images remain intact.
-- **HTML table spans preserve column placement in native output.** PDF, SVG and Flow
-  retain each `rowspan`/`colspan` cell at its original grid
-  origin and leave covered slots empty, so later values stay under the right
-  columns. Row-group boundaries and `rowspan="0"` remain meaningful. This is
-  a rectangular projection, without merged borders or multi-level header
-  associations; overlapping, row-extending or over-budget spans preserve the
-  authored rows as readable paragraphs. HTML and EPUB retain real spanning
+- **Horizontal HTML table cells merge in native output.** PDF, SVG and Flow
+  measure and wrap `colspan` cells across their combined column width. PDF
+  retains one logical cell with `/ColSpan` and the actual intersecting header
+  associations; SVG omits interior borders and Flow exposes combined accessible
+  bounds. Tables using vertical `rowspan`, or requiring horizontal PDF/SVG
+  panels, retain each cell at its original grid origin with empty covered slots.
+  Panel fallback produces an explicit diagnostic. Row groups and `rowspan="0"`
+  remain meaningful; overlapping, row-extending or over-budget spans preserve
+  the authored rows as readable paragraphs. HTML and EPUB retain spanning
   cells. EPUB also preserves captions, row groups, header scopes and rich nested
-  cell content through balanced safe XHTML; see [EPUB HTML tables](docs/EPUB_HTML_TABLES.md).
-  See [native HTML table spans](docs/HTML_TABLE_SPANS.md) for the rectangular projection.
+  cell content through balanced safe XHTML; see [EPUB HTML tables](docs/EPUB_HTML_TABLES.md)
+  and [native HTML table spans](docs/HTML_TABLE_SPANS.md) for supported geometry.
 - **Wide PDF tables use successive column panels.** Each panel can continue
   across pages with repeated headers. The first column repeats as row context
   when at least two columns fit; very narrow pages use single-column panels in
@@ -1522,8 +1524,10 @@ with `--pdf-font body-regular=./Family.ttc --pdf-font-face 0`; the shared loader
 extracts standalone bytes before rendering. Library callers can use the same
 bounded extractor before supplying bytes to `FontAssets`. See
 [font collection selection](docs/FONT_COLLECTIONS.md). The checked subset and native outline
-paths reject unsupported glyph programs, including `seac` and computational
-Type 2 operators, with explicit diagnostics. See [CFF1 support and limits](fmd-font/README.md#cff1-outlines).
+paths support 19 deterministic Type 2 computational and stack operators with
+bounded per-glyph transient storage. Unsupported programs, including `seac`
+and `random`, retain explicit diagnostics. See [CFF1 support and limits](fmd-font/README.md#cff1-outlines)
+and [Type 2 operators](docs/CFF_TYPE2_OPERATORS.md).
 
 Use `--font-embedding full` for HTML/EPUB to preserve the complete admitted font
 program and its shaping tables. That mode delegates glyph execution to the

@@ -103,6 +103,7 @@ pub mod epub;
 pub mod interactive;
 pub mod search_index;
 pub mod svg;
+mod table_columns;
 mod table_format;
 pub mod theme;
 mod toc;

@@ -27,17 +27,15 @@ grid position, with empty covered slots. Values following a vertical span stay
 under the correct columns. Coupled row heights, vertical merging across pages,
 and arbitrary multi-level headers remain unsupported.
 
-PDF horizontal panels preserve a merged cell when its complete contiguous
+PDF and SVG horizontal panels preserve a merged cell when its complete contiguous
 column range is present in that panel. A span entirely outside the panel has
 no effect. If any span is cut by a panel boundary, that panel keeps the complete
-rectangular projection and reports `table_span_fallback`; other panels can
-still retain their complete merged cells. This also applies to a repeated
-context column: repeating its origin cannot manufacture the rest of its span.
-
-SVG horizontal panels retain the rectangular projection and report
-`svg_table_span_fallback`. A wider page or content measure can keep merged
-cells together. Fallback preserves source content and does not claim merged
-logical PDF cells.
+rectangular projection; other panels can still retain their complete merged
+cells. PDF reports `table_span_fallback`; SVG reports
+`svg_table_span_fallback` once per affected authored table. This also applies
+to a repeated context column: repeating its origin cannot manufacture the rest
+of its span. A wider page or content measure can keep merged cells together.
+Fallback preserves source content and does not claim merged logical PDF cells.
 
 Ordinary pipe tables retain their existing output. Financial pipe-table marker
 rows remain unchanged. Caller-built tables combining merged cells with
@@ -114,7 +112,8 @@ The focused regression targets cover:
   combined-cell bounds, actual header IDs, empty origins, multipage ownership,
   panel fallback, and cache separation.
 - `src/svg/table_span_tests.rs`: final glyph positions, omitted interior
-  rules, rich links, invalid metadata, and panel fallback.
+  rules, rich links, complete spans in multiple panels, repeated context,
+  invalid metadata, and fallback limited to affected panels.
 - `src/flow_display/table_span_tests.rs`: normalized HTML, real-font layout,
   accessible bounds, source ownership, batching independence, and budgets.
 - `tests/safe_html_table_spans_test.rs`: vertical-span projection, row

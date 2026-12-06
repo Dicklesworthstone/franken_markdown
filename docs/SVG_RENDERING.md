@@ -205,6 +205,13 @@ mathematics and embedded images remain attached to their source cells; decimal
 alignment and financial footing rules follow the corresponding source columns
 across panels.
 
+Horizontal merged cells retain their combined width and omit interior borders
+when their complete source-column range fits in a panel. A panel cutting any
+merged cell keeps its rectangular projection, while complete spans in other
+panels remain merged. This includes a repeated context origin whose covered
+columns are absent. SVG reports `svg_table_span_fallback` once per affected
+authored table; all source text, styles, and links remain available.
+
 List items share a gutter measured from their actual font and largest marker;
 when a usable hanging layout cannot fit, the complete marker wraps above the
 item rather than overlapping it. Empty items still receive a line. Ordered

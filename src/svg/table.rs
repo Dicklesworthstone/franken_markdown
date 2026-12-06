@@ -50,8 +50,8 @@ impl Poster {
 
         // Validate once before painting. Empty covered cells stay in the AST,
         // while each supported span owns one measured and painted cell.
-        let mut spans = table.column_spans().unwrap_or(&[]);
-        let measure = |spans: &[TableColumnSpan]| {
+        let spans = table.column_spans().unwrap_or(&[]);
+        let measure = |poster: &Self, spans: &[TableColumnSpan]| {
             let mut natural = vec![size; ncols];
             let mut spanning = Vec::new();
             let mut consider = |row: usize, col: usize, cells: &[Inline], bold: bool| {
@@ -60,7 +60,7 @@ impl Poster {
                     return;
                 }
                 let mut pieces = Vec::new();
-                self.flatten(
+                poster.flatten(
                     cells,
                     RStyle {
                         bold,
@@ -68,10 +68,10 @@ impl Poster {
                     },
                     &mut pieces,
                 );
-                let w = self
+                let w = poster
                     .wrap(&pieces, size, f64::MAX)
                     .iter()
-                    .map(|line| self.words_width(line, size))
+                    .map(|line| poster.words_width(line, size))
                     .fold(0.0_f64, f64::max)
                     + 2.0 * pad_x;
                 let preferred = w.min(avail * 0.6);
@@ -114,7 +114,7 @@ impl Poster {
             }
             natural
         };
-        let mut natural = measure(spans);
+        let natural = measure(self, spans);
         let total: f64 = natural.iter().sum();
         // A normal fitting grid retains its historical placement. Once it
         // needs compression, reserve two table ems plus the requested padding
@@ -126,26 +126,35 @@ impl Poster {
             ((avail / minimum) as usize).max(1)
         };
         let panelled = capacity < ncols;
-        if panelled && !spans.is_empty() {
-            // Horizontal panels repeat an identifier column and may cut a
-            // merged group in two. Preserve every source cell with the same
-            // readable rectangular fallback used by the PDF backend.
-            spans = &[];
-            natural = measure(spans);
-            self.warnings.push(super::SvgWarning {
-                code: "svg_table_span_fallback",
-                message: "Column spans use a rectangular projection because the table requires horizontal panels".to_owned(),
-            });
-        }
+        let mut rectangular = None;
+        let mut span_fallback_reported = false;
         for columns in Panels::new(ncols, capacity) {
+            let projected =
+                crate::table_columns::project(spans, panelled.then_some(columns.as_slice()));
+            let panel_spans = projected.as_deref().unwrap_or(&[]);
+            let panel_natural: &[f64] = if projected.is_none() {
+                // A cut span falls back only in this panel. The ordinary
+                // measures are shared by every rejected panel, so a wide
+                // table cannot repeatedly reshape all of its source cells.
+                rectangular.get_or_insert_with(|| measure(self, &[]))
+            } else {
+                &natural
+            };
+            if projected.is_none() && !span_fallback_reported {
+                self.warnings.push(super::SvgWarning {
+                    code: "svg_table_span_fallback",
+                    message: "One or more table panels use a rectangular projection because a merged cell crosses a panel boundary".to_owned(),
+                });
+                span_fallback_reported = true;
+            }
             let floor = minimum.min(avail / columns.len() as f64);
             let preferred: Vec<f64> = columns
                 .iter()
                 .map(|&column| {
                     if panelled {
-                        natural[column].max(floor)
+                        panel_natural[column].max(floor)
                     } else {
-                        natural[column]
+                        panel_natural[column]
                     }
                 })
                 .collect();
@@ -168,7 +177,7 @@ impl Poster {
                 });
                 let wrapped: Vec<(usize, f64, Vec<Vec<Word>>)> = (0..columns.len())
                     .filter_map(|c| {
-                        let span = span_at(spans, source_row, columns[c]);
+                        let span = span_at(panel_spans, source_row, c);
                         if span == 0 {
                             return None;
                         }
@@ -295,7 +304,7 @@ impl Poster {
                 .take(widths.len().saturating_sub(1))
             {
                 cx += width;
-                if spans.is_empty() {
+                if panel_spans.is_empty() {
                     self.ops.push(Op::Rule {
                         x1: cx,
                         y1: table_top,
@@ -310,7 +319,7 @@ impl Poster {
                 // boundary only for source rows in which it separates cells.
                 let mut row_top = table_top;
                 for (row, &bottom) in bottoms.iter().enumerate() {
-                    if span_at(spans, row, columns[column + 1]) != 0 {
+                    if span_at(panel_spans, row, column + 1) != 0 {
                         self.ops.push(Op::Rule {
                             x1: cx,
                             y1: row_top,

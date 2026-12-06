@@ -511,7 +511,7 @@ struct TableSourceRow {
     columns: u32,
     /// Only spanning rows allocate this map; zero identifies a covered slot.
     col_spans: Option<std::sync::Arc<[u32]>>,
-    /// Horizontal panels deliberately retain the rectangular projection.
+    /// This horizontal panel cuts a merged cell and keeps its rectangular grid.
     col_span_fallback: bool,
 }
 
@@ -2836,7 +2836,7 @@ pub enum RenderWarning {
     },
     /// Paragraph alternatives were restricted by a mode, budget, or failed search.
     ParagraphPaginationLimited(PdfParagraphVariantReport),
-    /// Horizontal panels retained the rectangular projection of merged cells.
+    /// A horizontal panel cut a merged cell and retained its rectangular grid.
     TableSpanFallback,
 }
 
@@ -2880,7 +2880,7 @@ impl RenderWarning {
                 strategy.as_str()
             ),
             Self::ParagraphPaginationLimited(report) => report.limitation_message(),
-            Self::TableSpanFallback => "horizontal table panels retained the rectangular cell projection; merged column cells require a wider page measure to fit in one panel".to_string(),
+            Self::TableSpanFallback => "one or more horizontal table panels retained the rectangular cell projection because a merged cell crosses a panel boundary; use a wider page measure to keep that cell together".to_string(),
             Self::UnresolvedImage(dest) => format!(
                 "image '{dest}' has no --pdf-image mapping; rendered as alt text \
                  (add --pdf-image '{dest}=PATH')"
@@ -2943,7 +2943,8 @@ fn render_warnings_for_input(
     opts: &PdfOptions,
 ) -> Vec<RenderWarning> {
     let faces = Faces::load(opts).ok();
-    let (mut warnings, needs_layout) = source_render_warnings(input.document(), opts, faces.as_ref());
+    let (mut warnings, needs_layout) =
+        source_render_warnings(input.document(), opts, faces.as_ref());
     if let Some(faces) = faces
         && (opts.requests_optimal_pagination() || needs_layout)
     {
@@ -5134,6 +5135,7 @@ struct TableLayoutKey {
 impl TableLayoutKey {
     fn new(
         table: &Table,
+        col_spans: &[crate::ast::TableColumnSpan],
         indent: f32,
         page: PageGeom,
         font_size: f32,
@@ -5187,7 +5189,7 @@ impl TableLayoutKey {
                 .iter()
                 .map(|&align| align_cache_code(align))
                 .collect(),
-            col_spans: table.column_spans().unwrap_or(&[]).to_vec(),
+            col_spans: col_spans.to_vec(),
             head,
             rows,
         })
@@ -19070,6 +19072,8 @@ struct TableLayoutSpec<'a> {
     /// A horizontal panel selects source columns without changing the source
     /// table's financial-row semantics. `None` keeps the ordinary cached path.
     columns: Option<&'a [usize]>,
+    /// Complete table geometry admitted before splitting into horizontal panels.
+    col_spans: &'a [crate::ast::TableColumnSpan],
     /// Normalize financial rows on the complete table, before selecting columns.
     financial_rows: Option<&'a [crate::table_format::FinancialRow<'a>]>,
     faces: &'a Faces,
@@ -19216,6 +19220,7 @@ fn layout_table(
     let page = cx.page;
     let nominal_size = cx.type_scale.table;
     let spacing = spacing::Policy::new(cx.opts);
+    let col_spans = table.column_spans().unwrap_or(&[]);
     let financial_rows = crate::table_format::financial_rows(table);
     let ncol = table
         .head
@@ -19245,6 +19250,7 @@ fn layout_table(
                 nominal_size,
                 spacing,
                 columns: Some(&columns),
+                col_spans,
                 financial_rows: financial_rows.as_deref(),
                 faces: cx.faces,
                 width_cache: &cx.width_cache,
@@ -19261,6 +19267,7 @@ fn layout_table(
         nominal_size,
         spacing,
         columns: None,
+        col_spans,
         financial_rows: financial_rows.as_deref(),
         faces: cx.faces,
         width_cache: &cx.width_cache,
@@ -19272,6 +19279,7 @@ fn layout_table(
     // heading or unnecessarily shrink the later table's formula.
     let Some(mut key) = TableLayoutKey::new(
         table,
+        col_spans,
         indent,
         page,
         nominal_size,
@@ -19399,13 +19407,9 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
     if ncol == 0 {
         return;
     }
-    let admitted_spans = table.column_spans().unwrap_or(&[]);
-    let col_span_fallback = spec.columns.is_some() && !admitted_spans.is_empty();
-    let horizontal_spans = if spec.columns.is_none() {
-        admitted_spans
-    } else {
-        &[]
-    };
+    let projected_spans = table_colspans::project(spec.col_spans, spec.columns);
+    let col_span_fallback = projected_spans.is_none();
+    let horizontal_spans = projected_spans.as_deref().unwrap_or(&[]);
     let head_spans = table_colspans::row(horizontal_spans, 0, ncol);
     let row_spans: Vec<_> = if horizontal_spans.is_empty() {
         Vec::new()
@@ -19650,9 +19654,8 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
         // page. Consider all cells together: ascenders in one cell and deep
         // subscripts in another share the same physical baseline.
         let spans = cell_spans.map(std::convert::AsRef::as_ref);
-        let cell_width = |column| {
-            table_colspans::width(&colw, column, table_colspans::span(spans, column), pad)
-        };
+        let cell_width =
+            |column| table_colspans::width(&colw, column, table_colspans::span(spans, column), pad);
         let mut prepared = Cow::Borrowed(cells);
         if cells.iter().flatten().any(|tok| is_inline_math(tok.slot)) {
             let cells = prepared.to_mut();
@@ -38484,6 +38487,7 @@ mod pdf_writer_tests {
             nominal_size: cx.type_scale.table,
             spacing: super::spacing::Policy::new(cx.opts),
             columns: None,
+            col_spans: table.column_spans().unwrap_or(&[]),
             financial_rows: financial_rows.as_deref(),
             faces: cx.faces,
             width_cache: &cx.width_cache,
@@ -38835,8 +38839,16 @@ mod pdf_writer_tests {
         };
 
         assert!(
-            TableLayoutKey::new(&table, 0.0, test_page_geom(), 10.0, Default::default(), 0.0)
-                .is_none(),
+            TableLayoutKey::new(
+                &table,
+                &[],
+                0.0,
+                test_page_geom(),
+                10.0,
+                Default::default(),
+                0.0
+            )
+            .is_none(),
             "the table cache key must bound inline node count, not just text bytes"
         );
     }

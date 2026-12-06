@@ -126,10 +126,7 @@ fn any_vertical_span_keeps_the_complete_rectangular_projection() {
         let actual = table(&lowered);
         assert!(actual.col_spans.is_empty());
         assert_eq!(actual.head, vec![text("Group"), text("Year"), vec![]]);
-        assert_eq!(
-            actual.rows,
-            vec![vec![vec![], text("Left"), text("Right")]]
-        );
+        assert_eq!(actual.rows, vec![vec![vec![], text("Left"), text("Right")]]);
         assert!(!html(&lowered).contains("colspan="));
     }
 }

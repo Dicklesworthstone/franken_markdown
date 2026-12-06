@@ -130,8 +130,7 @@ fn stack_and_storage_operators_preserve_lower_operands() {
     // 2^40 - 2 is exact in f64 and exceeds even a signed 32-bit host index.
     // Its remainder modulo three is two, giving [20, 30, 10] on top.
     assert_eq!(
-        outlined_expression("10 20 30 3 32767 1 add dup mul 1024 mul 2 sub roll sub sub")
-            .commands,
+        outlined_expression("10 20 30 3 32767 1 add dup mul 1024 mul 2 sub roll sub sub").commands,
         rectangle_at(0.0, 50.0)
     );
 }
@@ -266,19 +265,29 @@ fn computational_stack_growth_and_instruction_fuel_stay_bounded() {
     assert!(program_font(code(&accepted), &[]).cff_outline(0).is_ok());
     let overflow = format!("1{} endchar", " dup".repeat(48));
     assert_eq!(
-        program_font(code(&overflow), &[]).cff_outline(0).unwrap_err().kind,
+        program_font(code(&overflow), &[])
+            .cff_outline(0)
+            .unwrap_err()
+            .kind,
         Kind::BudgetExceeded
     );
     let exhausted = format!("{}endchar", "0 drop ".repeat(50_000));
     assert_eq!(
-        program_font(code(&exhausted), &[]).cff_outline(0).unwrap_err().kind,
+        program_font(code(&exhausted), &[])
+            .cff_outline(0)
+            .unwrap_err()
+            .kind,
         Kind::BudgetExceeded
     );
 }
 
 #[test]
 fn random_reserved_seac_and_truncated_escape_stay_explicit_errors() {
-    for program in [code("random endchar"), vec![12, 0, 14], code("0 0 65 66 endchar")] {
+    for program in [
+        code("random endchar"),
+        vec![12, 0, 14],
+        code("0 0 65 66 endchar"),
+    ] {
         let error = program_font(program, &[]).cff_outline(0).unwrap_err();
         assert_eq!(error.kind, Kind::UnsupportedOperator);
         assert_eq!(error.table, *b"CFF ");

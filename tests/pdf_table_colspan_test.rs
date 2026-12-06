@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use franken_markdown::{
     Align, Block, Document, Inline, PageMargins, PageSize, PdfEmitOptions, PdfOptions,
     PdfPageEmission, Table, TableColumnSpan, parse_markdown, render_pdf, render_pdf_document,
-    render_pdf_emitted, safe_html,
+    render_pdf_document_emitted, render_pdf_emitted, safe_html,
 };
 
 fn object(pdf: &[u8], id: usize) -> &[u8] {
@@ -202,6 +202,37 @@ fn options() -> PdfOptions {
     options
 }
 
+fn numbered_table(columns: usize) -> Table {
+    Table {
+        align: vec![Align::Left; columns],
+        head: (0..columns)
+            .map(|column| vec![Inline::Text(format!("H{column}"))])
+            .collect(),
+        rows: vec![
+            (0..columns)
+                .map(|column| vec![Inline::Text(format!("B{column}"))])
+                .collect(),
+        ],
+        col_spans: Vec::new(),
+    }
+}
+
+fn merge_cell(table: &mut Table, row: usize, column: usize, span: usize, text: &str) {
+    let cells = if row == 0 {
+        &mut table.head
+    } else {
+        &mut table.rows[row - 1]
+    };
+    cells[column] = vec![Inline::Text(text.to_owned())];
+    for covered in &mut cells[column + 1..column + span] {
+        covered.clear();
+    }
+    table.col_spans.push(TableColumnSpan { row, column, span });
+    table
+        .col_spans
+        .sort_unstable_by_key(|span| (span.row, span.column));
+}
+
 struct Node {
     id: usize,
     parent: usize,
@@ -235,7 +266,10 @@ fn nodes(pdf: &[u8]) -> Vec<Node> {
 }
 
 fn children<'a>(nodes: &'a [Node], parent: &Node) -> Vec<&'a Node> {
-    nodes.iter().filter(|node| node.parent == parent.id).collect()
+    nodes
+        .iter()
+        .filter(|node| node.parent == parent.id)
+        .collect()
 }
 
 fn header_id(node: &Node) -> &str {
@@ -377,7 +411,7 @@ fn repeated_headers_and_wrapped_cells_keep_single_logical_spanning_owners() {
 }
 
 #[test]
-fn horizontal_panels_and_invalid_metadata_keep_the_rectangular_output() {
+fn crossing_spans_and_invalid_metadata_keep_the_rectangular_output() {
     let table = Table {
         align: vec![Align::Left; 12],
         head: (0..12)
@@ -386,7 +420,7 @@ fn horizontal_panels_and_invalid_metadata_keep_the_rectangular_output() {
         rows: vec![
             (0..12)
                 .map(|column| {
-                    if column == 1 {
+                    if column == 7 {
                         Vec::new()
                     } else {
                         vec![Inline::Text(format!("B{column}"))]
@@ -396,7 +430,7 @@ fn horizontal_panels_and_invalid_metadata_keep_the_rectangular_output() {
         ],
         col_spans: vec![TableColumnSpan {
             row: 1,
-            column: 0,
+            column: 6,
             span: 2,
         }],
     };
@@ -415,12 +449,12 @@ fn horizontal_panels_and_invalid_metadata_keep_the_rectangular_output() {
         panic!("table")
     };
     table.col_spans.clear();
-    assert_eq!(
-        panelled,
-        render_pdf_document(&doc, &options).unwrap()
-    );
+    assert_eq!(panelled, render_pdf_document(&doc, &options).unwrap());
 
-    let mut invalid = safe_html::lower(&parse_markdown("<table><tr><th>A</th><th>B</th></tr><tr><td colspan=2>Span</td></tr></table>")).into_owned();
+    let mut invalid = safe_html::lower(&parse_markdown(
+        "<table><tr><th>A</th><th>B</th></tr><tr><td colspan=2>Span</td></tr></table>",
+    ))
+    .into_owned();
     let Block::Table(table) = &mut invalid.blocks[0] else {
         panic!("table")
     };
@@ -437,8 +471,180 @@ fn horizontal_panels_and_invalid_metadata_keep_the_rectangular_output() {
 }
 
 #[test]
+fn horizontal_panels_keep_complete_spans_and_remap_header_ownership() {
+    // A 240pt measure fits seven physical columns. The second panel repeats
+    // column zero, then carries columns 7..12 at new local column positions.
+    let first_word = "o".repeat(10);
+    let second_word = "z".repeat(15);
+    let mut table = numbered_table(12);
+    table.head[0] = vec![Inline::Text("ID".to_owned())];
+    merge_cell(&mut table, 0, 1, 2, "Group One");
+    merge_cell(&mut table, 0, 8, 3, "Group Two");
+    merge_cell(&mut table, 1, 1, 2, &first_word);
+    merge_cell(&mut table, 1, 8, 3, &second_word);
+    table.rows.push(
+        (0..12)
+            .map(|column| vec![Inline::Text(format!("C{column}"))])
+            .collect(),
+    );
+    let doc = Document {
+        blocks: vec![Block::Table(table)],
+    };
+    let options = options();
+    let pdf = render_pdf_document(&doc, &options).unwrap();
+    assert!(
+        franken_markdown::pdf::render_warnings(&doc, &options)
+            .iter()
+            .all(|warning| warning.code() != "table_span_fallback")
+    );
+    let tree = nodes(&pdf);
+    let tables: Vec<_> = tree.iter().filter(|node| node.tag == "Table").collect();
+    assert_eq!(tables.len(), 2);
+    let first_rows = children(&tree, tables[0]);
+    let second_rows = children(&tree, tables[1]);
+    let first_head = children(&tree, first_rows[0]);
+    let second_head = children(&tree, second_rows[0]);
+    assert_eq!(first_head.len(), 6);
+    assert_eq!(second_head.len(), 4);
+    assert!(first_head[1].body.contains("/ColSpan 2"));
+    assert!(second_head[2].body.contains("/ColSpan 3"));
+    assert_ne!(header_id(first_head[0]), header_id(second_head[0]));
+    let first_body = children(&tree, first_rows[1]);
+    let second_body = children(&tree, second_rows[1]);
+    assert_eq!(first_body.len(), 6);
+    assert_eq!(second_body.len(), 4);
+    assert_eq!(headers(first_body[1]), vec![header_id(first_head[1])]);
+    assert_eq!(headers(second_body[2]), vec![header_id(second_head[2])]);
+    let ordinary_first = children(&tree, first_rows[2]);
+    let ordinary_second = children(&tree, second_rows[2]);
+    assert_eq!(ordinary_first.len(), 7);
+    assert_eq!(ordinary_second.len(), 6);
+    for cell in &ordinary_first[1..3] {
+        assert_eq!(headers(cell), vec![header_id(first_head[1])]);
+    }
+    for cell in &ordinary_second[2..5] {
+        assert_eq!(headers(cell), vec![header_id(second_head[2])]);
+    }
+    assert_eq!(headers(ordinary_second[0]), vec![header_id(second_head[0])]);
+    let paint = runs(&pdf);
+    assert_eq!(paint.iter().filter(|run| run.text == "ID").count(), 2);
+    for (text, next_column) in [(&first_word, "C2"), (&second_word, "C9")] {
+        let merged: Vec<_> = paint.iter().filter(|run| run.text == *text).collect();
+        assert_eq!(
+            merged.len(),
+            1,
+            "merged panel cells wrap at their combined width"
+        );
+        let merged = merged[0];
+        let next = paint.iter().find(|run| run.text == next_column).unwrap();
+        assert!(merged.x + merged.width > next.x);
+        assert!(merged.x >= 36.0 && merged.x + merged.width <= 276.01);
+        assert_eq!(merged.size, 10.0);
+    }
+    assert_eq!(
+        pdf,
+        render_pdf_document_emitted(
+            &doc,
+            &options,
+            PdfEmitOptions {
+                emission: PdfPageEmission::Monolithic,
+                ..PdfEmitOptions::default()
+            }
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn a_repeated_context_column_cannot_borrow_unrelated_columns_to_complete_its_span() {
+    let mut table = numbered_table(12);
+    merge_cell(&mut table, 1, 0, 2, "B0");
+    let doc = Document {
+        blocks: vec![Block::Table(table)],
+    };
+    let options = options();
+    let pdf = render_pdf_document(&doc, &options).unwrap();
+    let tree = nodes(&pdf);
+    let tables: Vec<_> = tree.iter().filter(|node| node.tag == "Table").collect();
+    assert_eq!(tables.len(), 2);
+    let first_rows = children(&tree, tables[0]);
+    let second_rows = children(&tree, tables[1]);
+    let first_head = children(&tree, first_rows[0]);
+    let second_head = children(&tree, second_rows[0]);
+    let first_body = children(&tree, first_rows[1]);
+    let second_body = children(&tree, second_rows[1]);
+    assert_eq!(first_body.len(), 6);
+    assert_eq!(second_body.len(), 6);
+    assert!(first_body[0].body.contains("/ColSpan 2"));
+    assert_eq!(
+        headers(first_body[0]),
+        vec![header_id(first_head[0]), header_id(first_head[1])]
+    );
+    assert!(
+        second_body
+            .iter()
+            .all(|cell| !cell.body.contains("/ColSpan"))
+    );
+    assert_eq!(headers(second_body[0]), vec![header_id(second_head[0])]);
+    assert_eq!(runs(&pdf).iter().filter(|run| run.text == "B0").count(), 2);
+    assert_eq!(
+        franken_markdown::pdf::render_warnings(&doc, &options)
+            .iter()
+            .filter(|warning| warning.code() == "table_span_fallback")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_crossing_span_does_not_disable_merged_cells_in_unaffected_panels() {
+    let mut table = numbered_table(14);
+    merge_cell(&mut table, 0, 1, 2, "OK");
+    merge_cell(&mut table, 0, 12, 2, "CUT");
+    let doc = Document {
+        blocks: vec![Block::Table(table)],
+    };
+    let options = options();
+    let pdf = render_pdf_document(&doc, &options).unwrap();
+    let tree = nodes(&pdf);
+    let tables: Vec<_> = tree.iter().filter(|node| node.tag == "Table").collect();
+    assert_eq!(tables.len(), 3);
+    for (index, table) in tables.iter().enumerate() {
+        let rows = children(&tree, table);
+        let head = children(&tree, rows[0]);
+        assert_eq!(
+            head.iter()
+                .filter(|cell| cell.body.contains("/ColSpan 2"))
+                .count(),
+            usize::from(index == 0)
+        );
+    }
+    let paint = runs(&pdf);
+    assert_eq!(paint.iter().filter(|run| run.text == "B0").count(), 3);
+    for column in 1..14 {
+        assert_eq!(
+            paint
+                .iter()
+                .filter(|run| run.text == format!("B{column}"))
+                .count(),
+            1
+        );
+    }
+    assert_eq!(
+        franken_markdown::pdf::render_warnings(&doc, &options)
+            .iter()
+            .filter(|warning| warning.code() == "table_span_fallback")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn cached_tables_keep_distinct_rectangular_and_merged_layouts() {
-    let mut doc = safe_html::lower(&parse_markdown("<table><tr><th>A</th><th>B</th></tr><tr><td colspan=2>One merged cell</td></tr></table>")).into_owned();
+    let mut doc = safe_html::lower(&parse_markdown(
+        "<table><tr><th>A</th><th>B</th></tr><tr><td colspan=2>One merged cell</td></tr></table>",
+    ))
+    .into_owned();
     let merged = doc.blocks[0].clone();
     let Block::Table(table) = &mut doc.blocks[0] else {
         panic!("table")

@@ -1302,9 +1302,12 @@ Honest about what the renderer does not do yet.
   measure and wrap `colspan` cells across their combined column width. PDF
   retains one logical cell with `/ColSpan` and the actual intersecting header
   associations; SVG omits interior borders and Flow exposes combined accessible
-  bounds. Tables using vertical `rowspan`, or requiring horizontal PDF/SVG
-  panels, retain each cell at its original grid origin with empty covered slots.
-  Panel fallback produces an explicit diagnostic. Row groups and `rowspan="0"`
+  bounds. PDF panels preserve merged cells whose complete column range fits;
+  panels cutting a span, SVG panels, and tables using vertical `rowspan` retain
+  the rectangular projection with empty covered slots. Panel fallback produces
+  an explicit diagnostic. Flow coalesces boundaries hidden by every row, so a
+  large merged-only grid can fit a narrow viewport while real columns retain
+  their constraints. Row groups and `rowspan="0"`
   remain meaningful; overlapping, row-extending or over-budget spans preserve
   the authored rows as readable paragraphs. HTML and EPUB retain spanning
   cells. EPUB also preserves captions, row groups, header scopes and rich nested

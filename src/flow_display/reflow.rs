@@ -733,6 +733,8 @@ where
         let mut preferred = Vec::<f64>::new();
         let mut decimals = Vec::<financial::DecimalMeasure>::new();
         let mut spanning = Vec::new();
+        let mut boundaries: Option<Vec<bool>> = None;
+        let mut shortest_row = usize::MAX;
         for (block, meta) in rows {
             let (cells, role) = match block {
                 DisplayBlock::TableHeader { cells } => (cells, FlowTextRole::TableHeader),
@@ -744,15 +746,29 @@ where
             if cells.len() > self.options.max_items {
                 return Err(FlowLayoutError::BudgetExceeded("table columns"));
             }
+            let previous_columns = minimum.len();
+            shortest_row = shortest_row.min(cells.len());
             if cells.len() > minimum.len() {
                 minimum.resize(cells.len(), 1.0);
                 preferred.resize(cells.len(), 1.0);
                 decimals.resize(cells.len(), financial::DecimalMeasure::default());
             }
+            if boundaries.is_some() || !meta.table_col_spans.is_empty() {
+                let count = minimum
+                    .len()
+                    .checked_add(1)
+                    .ok_or(FlowLayoutError::BudgetExceeded("table columns"))?;
+                let exposed = boundaries.get_or_insert_with(|| vec![true; previous_columns + 1]);
+                exposed.resize(count, false);
+            }
             for (column, text) in cells.iter().enumerate() {
                 let span_columns = meta.cell_column_span(column);
                 if span_columns == 0 {
                     continue;
+                }
+                if let Some(exposed) = &mut boundaries {
+                    exposed[column] = true;
+                    exposed[column + span_columns] = true;
                 }
                 let runs = super::inline::render_runs(
                     meta.cell_runs.get(column).map(Vec::as_slice).unwrap_or(&[]),
@@ -793,10 +809,35 @@ where
                 }
             }
         }
+        // A boundary hidden by every authored row does not need its own
+        // padding or minimum glyph width. Keep the source grid for painting,
+        // but allocate those inseparable physical columns as one track.
+        let groups = boundaries.and_then(|mut exposed| {
+            // Ragged rows paint missing trailing positions as ordinary cells.
+            exposed[shortest_row..].fill(true);
+            super::table_spans::ColumnGroups::new(&exposed)
+        });
+        if let Some(groups) = &groups {
+            minimum = groups.collapse(&minimum);
+            preferred = groups.collapse(&preferred);
+            for (column, span, min, ideal) in &mut spanning {
+                (*column, *span) = groups.span(*column, *span);
+                if *span == 1 {
+                    // A formerly wide source span may now be one visible
+                    // track. Establish all such intrinsic widths before
+                    // satisfying demands that still span several tracks.
+                    minimum[*column] = minimum[*column].max(*min);
+                    preferred[*column] = preferred[*column].max(*ideal);
+                }
+            }
+        }
         // Fit the complete group, recovering every interior padding pair.
         // Existing single-column minima remain authoritative; only the unmet
         // combined requirement is shared across participating columns.
         for (column, span, min, ideal) in spanning {
+            if span == 1 {
+                continue;
+            }
             let padding = 8.0 * (span - 1) as f64;
             super::table_spans::distribute_deficit(
                 &mut minimum[column..column + span],
@@ -810,7 +851,12 @@ where
         for (ideal, decimal) in preferred.iter_mut().zip(&decimals) {
             *ideal = (*ideal).max(f64::from(decimal.before + decimal.after));
         }
-        Ok((table_column_edges(&minimum, &preferred, width)?, decimals))
+        let edges = table_column_edges(&minimum, &preferred, width)?;
+        let edges = match groups {
+            Some(groups) => groups.expand(&edges),
+            None => edges,
+        };
+        Ok((edges, decimals))
     }
 
     fn cell_measures(

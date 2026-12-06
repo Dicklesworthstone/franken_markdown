@@ -10,8 +10,8 @@ use std::sync::Arc;
 const COMPUTED: &[u8] = include_bytes!("../fonts/test-cff-computation/FmdComputed.otf");
 const LITERAL: &[u8] = include_bytes!("../fonts/test-cff-computation/FmdLiteral.otf");
 const LEFT_EDGES: [f64; 24] = [
-    90.0, 100.0, 125.0, 1.75, 85.0, 100.0, 9.0, 1.0, 1.0, 1.0, 1.0, 70.0,
-    150.0, 70.0, 75.0, 90.0, -80.0, 140.0, 90.0, 40.0, 0.0, 30.0, 95.0, 200.0,
+    90.0, 100.0, 125.0, 1.75, 85.0, 100.0, 9.0, 1.0, 1.0, 1.0, 1.0, 70.0, 150.0, 70.0, 75.0, 90.0,
+    -80.0, 140.0, 90.0, 40.0, 0.0, 30.0, 95.0, 200.0,
 ];
 
 #[test]

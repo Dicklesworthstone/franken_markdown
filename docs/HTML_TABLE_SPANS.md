@@ -27,11 +27,17 @@ grid position, with empty covered slots. Values following a vertical span stay
 under the correct columns. Coupled row heights, vertical merging across pages,
 and arbitrary multi-level headers remain unsupported.
 
-PDF and SVG tables requiring horizontal column panels also keep the complete
-rectangular projection. PDF reports `table_span_fallback`; SVG reports
-`svg_table_span_fallback`. A wider page or content measure can allow the table
-to fit in one panel and retain merging. Fallback preserves source content and
-does not claim merged logical PDF cells.
+PDF horizontal panels preserve a merged cell when its complete contiguous
+column range is present in that panel. A span entirely outside the panel has
+no effect. If any span is cut by a panel boundary, that panel keeps the complete
+rectangular projection and reports `table_span_fallback`; other panels can
+still retain their complete merged cells. This also applies to a repeated
+context column: repeating its origin cannot manufacture the rest of its span.
+
+SVG horizontal panels retain the rectangular projection and report
+`svg_table_span_fallback`. A wider page or content measure can keep merged
+cells together. Fallback preserves source content and does not claim merged
+logical PDF cells.
 
 Ordinary pipe tables retain their existing output. Financial pipe-table marker
 rows remain unchanged. Caller-built tables combining merged cells with
@@ -61,8 +67,13 @@ The complete grid is checked before allocation, with the existing ceiling of
 512K synthesized empty slots. Planning keeps one occupation row and one origin
 per authored cell, without expanding a dense temporary grid. Flow additionally
 admits row geometry against the caller's output-byte budget before allocating
-or publishing it. Its existing minimum width per physical column remains in
-force, including for tables with very large spans.
+or publishing it. Flow coalesces physical columns when every row hides their
+shared boundary inside a merged cell. These groups receive one width allocation
+and one pair of outer gutters, so a large authored span does not impose hundreds
+of invisible column minima. Any real cell boundary, including one in a later
+body row that has not yet been emitted, keeps its own layout constraint. The
+original physical grid and its resource limits remain intact; source ownership,
+links, and accessible cell bounds still belong to each authored origin.
 
 Overlapping spans, spans requiring extra implied rows beyond an authored row
 group, and over-budget grids retain every authored row as readable paragraphs

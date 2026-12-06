@@ -12,8 +12,8 @@ are produced, the known limitations of the line-based writer, and the explicit
 non-goals. It depends on **no third-party PDF parser** in production; the
 guarantees below are pinned by byte-level structural tests in
 `tests/pdf_test.rs`, `tests/pdf_accessibility_pages_test.rs`,
-`tests/pdf_table_accessibility_test.rs`, `tests/pdf_language_test.rs`, and
-`tests/pdf_note_accessibility_test.rs`.
+`tests/pdf_table_accessibility_test.rs`, `tests/pdf_table_colspan_test.rs`,
+`tests/pdf_language_test.rs`, and `tests/pdf_note_accessibility_test.rs`.
 
 The catalog language follows `PdfOptions.lang`, including regional tags such
 as `fr-CA`. An absent or blank language retains the default `en-US`; supplied
@@ -73,10 +73,12 @@ Cross-cutting guarantees, all asserted by tests:
   `/ParentTree` `/Nums` maps every content `/MCID`, in order, to the structure
   element that owns it. Each content-stream `/MCID` is referenced by exactly one
   structure `/MCR`.
-- **Complete table relationships.** Every rendered column has one header cell
-  and one data cell per body row, including empty positions. Data cells name
-  their header explicitly, with unique IDs across separate or cached tables,
-  page continuations, and footnotes. Empty cells add no glyphs or invented labels.
+- **Complete table relationships.** Each cell origin has one logical header or
+  data cell. Ordinary blank cells retain their positions; slots covered by a
+  merged cell do not create duplicate owners. Data cells explicitly name the
+  actual header origins intersecting their columns, with unique IDs across
+  separate or cached tables, horizontal panels, page continuations, and
+  footnotes. Empty origins add no glyphs or invented labels.
 - **Selectable text preserved.** `/ToUnicode` maps (including ligature glyphs)
   are unchanged, so copy/search still work over the tagged content.
 - **Logical elements span pages.** A source paragraph, link, code block, quote, list,
@@ -112,8 +114,9 @@ cell, so another column's paint cannot interrupt a wrapped link. Repeated
 headers replay the original segment-to-link mapping without advancing those
 logical runs.
 
-A table header ID is derived from the document-wide table identity and source
-column. Each data cell's `/Headers` array names that ID, and `/StructTreeRoot`
+A table header ID is derived from the document-wide table or panel identity and
+the header's physical origin column within it. Each data cell's `/Headers` array
+names the actual header origins intersecting its columns. `/StructTreeRoot`
 contains a byte-sorted `/IDTree` name tree mapping every ID to its header element.
 This follows the identifier and table-attribute requirements in
 [ISO 32000-1, Tables 322 and 349](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf).
@@ -200,17 +203,22 @@ independently cover their placement and pagination.
 These are deliberate consequences of a small, line-based, dependency-free writer.
 They are safe (they never corrupt the tree) and are candidates for future beads.
 
-- **Complex table headers and spanning cells** are not represented by the
-  Markdown AST. Header associations cover its single column-header row; row
-  headers, multiple header tiers, and row/column spans remain unsupported.
+- **Complex table headers and vertical spans** remain unsupported. Header
+  associations cover one column-header row; authored row headers, multiple
+  header tiers, and vertically merged cells retain the documented native
+  projection. [Horizontal spans](HTML_TABLE_SPANS.md) have one logical cell with
+  `/ColSpan` and associations to the actual intersecting header origins. A
+  horizontal panel preserves spans wholly contained in its columns; if it cuts
+  any span, that panel keeps its rectangular projection and reports
+  `table_span_fallback`. Other panels can retain their complete merged cells.
 
 ## Non-goals
 
 - Formal PDF/UA-1 or WCAG certification, or any dependency on a third-party PDF
   validator in the production build. External validators may be used as
   developer-only spot checks.
-- MathML / complex-table (multiple header tiers, spanning cells) structures, and full artifact
-  classification beyond keeping decoration out of the reading order.
+- MathML / complex-table (multiple header tiers, vertical spans) structures, and
+  full artifact classification beyond keeping decoration out of the reading order.
 
 ## Verification
 
@@ -234,6 +242,10 @@ repeated headers, distinct same-target links in separate cells, deterministic
 bytes, and parity between emitters.
 Same-target links within a cell also retain intervening content in `/K` order,
 including when the first link wraps across pages and its header repeats.
+
+`tests/pdf_table_colspan_test.rs` checks merged and empty origins, intersecting
+header associations, continued rows, combined emitted text bounds, panel-local
+projection and fallback, repeated context columns, and parity between emitters.
 
 Closing `qw1.9` cited:
 

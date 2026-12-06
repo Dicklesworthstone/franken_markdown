@@ -56,7 +56,11 @@ Sparse subsets preserve metrics and geometry; unused glyph programs disappear.
 The caller must supply every pre-shaped glyph that it needs.
 
 Supported Type 2 mechanics include standard drawing operators, flex operators,
-stem/hint masks, and bounded local/global subroutines. Name-keyed and CID-keyed
+stem/hint masks, deterministic arithmetic and conditionals, stack manipulation,
+glyph-local transient storage, and bounded local/global subroutines. Computation
+preserves pending widths and drawing operands, including across subroutine calls.
+See [Type 2 operator support and bounds](../docs/CFF_TYPE2_OPERATORS.md).
+Name-keyed and CID-keyed
 CFF1 with the standard design-unit top FontMatrix are supported. CID fonts
 use FDSelect format 0 or 3 to select each glyph's font dictionary and private
 subroutines. Calls from global subroutines retain that same local dictionary.
@@ -65,7 +69,7 @@ normalized subsets remain name-keyed OpenType CFF with fresh ascending glyph
 IDs, retaining the existing embedding format.
 
 CFF2, per-font-dictionary matrices, nonstandard top matrices, seac, and
-computational/random operators return typed refusals. CID font dictionaries,
+the nondeterministic random operator return typed refusals. CID font dictionaries,
 selectors, and charsets are validated before any glyph is decoded, including
 structures for glyphs outside the requested subset. Charsets support formats
 0, 1 and 2 and must contain unique, in-range CIDs. Selectors must cover every

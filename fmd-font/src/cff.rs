@@ -1,8 +1,8 @@
 //! Bounded CFF1 Type 2 decoding and deterministic, unhinted CFF subsetting.
 //! Name-keyed and CID-keyed fonts use the same outline VM and normalized
-//! subset writer. CFF2, per-FD matrices, seac and computational charstring
-//! operators are explicitly refused. Drawing, hints, flex and local/global
-//! subroutines are supported. Coordinates and advances are font design units.
+//! subset writer. Drawing, hints, flex, deterministic computation and
+//! local/global subroutines are supported. CFF2, per-FD matrices, seac and
+//! random are explicitly refused. Coordinates and advances are font design units.
 use crate::outline::Point;
 use crate::{
     EmbeddingFormat, Font, MISSING_GLYPH_REMAP, Subset, SubsetError, SubsetErrorKind as Kind,
@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod directory;
+#[cfg(test)]
+mod stack_tests;
 pub(crate) use directory::Directory;
 use directory::Index;
 
@@ -299,6 +301,7 @@ impl<'a> Cff<'a> {
             local,
             global: self.directory.global,
             stack: Vec::new(),
+            transient: [None; 32],
             out: Vec::new(),
             x: 0.0,
             y: 0.0,
@@ -332,6 +335,7 @@ struct Vm<'a> {
     local: Index,
     global: Index,
     stack: Vec<f64>,
+    transient: [Option<f64>; 32],
     out: Vec<Command>,
     x: f64,
     y: f64,
@@ -341,6 +345,120 @@ struct Vm<'a> {
     fuel: usize,
 }
 impl Vm<'_> {
+    fn pop_operand(&mut self, at: usize) -> Result<f64, SubsetError> {
+        self.stack.pop().ok_or(malformed(at))
+    }
+    fn push_operand(&mut self, value: f64, at: usize) -> Result<(), SubsetError> {
+        if !value.is_finite() {
+            return Err(malformed(at));
+        }
+        if self.stack.len() >= 48 {
+            return Err(err(Kind::BudgetExceeded, at));
+        }
+        self.stack.push(value);
+        Ok(())
+    }
+    // Computational operators consume only their top-of-stack operands. In
+    // particular, preserve pending widths and drawing arguments below them.
+    fn stack_operator(&mut self, op: u8, at: usize) -> Result<(), SubsetError> {
+        match op {
+            3 | 4 | 10..=12 | 15 | 24 => {
+                let right = self.pop_operand(at)?;
+                let left = self.pop_operand(at)?;
+                let value = match op {
+                    3 => f64::from(u8::from(left != 0.0 && right != 0.0)),
+                    4 => f64::from(u8::from(left != 0.0 || right != 0.0)),
+                    10 => left + right,
+                    11 => left - right,
+                    12 => left / right,
+                    15 => f64::from(u8::from(left == right)),
+                    _ => left * right,
+                };
+                self.push_operand(value, at)?;
+            }
+            5 | 9 | 14 | 26 => {
+                let value = self.pop_operand(at)?;
+                self.push_operand(
+                    match op {
+                        5 => f64::from(u8::from(value == 0.0)),
+                        9 => value.abs(),
+                        14 => -value,
+                        _ => value.sqrt(),
+                    },
+                    at,
+                )?;
+            }
+            18 => {
+                self.pop_operand(at)?;
+            }
+            20 => {
+                let index = integer(self.pop_operand(at)?, at)?;
+                let value = self.pop_operand(at)?;
+                *self.transient.get_mut(index).ok_or(malformed(at))? = Some(value);
+            }
+            21 => {
+                let index = integer(self.pop_operand(at)?, at)?;
+                let value = self
+                    .transient
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .ok_or(malformed(at))?;
+                self.push_operand(value, at)?;
+            }
+            22 => {
+                let right = self.pop_operand(at)?;
+                let left = self.pop_operand(at)?;
+                let second = self.pop_operand(at)?;
+                let first = self.pop_operand(at)?;
+                self.push_operand(if left <= right { first } else { second }, at)?;
+            }
+            27 => {
+                let value = self.stack.last().copied().ok_or(malformed(at))?;
+                self.push_operand(value, at)?;
+            }
+            28 => {
+                let len = self.stack.len();
+                if len < 2 {
+                    return Err(malformed(at));
+                }
+                self.stack.swap(len - 1, len - 2);
+            }
+            29 => {
+                let index = self.pop_operand(at)?;
+                if index.fract() != 0.0 {
+                    return Err(malformed(at));
+                }
+                // Negative indices copy the top value; larger-than-stack
+                // indices are undefined in Type 2 and are rejected here.
+                let index = integer(index.max(0.0), at)?;
+                let position = self
+                    .stack
+                    .len()
+                    .checked_sub(1)
+                    .and_then(|last| last.checked_sub(index))
+                    .ok_or(malformed(at))?;
+                self.push_operand(self.stack[position], at)?;
+            }
+            30 => {
+                let shift = self.pop_operand(at)?;
+                let count = integer(self.pop_operand(at)?, at)?;
+                if shift.fract() != 0.0 {
+                    return Err(malformed(at));
+                }
+                let start = self.stack.len().checked_sub(count).ok_or(malformed(at))?;
+                if count != 0 {
+                    // Reduce before converting: computed integer shifts may
+                    // exceed the host's integer range, including on WASM32.
+                    let shift = shift.rem_euclid(count as f64) as usize;
+                    self.stack[start..].rotate_right(shift);
+                }
+            }
+            // random is intentionally refused to keep glyphs reproducible.
+            _ => return Err(err(Kind::UnsupportedOperator, at)),
+        }
+        Ok(())
+    }
     fn point(&mut self, dx: f64, dy: f64) -> Result<Point, SubsetError> {
         self.x += dx;
         self.y += dy;
@@ -418,6 +536,14 @@ impl Vm<'_> {
                     return Err(malformed(at));
                 }
                 return Ok(false);
+            }
+            if op == 12 {
+                let escape = *d.get(p).ok_or(malformed(p))?;
+                if !matches!(escape, 34..=37) {
+                    p += 1;
+                    self.stack_operator(escape, at)?;
+                    continue;
+                }
             }
             let mut s = std::mem::take(&mut self.stack);
             match op {
@@ -978,8 +1104,17 @@ mod tests {
         Font::parse(assemble(&tables).unwrap()).unwrap()
     }
 
-    fn program_font(program: Vec<u8>, local: &[Vec<u8>]) -> Font {
+    pub(super) fn program_font(program: Vec<u8>, local: &[Vec<u8>]) -> Font {
+        program_font_with_globals(program, local, &[])
+    }
+
+    pub(super) fn program_font_with_globals(
+        program: Vec<u8>,
+        local: &[Vec<u8>],
+        global: &[Vec<u8>],
+    ) -> Font {
         let names = encode_index(&[b"FmdTest".to_vec()]).unwrap();
+        let global = encode_index(global).unwrap();
         let chars = encode_index(&[program]).unwrap();
         let top = |cs: usize, private: usize| {
             let mut dict = Vec::new();
@@ -990,11 +1125,12 @@ mod tests {
             dict.push(18);
             encode_index(&[dict]).unwrap()
         };
-        let cs = 4 + names.len() + top(0, 0).len() + 4;
+        let cs = 4 + names.len() + top(0, 0).len() + 2 + global.len();
         let mut cff = vec![1, 0, 4, 4];
         cff.extend(names);
         cff.extend(top(cs, cs + chars.len()));
-        cff.extend([0; 4]); // Empty strings and global subroutines.
+        cff.extend([0; 2]); // Empty strings.
+        cff.extend(global);
         cff.extend(chars);
         dict_int(&mut cff, 6); // Local subroutines immediately follow Private.
         cff.push(19);

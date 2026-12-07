@@ -59,7 +59,14 @@ first note. An authored heading called Notes retains ordinary heading rules.
 ### Current admission limits
 
 The integration offers alternatives for ordinary, blockquoted and list paragraphs,
-with at least four physical lines in both the baseline and every offered shape.
+with at least two physical lines in both the baseline and every offered shape.
+An ordinary four-line paragraph can reflow to three lines at its original
+type size. A paragraph introducing a figure, table, code block or child list
+in the same source container retains its original side of the three-line
+caption threshold so this change cannot create or discard a keep. Immediately
+after a heading, the planner skips reflow between a two-row shape and a longer
+shape because its three-row lookback can still price that heading at the
+following boundary.
 List alternatives also retain at least three visible rows, so a replacement cannot
 change the final-short-item penalty. This preserves the existing context-sensitive
 rules for short captions, heading followers, and final list items. Other blocks

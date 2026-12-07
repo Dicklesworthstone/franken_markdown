@@ -990,3 +990,114 @@ fn quotes_keep_baseline_layout_when_joint_selection_is_disabled() {
         );
     }
 }
+
+/// Isolate the page planner from line-breaking scores by supplying measured
+/// shapes of the same words at the same font size and measure.
+#[test]
+fn a_three_row_shape_saves_a_page_but_cannot_acquire_a_caption_keep() {
+    let mut opts = options_for(200.0, 200.0);
+    let faces = Faces::load(&opts).unwrap();
+    let short = crate::parse_markdown("one two three  \nfour five six  \nseven eight");
+    let (shape, _) = unselected(&short, &opts, &faces, PageGeom::from_theme(&opts.theme));
+    assert_eq!(shape.len(), 3);
+    let height: f32 = shape
+        .iter()
+        .map(|line| line_leading(line) + line.gap_after)
+        .sum();
+    opts.theme.page.size.height_pt = 72.0 + height + 0.1;
+    let page = PageGeom::from_theme(&opts.theme);
+
+    let original = "one two  \nthree four  \nfive six  \nseven eight";
+    for suffix in ["", "\n\n~~~text\nCode\n~~~"] {
+        let doc = crate::parse_markdown(&format!("{original}{suffix}"));
+        let (mut lines, mut candidates) = unselected(&doc, &opts, &faces, page);
+        assert_eq!(lines[0].flow.count, 4);
+        candidates.clear();
+        candidates.insert(
+            lines[0].flow.group,
+            4,
+            vec![Alternative {
+                lines: shape.clone(),
+                extra_demerits: 0,
+            }],
+        );
+        if suffix.is_empty() {
+            assert_eq!(
+                emitted_pages(&baseline_pdf(&lines, &opts, &faces, page)).len(),
+                2
+            );
+        }
+        let report = apply(&mut lines, page, &candidates);
+        if suffix.is_empty() {
+            assert_eq!(report.selected_alternatives, 1);
+            assert_eq!(lines.len(), 3);
+            assert_eq!(
+                emitted_pages(&baseline_pdf(&lines, &opts, &faces, page)).len(),
+                1
+            );
+        } else {
+            assert_eq!(report.offered_paragraphs, 0);
+            assert_eq!(lines[0].flow.count, 4);
+        }
+    }
+}
+
+#[test]
+fn candidate_split_costs_respect_the_preceding_headings_quote_scope() {
+    let doc = crate::parse_markdown(&format!(
+        "> ### A quoted heading\n\n{}",
+        compactable_prose()
+    ));
+    let opts = options_for(440.0, 196.0);
+    let faces = Faces::load(&opts).unwrap();
+    let (baseline, candidates) = unselected(&doc, &opts, &faces, PageGeom::from_theme(&opts.theme));
+    let start = baseline
+        .iter()
+        .position(|line| line.flow.kind == FlowKind::Paragraph)
+        .unwrap();
+    assert_eq!(start, 1);
+    let paragraph = &candidates.paragraphs[&baseline[start].flow.group];
+    let shape = finalized_shape(&baseline[start..], &paragraph.alternatives[0]);
+
+    let price = |heading: Line| {
+        let mut contextual = vec![heading];
+        contextual.extend_from_slice(&shape);
+        break_penalty(&contextual, 3)
+    };
+    let outside = price(baseline[0].clone());
+    assert_eq!(price(cost_context(&baseline[0])), outside);
+    let mut same_scope = baseline[0].clone();
+    same_scope.quote_bars.clear();
+    assert!(price(same_scope) > outside);
+}
+
+#[test]
+fn strict_pagination_reflows_three_lines_into_two_legal_page_fragments() {
+    let source =
+        "The old stone bridge stood beside the river while the town woke slowly. A small boat";
+    let mut opts = options_for(148.0, 43.0);
+    opts.strict_pagination = true;
+    let doc = crate::parse_markdown(source);
+    let faces = Faces::load(&opts).unwrap();
+    let page = PageGeom::from_theme(&opts.theme);
+    let (baseline, candidates) = unselected(&doc, &opts, &faces, page);
+    assert_eq!(baseline.len(), 3);
+    assert!(exact_height_page_breaks(&baseline, page).is_err());
+    let mut selected = baseline.clone();
+    let variants = apply(&mut selected, page, &candidates);
+    assert_eq!(variants.selected_alternatives, 1);
+    assert_eq!(
+        exact_height_page_breaks(&selected, page).unwrap().ends,
+        [2, 4]
+    );
+    assert!(selected.iter().all(|line| line.size == baseline[0].size));
+    let rows: Vec<String> = selected
+        .iter()
+        .map(|line| line.segs.iter().map(seg_display_text).collect())
+        .collect();
+    assert_eq!(rejoin_lines(rows.iter().map(String::as_str)), source);
+    let output = crate::render_pdf_reported(source, &opts).unwrap();
+    assert_eq!(output.pagination.paragraph_variants, variants);
+    assert!(output.pagination.page_breaks.is_exact());
+    assert_eq!(emitted_pages(&output.bytes).len(), 2);
+}

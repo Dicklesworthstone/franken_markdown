@@ -21833,7 +21833,9 @@ fn layout_inlines(
         let baseline_demerits = breaks.last().map_or(0, |line| line.demerits);
         let mut alternatives = Vec::new();
         for variant in variants.variants {
-            if variant.line_count < 4 || variant.line_count == baseline_count {
+            if variant.line_count < joint_pagination::MIN_PARAGRAPH_LINES
+                || variant.line_count == baseline_count
+            {
                 continue;
             }
             let mut lines = Vec::with_capacity(variant.line_count);
@@ -22114,7 +22116,9 @@ fn layout_prefixed_inlines(
         let baseline_demerits = breaks.last().map_or(0, |line| line.demerits);
         let mut alternatives = Vec::new();
         for variant in variants.variants {
-            if variant.line_count < 4 || variant.line_count == baseline_count {
+            if variant.line_count < joint_pagination::MIN_PARAGRAPH_LINES
+                || variant.line_count == baseline_count
+            {
                 continue;
             }
             let Some(marker) = candidate_marker.as_ref() else {

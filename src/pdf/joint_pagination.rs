@@ -2,11 +2,10 @@
 //!
 //! Shaping happens while the paragraph's tokens and fonts are available; the
 //! choice happens after block layout has finalized gaps and chapter boundaries.
-//! Ordinary, blockquoted and list paragraphs with at least four lines in every
+//! Ordinary, blockquoted and list paragraphs with at least two lines in every
 //! offered shape participate, including measured inline images and formulas.
-//! Full list ownership and first-line labels survive replacement. Those limits
-//! keep short-caption, list and heading boundary
-//! costs independent of choices in preceding blocks. Prepared page
+//! Full list ownership and first-line labels survive replacement. Admission
+//! preserves caption, list and heading costs at neighboring boundaries. Page
 //! notes reserve their unchanged measured bodies at each alternative's first
 //! citation; selecting a shape never turns the note region into body content.
 
@@ -18,6 +17,8 @@ use crate::pagination::height::{
 
 mod continued;
 
+/// Keep single-line paragraphs out of the optional adjacent-count search.
+pub(super) const MIN_PARAGRAPH_LINES: usize = 2;
 /// The counted KP search already has a state-cell bound. Bound its input here
 /// too, because its predecessor scan is quadratic in the number of breakpoints.
 const MAX_PARAGRAPH_ITEMS: usize = 1024;
@@ -94,7 +95,7 @@ impl Candidates {
         let work = items
             .saturating_mul(items)
             .saturating_mul(baseline_count.saturating_add(2));
-        if !self.enabled || baseline_count < 4 {
+        if !self.enabled || baseline_count < MIN_PARAGRAPH_LINES {
             return false;
         }
         let item_limit = items > MAX_PARAGRAPH_ITEMS;
@@ -207,6 +208,12 @@ pub(super) fn short_introduction_keeps_next(lines: &[Line], start: usize) -> boo
     let Some(after) = lines.get(end) else {
         return false;
     };
+    introduction_subject(first, after)
+}
+
+// A four-line paragraph could become an introduction after reflowing to
+// three lines. Check its source relationship independently of its line count.
+fn introduction_subject(first: &Line, after: &Line) -> bool {
     if after.page_break_before
         || after.flow.note_destination != 0
         || first.flow.note != after.flow.note
@@ -294,9 +301,21 @@ pub(super) fn options(page: PageGeom) -> HeightPaginationOptions {
     }
 }
 
+// Short-final-item costs count visible list rows, including when a hard
+// break produces an empty physical row. Keep both shapes above that cutoff.
+fn preserves_list_cost(lines: &[Line]) -> bool {
+    lines[0].list_path.is_empty()
+        || lines
+            .iter()
+            .filter(|line| line_has_visible_content(line))
+            .nth(2)
+            .is_some()
+}
+
 fn eligible(lines: &[Line], paragraph: &Paragraph) -> bool {
     lines.len() == paragraph.baseline_count
-        && lines.len() >= 4
+        && lines.len() >= MIN_PARAGRAPH_LINES
+        && preserves_list_cost(lines)
         && lines.iter().enumerate().all(|(index, line)| {
             line.flow.kind == FlowKind::Paragraph
                 && line.flow.index == index
@@ -424,7 +443,7 @@ fn cost_context(line: &Line) -> Line {
         gap_after: line.gap_after,
         rule: line.rule,
         rule_x: line.rule_x,
-        quote_bars: Vec::new(),
+        quote_bars: line.quote_bars.clone(),
         bg: line.bg,
         shade: line.shade,
         flow: line.flow,
@@ -433,7 +452,11 @@ fn cost_context(line: &Line) -> Line {
         table_cols: Vec::new(),
         table_source_row: None,
         table_footing: Vec::new(),
-        heading_source: None,
+        heading_source: line
+            .heading_source
+            .as_ref()
+            .filter(|source| source.starts_note_section)
+            .cloned(),
         text_ink: (0.0, 0.0),
         spacing: line.spacing,
         grid: line.grid,
@@ -567,7 +590,26 @@ fn select_reported(
             && eligible(&body[start..end], paragraph)
         {
             for alternative in &paragraph.alternatives {
-                if alternative.lines.len() < 4 {
+                let rows = alternative.lines.len();
+                if rows < MIN_PARAGRAPH_LINES {
+                    continue;
+                }
+                // Boundary costs look back three rows. With a two-row shape,
+                // a preceding heading could acquire or lose a proximity cost
+                // *after* the paragraph, outside this variant's split costs.
+                if rows.min(paragraph.baseline_count) == 2
+                    && start > 0
+                    && body[start - 1].flow.kind == FlowKind::Heading
+                {
+                    continue;
+                }
+                // Reflow may cross the three-line caption threshold only if
+                // there is no subject with which to create or lose a keep.
+                if (rows <= 3) != (paragraph.baseline_count <= 3)
+                    && body
+                        .get(end)
+                        .is_some_and(|after| introduction_subject(&body[start], after))
+                {
                     continue;
                 }
                 let shape = finalized_shape(&body[start..end], alternative);
@@ -576,16 +618,7 @@ fn select_reported(
                 {
                     continue;
                 }
-                // The final-short-list-item penalty counts visible rows, not
-                // physical rows. Forced blank lines cannot change that context
-                // from a long item to a one/two-row item during substitution.
-                if !shape[0].list_path.is_empty()
-                    && shape
-                        .iter()
-                        .filter(|line| line_has_visible_content(line))
-                        .count()
-                        < 3
-                {
+                if !preserves_list_cost(&shape) {
                     continue;
                 }
                 let reservations = if continued_notes {
@@ -611,8 +644,8 @@ fn select_reported(
                 };
                 // Heading penalties inspect the three preceding physical
                 // lines. Include that real context when pricing each shape.
-                // The >=4-line eligibility rule keeps costs at the *next*
-                // block boundary independent of which shape this one takes.
+                // Admission above keeps the following boundary's costs
+                // independent of which paragraph shape is chosen.
                 let prefix_start = start.saturating_sub(3);
                 let prefix_len = start - prefix_start;
                 let mut contextual: Vec<Line> = lines[prefix_start..start]

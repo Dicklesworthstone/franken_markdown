@@ -7321,7 +7321,7 @@ fn parse_bare_url_autolink(
         Some('h' | 'H') if starts_with_ascii_chars_ignore_case(chars, i, b"https://") => {
             (false, i + 8)
         }
-        Some('w' | 'W') if starts_with_ascii_chars_ignore_case(chars, i, b"www.") => (true, i),
+        Some('w' | 'W') if starts_with_ascii_chars_ignore_case(chars, i, b"www.") => (true, i + 4),
         _ => return None,
     };
 
@@ -7336,10 +7336,7 @@ fn parse_bare_url_autolink(
         return None;
     }
     end = trim_bare_url_suffix(chars, i, end);
-    if end == i || (is_www && end <= i + 4) {
-        return None;
-    }
-    if end < domain_start || !bare_url_domain_is_valid(&chars[domain_start..end], work) {
+    if end <= domain_start || !bare_url_domain_is_valid(&chars[domain_start..end], work) {
         return None;
     }
 
@@ -7369,6 +7366,9 @@ fn bare_url_domain_is_valid(chars: &[char], work: &mut InlineWorkBudget) -> bool
     for &ch in chars {
         scanned += 1;
         match ch {
+            // The prefix in www. is not host content. A path, port, or later
+            // label cannot supply an empty or punctuation-only first label.
+            '.' if !has_host_text => break,
             '.' => {
                 previous_has_underscore = current_has_underscore;
                 current_has_underscore = false;
@@ -7401,7 +7401,7 @@ fn parse_bare_email_autolink(
     i: usize,
     work: &mut InlineWorkBudget,
 ) -> Option<(String, String, usize)> {
-    if work.exhausted || !bare_url_left_boundary(chars, i) {
+    if work.exhausted || !bare_email_left_boundary(chars, i) {
         return None;
     }
     let end = scan_bare_email_end(chars, i, work)?;
@@ -7423,7 +7423,7 @@ fn parse_bare_protocol_autolink(
     i: usize,
     work: &mut InlineWorkBudget,
 ) -> Option<(String, String, usize)> {
-    if work.exhausted || !bare_url_left_boundary(chars, i) {
+    if work.exhausted || !bare_email_left_boundary(chars, i) {
         return None;
     }
     let (address_start, xmpp) = match chars.get(i) {
@@ -7487,6 +7487,9 @@ fn scan_bare_email_end(chars: &[char], i: usize, work: &mut InlineWorkBudget) ->
     }
     j += 1;
     let domain_start = j;
+    if chars.get(j) == Some(&'.') {
+        return None;
+    }
     while chars
         .get(j)
         .is_some_and(|&c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -7594,6 +7597,12 @@ fn bare_url_left_boundary(chars: &[char], i: usize) -> bool {
     chars.get(i - 1).is_some_and(|ch| {
         ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'' | '*' | '_' | '~')
     })
+}
+
+// Address lists commonly omit the space after their separator. Only the
+// following address owns a link; its separator remains ordinary source.
+fn bare_email_left_boundary(chars: &[char], i: usize) -> bool {
+    bare_url_left_boundary(chars, i) || (i > 0 && matches!(chars[i - 1], ',' | ';'))
 }
 
 const fn bare_url_trailing_punctuation(ch: char) -> bool {

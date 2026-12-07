@@ -1288,6 +1288,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     while (bareLocal(text[pos])) { charge(); pos++; }
     if (pos === start || text[pos] !== '@') return -1;
     const domain = ++pos;
+    if (text[domain] === '.') return -1;
     let dotted = false;
     while (bareDomain(text[pos])) {
       charge();
@@ -1333,6 +1334,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     for (let i = start; i < end; i++) {
       charge();
       const ch = text[i], code = text.charCodeAt(i);
+      if (ch === '.' && !host) return false;
       if (ch === '.') { previousUnderscore = currentUnderscore; currentUnderscore = false; }
       else if (ch === '_') currentUnderscore = true;
       else if (ch === '-') continue;
@@ -1354,15 +1356,17 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     return text[end] === '>' && !escaped(end);
   }
   function bareAutolinkAt(text, start, emails) {
-    if (start > 0 && !bareSpace(text[start - 1]) && !'([{\'"*_~'.includes(text[start - 1])) return null;
+    const boundary = start === 0 || bareSpace(text[start - 1]) || '([{\'"*_~'.includes(text[start - 1]);
+    const addressSeparator = emails && (text[start - 1] === ',' || text[start - 1] === ';');
+    if (!boundary && !addressSeparator) return null;
     if (!/[hHwW]/.test(text[start]) && !(emails && /[A-Za-z0-9.+-]/.test(text[start]))) return null;
     const prefix = text.slice(start, start + 8).toLowerCase();
     let end = -1, destination;
     const www = prefix.startsWith('www.');
-    if (www || prefix.startsWith('http://') || prefix.startsWith('https://')) {
+    if (boundary && (www || prefix.startsWith('http://') || prefix.startsWith('https://'))) {
       end = bareUrlEnd(text, start);
-      const domain = www ? start : start + (prefix.startsWith('https://') ? 8 : 7);
-      if (www && end <= start + 4 || end < domain || !bareHost(text, domain, end)) return null;
+      const domain = start + (www ? 4 : prefix.startsWith('https://') ? 8 : 7);
+      if (end <= domain || !bareHost(text, domain, end)) return null;
       if (www) destination = 'http://' + text.slice(start, end);
     } else if (emails && /[A-Za-z0-9.+-]/.test(text[start])) {
       const mailto = prefix.startsWith('mailto:'), xmpp = prefix.startsWith('xmpp:');

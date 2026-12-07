@@ -231,3 +231,56 @@ fn rejected_domain_rescans_share_the_inline_budget_and_reset_for_later_paragraph
     assert_eq!(destinations[0].dest, "/kept");
     assert_eq!(&source[destinations[0].range.clone()], "/kept");
 }
+
+#[test]
+fn empty_leading_domain_labels_cannot_supply_document_links() {
+    for source in [
+        "www./path",
+        "www.?query",
+        "www.:443",
+        "www..example",
+        "www.-.example",
+        "https://.example/path",
+        "user@.example",
+        "mailto:user@.example.test",
+        "xmpp:user@.example.test/chat",
+    ] {
+        assert_eq!(
+            parse_inlines(source),
+            vec![Inline::Text(source.into())],
+            "{source}"
+        );
+        assert!(
+            franken_markdown::parse::document_link_targets_with_profile(source, None)
+                .next()
+                .is_none()
+        );
+        assert_eq!(fragment(source), format!("<p>{source}</p>\n"));
+    }
+}
+
+#[test]
+fn address_lists_keep_each_recipient_and_its_exact_source_range() {
+    let source = "> café a@one.test,b@two.test;MAILTO:c@three.test,xmpp:d@four.test/chat";
+    let expected = [
+        ("a@one.test", "mailto:a@one.test"),
+        ("b@two.test", "mailto:b@two.test"),
+        ("MAILTO:c@three.test", "MAILTO:c@three.test"),
+        ("xmpp:d@four.test/chat", "xmpp:d@four.test/chat"),
+    ];
+    let targets: Vec<_> = franken_markdown::parse::document_link_targets_with_profile(source, None)
+        .map(|(range, dest)| (&source[range], dest))
+        .collect();
+    assert_eq!(
+        targets,
+        expected.map(|(label, dest)| (label, dest.to_owned()))
+    );
+    assert_eq!(
+        fragment("a@one.test,b@two.test;c@three.test"),
+        concat!(
+            "<p><a href=\"mailto:a@one.test\">a@one.test</a>,",
+            "<a href=\"mailto:b@two.test\">b@two.test</a>;",
+            "<a href=\"mailto:c@three.test\">c@three.test</a></p>\n"
+        ),
+    );
+}

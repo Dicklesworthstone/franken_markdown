@@ -48,3 +48,19 @@ test('ASCII exclusions and the separate email grammar still reject invalid angle
   }
   assert.doesNotMatch(render('<reader@\u00a0example.test>'), /<a\b/);
 });
+
+test('empty leading domain labels remain source text in offline exports', () => {
+  for (const source of ['www./path', 'www.?query', 'www.:443', 'www..example', 'www.-.example',
+    'https://.example/path', 'user@.example', 'mailto:user@.example.test', 'xmpp:user@.example.test/chat']) {
+    assert.equal(render(source), '<p>' + source + '</p>\n');
+  }
+  for (const source of ['www.-example', 'www.first..example/path', 'www._alpha.beta.gamma']) {
+    assert.equal(render(source), '<p><a href="http://' + source + '">' + source + '</a></p>\n');
+  }
+});
+
+test('compact address lists link each recipient and leave separators in the prose', () => {
+  assert.equal(render('a@one.test,b@two.test;MAILTO:c@three.test,xmpp:d@four.test/chat'),
+    '<p><a href="mailto:a@one.test">a@one.test</a>,<a href="mailto:b@two.test">b@two.test</a>;' +
+    '<a href="MAILTO:c@three.test">MAILTO:c@three.test</a>,xmpp:d@four.test/chat</p>\n');
+});

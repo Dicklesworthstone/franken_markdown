@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const SOURCE: &str = "He said \"it's done\"---twice... pages 3--5, and `\"--raw\"` stays.";
+const SOURCE: &str = "He said \"it's done\"---twice... pages 3--5, a\\-\\-b, and `\"--raw\"` stays.";
 
 fn fmd(args: &[&str], config: Option<&PathBuf>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fmd"));
@@ -76,7 +76,7 @@ fn smart_punctuation_is_opt_in_and_spares_code() {
         smart.contains("\u{201C}it\u{2019}s done\u{201D}\u{2014}twice\u{2026}"),
         "{smart}"
     );
-    assert!(smart.contains("pages 3\u{2013}5"), "{smart}");
+    assert!(smart.contains("pages 3\u{2013}5, a--b"), "{smart}");
     assert!(
         smart.contains("--raw"),
         "code spans keep their source text: {smart}"

@@ -26,9 +26,9 @@
 //! changed heading renumbers another heading or a reserved note identifier;
 //! links from outside the document see the new ids.
 //!
-//! Limits: the transform runs after parsing, so a backslash escape (`\"`,
-//! `\-\-`, `\.\.\.`) or a character reference (`&quot;`) cannot keep a
-//! straight mark; use a code span for text that must stay exact. Runs of
+//! For source Markdown use [`crate::parse::parse_with_smart_punctuation`] to
+//! retain straight punctuation written with escapes or character references.
+//! The AST-only transform has no access to the original spelling. Runs of
 //! four or more hyphens or dots are left alone, as are quotes with space on
 //! both sides. Leading elisions are recognized only for `'tis`, `'twas`,
 //! `'til`, `'em`, `'n'` and `'cause`; any other quote at the start of a word
@@ -41,10 +41,67 @@ use crate::ast::{Block, DefinitionItem, Document, Inline};
 /// Apply typographic punctuation to every prose run of `doc`; see the module
 /// documentation for exactly what changes. Idempotent.
 pub fn smarten_punctuation(doc: &mut Document) {
+    transform(doc, &BTreeMap::new());
+}
+
+pub(crate) fn is_smart_mark(ch: char) -> bool {
+    matches!(ch, '\'' | '"' | '-' | '.')
+}
+
+/// The source parser replaces U+0000 (including numeric references to zero)
+/// with U+FFFD before producing any text. Its opt-in tokenizer can therefore
+/// prefix a protected mark with NUL without colliding with authored content.
+/// Consume those private markers before looking up anchors or exposing the AST.
+/// Each recorded index addresses the flattened character stream of one inline run.
+pub(crate) fn finish_source_punctuation(doc: &mut Document, may_have_markers: bool) {
+    if !may_have_markers {
+        smarten_punctuation(doc);
+        return;
+    }
+    let mut protected = BTreeMap::new();
+    let mut run = 0;
+    visit_runs(&mut doc.blocks, &mut |inlines| {
+        let mut pieces = Vec::new();
+        collect(inlines, &mut pieces);
+        let mut index = 0;
+        for piece in pieces {
+            match piece {
+                Piece::Text(text) if text.contains('\0') => {
+                    text.retain(|ch| {
+                        if ch == '\0' {
+                            protected.entry(run).or_insert_with(Vec::new).push(index);
+                            false
+                        } else {
+                            index += 1;
+                            true
+                        }
+                    });
+                }
+                Piece::Text(text) => index += text.chars().count(),
+                Piece::Image(alt) => {
+                    alt.retain(|ch| ch != '\0');
+                    index += 1;
+                }
+                Piece::Context(_) => index += 1,
+            }
+        }
+        run += 1;
+    });
+    transform(doc, &protected);
+}
+
+fn transform(doc: &mut Document, protected: &BTreeMap<usize, Vec<usize>>) {
     // Ordinary prose needs no anchor inventory. Only transformed heading text
     // can change heading IDs, collision suffixes or reserved note identifiers.
     let original = headings_need_work(&doc.blocks).then(|| crate::html::heading_identifiers(doc));
-    smarten_blocks(&mut doc.blocks);
+    let mut run = 0;
+    visit_runs(&mut doc.blocks, &mut |inlines| {
+        smarten_inlines(
+            inlines,
+            protected.get(&run).map(Vec::as_slice).unwrap_or_default(),
+        );
+        run += 1;
+    });
     if let Some(original) = original {
         preserve_local_navigation(doc, original);
     }
@@ -158,30 +215,30 @@ fn push_fragment_identifier(id: &str, out: &mut String) {
     }
 }
 
-fn smarten_blocks(blocks: &mut [Block]) {
+fn visit_runs(blocks: &mut [Block], visit: &mut impl FnMut(&mut [Inline])) {
     for block in blocks {
         match block {
-            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => smarten_inlines(inlines),
+            Block::Heading { inlines, .. } | Block::Paragraph(inlines) => visit(inlines),
             Block::BlockQuote(children)
             | Block::FootnoteDefinition {
                 blocks: children, ..
             } => {
-                smarten_blocks(children);
+                visit_runs(children, visit);
             }
             Block::List(list) => {
                 for item in &mut list.items {
-                    smarten_blocks(&mut item.blocks);
+                    visit_runs(&mut item.blocks, visit);
                 }
             }
             Block::Table(table) => {
                 for cell in table.head.iter_mut().chain(table.rows.iter_mut().flatten()) {
-                    smarten_inlines(cell);
+                    visit(cell);
                 }
             }
             Block::DefinitionList(items) => {
                 for DefinitionItem { terms, definitions } in items {
                     for run in terms.iter_mut().chain(definitions.iter_mut()) {
-                        smarten_inlines(run);
+                        visit(run);
                     }
                 }
             }
@@ -198,6 +255,7 @@ fn smarten_blocks(blocks: &mut [Block]) {
 /// an opaque inline that only supplies context for its neighbours.
 enum Piece<'a> {
     Text(&'a mut String),
+    Image(&'a mut String),
     Context(char),
 }
 
@@ -214,12 +272,10 @@ fn collect<'a>(inlines: &'a mut [Inline], out: &mut Vec<Piece<'a>>) {
                 collect(children, out);
             }
             Inline::Link { content, .. } => collect(content, out),
-            Inline::Code(_)
-            | Inline::Math(_)
-            | Inline::Image { .. }
-            | Inline::FootnoteRef { .. } => {
+            Inline::Code(_) | Inline::Math(_) | Inline::FootnoteRef { .. } => {
                 out.push(Piece::Context(WORD));
             }
+            Inline::Image { alt, .. } => out.push(Piece::Image(alt)),
             Inline::SoftBreak | Inline::HardBreak | Inline::DisplayMath(_) => {
                 out.push(Piece::Context(' '));
             }
@@ -248,7 +304,7 @@ enum Action {
     Drop,
 }
 
-fn smarten_inlines(inlines: &mut [Inline]) {
+fn smarten_inlines(inlines: &mut [Inline], literal: &[usize]) {
     let mut pieces = Vec::new();
     collect(inlines, &mut pieces);
     if !pieces
@@ -269,11 +325,17 @@ fn smarten_inlines(inlines: &mut [Inline]) {
                     owner.push(Some(index));
                 }
             }
-            Piece::Context(ch) => {
-                chars.push(*ch);
+            Piece::Context(_) | Piece::Image(_) => {
+                chars.push(match piece {
+                    Piece::Context(ch) => *ch,
+                    _ => WORD,
+                });
                 owner.push(None);
             }
         }
+    }
+    for &index in literal {
+        owner[index] = None;
     }
     let actions = plan(&chars, &owner);
     let mut cursor = 0;
@@ -295,7 +357,7 @@ fn smarten_inlines(inlines: &mut [Inline]) {
                 }
                 cursor += len;
             }
-            Piece::Context(_) => cursor += 1,
+            Piece::Context(_) | Piece::Image(_) => cursor += 1,
         }
     }
 }

@@ -1028,13 +1028,12 @@ pub(super) fn parse_render_source(
     profile: Option<Profile>,
     args: &JsonValue,
 ) -> (crate::ast::Document, Vec<crate::ParseDiagnostic>) {
+    if boolean(args, "smartPunctuation") {
+        return crate::parse::parse_smart_with_diagnostics(source, profile);
+    }
     let mut parsed = crate::parse_markdown_spanned_with_profile(source, profile);
     let diagnostics = std::mem::take(&mut parsed.diagnostics);
-    let mut document = parsed.into_document();
-    if boolean(args, "smartPunctuation") {
-        crate::smarten_punctuation(&mut document);
-    }
-    (document, diagnostics)
+    (parsed.into_document(), diagnostics)
 }
 
 fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolError> {
@@ -1094,9 +1093,8 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
             // Verification must expose bounded parser degradation as well as
             // layout findings. Keep original UTF-8 source offsets and select
             // the grammar before parsing, as native and browser audits do.
-            let parsed = crate::parse_markdown_spanned_with_profile(source, options.profile);
-            let parse_findings = parsed
-                .diagnostics
+            let (document, diagnostics) = parse_render_source(source, options.profile, args);
+            let parse_findings = diagnostics
                 .iter()
                 .map(|diagnostic| crate::verify::VerifyFinding {
                     code: diagnostic.code,
@@ -1106,10 +1104,6 @@ fn execute(name: &str, args: &JsonValue, limit: u64) -> Result<JsonValue, ToolEr
                     ),
                 })
                 .collect();
-            let mut document = parsed.into_document();
-            if boolean(args, "smartPunctuation") {
-                crate::smarten_punctuation(&mut document);
-            }
             let report = crate::verify::verify_pdf_result(&document, &options)
                 .map_err(|error| engine_failure(error, "Verification failed", "verify_failed"))?;
             let report = crate::verify::with_extra_findings(report, parse_findings);

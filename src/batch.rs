@@ -1120,10 +1120,11 @@ fn render_one(
     // interpreted. The AST parser skips that block; the render options must
     // separately receive its title, author, language and TOC settings.
     let frontmatter = crate::parse::split_frontmatter(&md).0;
-    let mut doc = crate::parse_markdown_with_profile(&md, options.profile);
-    if options.document_defaults.smart_punctuation == Some(true) {
-        crate::smarten_punctuation(&mut doc);
-    }
+    let doc = if options.document_defaults.smart_punctuation == Some(true) {
+        crate::parse::parse_with_smart_punctuation(&md, options.profile)
+    } else {
+        crate::parse_markdown_with_profile(&md, options.profile)
+    };
     if let Some(dir) = out_dir
         && let Err(e) = std::fs::create_dir_all(dir)
     {

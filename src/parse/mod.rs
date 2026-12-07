@@ -532,6 +532,7 @@ struct ParseProfiler {
     // Scope this provenance to each speculative label; angle autolinks do not
     // deactivate bracket openers across an accepted image.
     inline_bracket_link: bool,
+    protect_punctuation: bool,
     // GFM table escapes also apply inside code spans. Keep the original cell
     // source for destination tracking, and scope this decoding to its inlines.
     table_cell_code_escapes: bool,
@@ -558,6 +559,7 @@ impl ParseProfiler {
             inline_parse_depth: 0,
             inline_work: InlineWorkBudget::default(),
             inline_bracket_link: false,
+            protect_punctuation: false,
             table_cell_code_escapes: false,
             block_depth: 0,
             destinations: None,
@@ -576,6 +578,7 @@ impl ParseProfiler {
             inline_parse_depth: 0,
             inline_work: InlineWorkBudget::default(),
             inline_bracket_link: false,
+            protect_punctuation: false,
             table_cell_code_escapes: false,
             block_depth: 0,
             destinations: None,
@@ -675,6 +678,43 @@ pub fn parse_document_with_profile(src: &str, profile: Option<crate::Profile>) -
     let mut profiler = ParseProfiler::disabled().with_profile(profile);
     let source = normalized::NormalizedSource::new(src);
     parse_document_inner(source.as_str(), &mut profiler)
+}
+
+/// Parse and apply typographic punctuation while the tokenizer can distinguish
+/// ordinary prose from a backslash escape or a character reference.
+/// The returned document is ready to render. Reparse the source to reproduce
+/// these choices. The AST-only smartener cannot recover the original spelling.
+#[must_use]
+pub fn parse_with_smart_punctuation(src: &str, profile: Option<Profile>) -> Document {
+    let source = normalized::NormalizedSource::new(src);
+    let mut profiler = ParseProfiler::disabled().with_profile(profile);
+    profiler.protect_punctuation = src.contains(['\\', '&']);
+    let mut document = parse_document_inner(source.as_str(), &mut profiler);
+    crate::smart_punctuation::finish_source_punctuation(
+        &mut document,
+        profiler.protect_punctuation,
+    );
+    document
+}
+
+/// The same source-aware transform with diagnostics in original UTF-8 coordinates.
+#[cfg(feature = "cli")]
+pub(crate) fn parse_smart_with_diagnostics(
+    src: &str,
+    profile: Option<Profile>,
+) -> (Document, Vec<crate::ParseDiagnostic>) {
+    let source = normalized::NormalizedSource::new(src);
+    let mut profiler = ParseProfiler::disabled().with_profile(profile);
+    profiler.protect_punctuation = src.contains(['\\', '&']);
+    let mut parsed =
+        source.restore_spanned(parse_document_spanned_inner(source.as_str(), &mut profiler));
+    let diagnostics = std::mem::take(&mut parsed.diagnostics);
+    let mut document = parsed.into_document();
+    crate::smart_punctuation::finish_source_punctuation(
+        &mut document,
+        profiler.protect_punctuation,
+    );
+    (document, diagnostics)
 }
 
 /// Parse a full Markdown document and collect parser stage attribution.
@@ -5502,6 +5542,11 @@ fn parse_inlines_chars_with_refs_profiled(
                 if let Some(tracker) = &mut profiler.destinations {
                     tracker.reading_escape(bytes, i);
                 }
+                if profiler.protect_punctuation
+                    && crate::smart_punctuation::is_smart_mark(bytes[i + 1])
+                {
+                    buf.push('\0');
+                }
                 buf.push(bytes[i + 1]);
                 i += 2;
             }
@@ -5797,7 +5842,16 @@ fn parse_inlines_chars_with_refs_profiled(
                     if let Some(tracker) = &mut profiler.destinations {
                         tracker.reading_entity(bytes, i..next, &decoded);
                     }
-                    buf.push_str(&decoded);
+                    if profiler.protect_punctuation {
+                        for ch in decoded.chars() {
+                            if crate::smart_punctuation::is_smart_mark(ch) {
+                                buf.push('\0');
+                            }
+                            buf.push(ch);
+                        }
+                    } else {
+                        buf.push_str(&decoded);
+                    }
                     i = next;
                 } else {
                     if let Some(tracker) = &mut profiler.destinations {

@@ -286,3 +286,42 @@ fn punctuation_that_keeps_ids_preserves_original_fragment_and_html_spellings() {
         matches!(inline, Inline::Html(raw) if raw == "<a href='#quoted' title='\"--\"'>")
     }));
 }
+
+#[test]
+fn source_punctuation_preserves_escapes_and_character_references() {
+    for (source, expected) in [
+        (r#"a\-\-b -- c"#, "a--b – c"),
+        (r#"\.\.\. and ..."#, "... and …"),
+        (r#"\"hi\" and "hi""#, "\"hi\" and “hi”"),
+        ("&quot;hi&#34; and 'hi'", "\"hi\" and ‘hi’"),
+        ("x&#45;-y; a--b", "x--y; a–b"),
+        ("a\u{0}b &#0; &quot;...", "a�b � \"…"),
+    ] {
+        let parsed = franken_markdown::parse::parse_with_smart_punctuation(source, None);
+        assert_eq!(
+            parsed,
+            franken_markdown::parse_markdown(expected),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn protected_marks_survive_link_emphasis_and_image_description_parsing() {
+    let source = r#"[\"*hi*\" -- ok](/a--b "a--b") and ![\"--\"](/x)"#;
+    let expected = r#"["*hi*" – ok](/a--b "a--b") and !["--"](/x)"#;
+    assert_eq!(
+        franken_markdown::parse::parse_with_smart_punctuation(source, None),
+        franken_markdown::parse_markdown(expected)
+    );
+}
+
+#[test]
+fn escaped_and_smartened_headings_keep_distinct_source_targets() {
+    let source = "# Range 1\\-\\-3\n\n# Range 1--3\n\n[exact](#range-1-3) [smart](#range-1-3-2)";
+    let original = analyze_document_links(&parse_markdown(source)).unwrap();
+    let document = franken_markdown::parse::parse_with_smart_punctuation(source, None);
+    assert_targets_preserved(&original, &document);
+    assert_eq!(links(&document), ["#range-1-3", "#range-13"]);
+    assert!(html(&document).contains(">Range 1--3</h1>"));
+}

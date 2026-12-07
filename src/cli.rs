@@ -528,7 +528,7 @@ struct RenderStyleArgs {
     /// apostrophes, `--` as an en dash, `---` as an em dash and `...` as an
     /// ellipsis. Code, math, raw HTML prose, external URLs and image destinations
     /// are unchanged; resolved local fragments retain their original targets.
-    /// Backslash escapes do not keep a straight mark. Unavailable with interactive
+    /// Escapes and character references preserve literal punctuation. Unavailable with interactive
     /// HTML because edits cannot retain the transform. Use =false to override config.
     #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
     smart_punctuation: Option<bool>,
@@ -2057,10 +2057,11 @@ fn run_render_with_preview(
         .and_then(|fm| fm.toc_depth)
         .or(config.render.toc_depth);
     let smart_punctuation = args.style.smart_punctuation.unwrap_or(false);
-    let mut doc = crate::parse_markdown_with_profile(&src, profile);
-    if smart_punctuation {
-        crate::smarten_punctuation(&mut doc);
-    }
+    let doc = if smart_punctuation {
+        crate::parse::parse_with_smart_punctuation(&src, profile)
+    } else {
+        crate::parse_markdown_with_profile(&src, profile)
+    };
     let mut image_destinations = Vec::new();
     let lowered_doc = crate::safe_html::lower(&doc);
     collect_image_destinations(&lowered_doc.blocks, &mut image_destinations);
@@ -2864,9 +2865,14 @@ fn run_verify(args: VerifyArgs, global_json: bool, no_color: bool, no_config: bo
         return code;
     }
     let src = prepared.text;
-    let parsed = crate::parse_markdown_spanned_with_profile(&src, profile);
-    let parse_findings = parsed
-        .diagnostics
+    let (doc, diagnostics) = if args.layout.smart_punctuation() {
+        crate::parse::parse_smart_with_diagnostics(&src, profile)
+    } else {
+        let mut parsed = crate::parse_markdown_spanned_with_profile(&src, profile);
+        let diagnostics = std::mem::take(&mut parsed.diagnostics);
+        (parsed.into_document(), diagnostics)
+    };
+    let parse_findings = diagnostics
         .iter()
         .map(|diagnostic| crate::verify::VerifyFinding {
             code: diagnostic.code,
@@ -2879,10 +2885,6 @@ fn run_verify(args: VerifyArgs, global_json: bool, no_color: bool, no_config: bo
             ),
         })
         .collect();
-    let mut doc = parsed.into_document();
-    if args.layout.smart_punctuation() {
-        crate::smarten_punctuation(&mut doc);
-    }
     if let Err(code) = args.layout.load(
         &mut layout,
         &doc,

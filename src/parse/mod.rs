@@ -1086,12 +1086,13 @@ fn collect_link_references_tracked<'a>(
 ) -> (Vec<&'a str>, ReferenceMap, bool, ConsumedReferenceLines) {
     let mut consumed = ConsumedReferenceLines::new();
     let mut refs = ReferenceMap::new();
-    let kept_reference_candidate = collect_link_reference_metadata_into_tracked(
+    let kept_reference_candidate = collect_link_reference_metadata_at_depth(
         &lines,
         Some(&mut consumed),
-        &mut refs,
+        Some(&mut refs),
         tracker,
         profile,
+        0,
         padding,
     );
     (lines, refs, kept_reference_candidate, consumed)
@@ -1161,17 +1162,6 @@ fn table_ends_at(profile: Profile, lines: &[&str], end: usize) -> bool {
 
 fn table_body_row_starts_at(lines: &[&str], start: usize) -> bool {
     start < lines.len() && is_table_row_source(lines[start])
-}
-
-fn collect_link_reference_metadata(
-    lines: &[&str],
-    profile: Profile,
-    padding: &mut LazyLinePadding,
-) -> (ConsumedReferenceLines, ReferenceMap) {
-    let mut consumed = ConsumedReferenceLines::new();
-    let mut refs = ReferenceMap::new();
-    collect_link_reference_metadata_into(lines, Some(&mut consumed), &mut refs, profile, padding);
-    (consumed, refs)
 }
 
 /// Detect a GFM footnote definition start: `[^id]: content`. Returns the id
@@ -1291,31 +1281,10 @@ fn is_safe_footnote_id_char(c: char) -> bool {
     !matches!(c, '[' | ']')
 }
 
-fn collect_link_reference_metadata_into(
-    lines: &[&str],
-    consumed: Option<&mut ConsumedReferenceLines>,
-    refs: &mut ReferenceMap,
-    profile: Profile,
-    padding: &mut LazyLinePadding,
-) -> bool {
-    collect_link_reference_metadata_into_tracked(lines, consumed, refs, None, profile, padding)
-}
-
-fn collect_link_reference_metadata_into_tracked(
-    lines: &[&str],
-    consumed: Option<&mut ConsumedReferenceLines>,
-    refs: &mut ReferenceMap,
-    tracker: Option<&mut destinations::DestinationTracker>,
-    profile: Profile,
-    padding: &mut LazyLinePadding,
-) -> bool {
-    collect_link_reference_metadata_at_depth(lines, consumed, refs, tracker, profile, 0, padding)
-}
-
 fn collect_link_reference_metadata_at_depth(
     lines: &[&str],
     mut consumed: Option<&mut ConsumedReferenceLines>,
-    refs: &mut ReferenceMap,
+    mut refs: Option<&mut ReferenceMap>,
     mut tracker: Option<&mut destinations::DestinationTracker>,
     profile: Profile,
     depth: usize,
@@ -1470,12 +1439,14 @@ fn collect_link_reference_metadata_at_depth(
             );
             kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
             i += used;
-            if depth < MAX_BLOCK_NESTING_DEPTH {
+            if depth < MAX_BLOCK_NESTING_DEPTH
+                && let Some(refs) = refs.as_deref_mut()
+            {
                 let inner_lines: Vec<&str> = inner.iter().map(|line| line.as_ref()).collect();
                 collect_link_reference_metadata_at_depth(
                     &inner_lines,
                     None,
-                    refs,
+                    Some(refs),
                     tracker.as_deref_mut(),
                     profile,
                     depth + 1,
@@ -1510,11 +1481,13 @@ fn collect_link_reference_metadata_at_depth(
         if !in_paragraph && let Some((_, content)) = scan_footnote_definition(line) {
             let (body, used) = footnote_body_lines(&lines[i..], content);
             kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
-            if depth < MAX_BLOCK_NESTING_DEPTH {
+            if depth < MAX_BLOCK_NESTING_DEPTH
+                && let Some(refs) = refs.as_deref_mut()
+            {
                 collect_link_reference_metadata_at_depth(
                     &body,
                     None,
-                    refs,
+                    Some(refs),
                     tracker.as_deref_mut(),
                     profile,
                     depth + 1,
@@ -1569,13 +1542,15 @@ fn collect_link_reference_metadata_at_depth(
             );
             let used = split.used.max(1);
             kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
-            if depth < MAX_BLOCK_NESTING_DEPTH {
+            if depth < MAX_BLOCK_NESTING_DEPTH
+                && let Some(refs) = refs.as_deref_mut()
+            {
                 for (_, body) in &split.items {
                     let body_lines: Vec<&str> = body.iter().map(|line| line.as_ref()).collect();
                     collect_link_reference_metadata_at_depth(
                         &body_lines,
                         None,
-                        refs,
+                        Some(refs),
                         tracker.as_deref_mut(),
                         profile,
                         depth + 1,
@@ -1603,7 +1578,9 @@ fn collect_link_reference_metadata_at_depth(
                     reference.source =
                         tracker.reference(&lines[i..i + used], &label, &reference.dest);
                 }
-                refs.entry(label).or_insert(reference);
+                if let Some(refs) = &mut refs {
+                    refs.entry(label).or_insert(reference);
+                }
                 if let Some(consumed) = consumed.as_mut() {
                     push_consumed_reference_range(consumed, i..i + used);
                 }
@@ -1896,11 +1873,22 @@ fn parse_blocks_bounded(
     refs: &ReferenceMap,
     profiler: &mut ParseProfiler,
 ) -> Vec<Block> {
-    let consumed = if lines.iter().any(|line| line.contains("]:")) {
-        collect_link_reference_metadata(lines, profiler.profile, &mut profiler.lazy_line_padding).0
-    } else {
-        Vec::new()
-    };
+    // The document pass already bound references from every admitted container.
+    // Here only definitions directly owned by this block slice can split it.
+    // Descending again would stack a second full-depth reference walk on top
+    // of the active block parser at every nesting level.
+    let mut consumed = ConsumedReferenceLines::new();
+    if lines.iter().any(|line| line.contains("]:")) {
+        collect_link_reference_metadata_at_depth(
+            lines,
+            Some(&mut consumed),
+            None,
+            None,
+            profiler.profile,
+            profiler.block_depth + 1,
+            &mut profiler.lazy_line_padding,
+        );
+    }
     if profiler.block_depth >= MAX_BLOCK_NESTING_DEPTH {
         let kept = strip_consumed_references(profiler.profile, lines, &consumed);
         let text = kept.join("\n");

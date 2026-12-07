@@ -69,13 +69,13 @@ pub(super) fn fields(
                 };
                 runs = engine.inline_runs_for_block(index).ok_or(fmt::Error)?;
             }
-            DisplayBlock::TableHeader { cells } | DisplayBlock::TableRow { cells } => {
+            DisplayBlock::TableHeader { .. } | DisplayBlock::TableRow { .. } => {
                 let role = if matches!(block, DisplayBlock::TableHeader { .. }) {
                     AccessibleReadingRole::TableHeaderRow
                 } else {
                     AccessibleReadingRole::TableRow
                 };
-                if node.role != role || node.children.len() != cells.len() {
+                if node.role != role {
                     return Err(fmt::Error);
                 }
             }
@@ -250,6 +250,36 @@ mod tests {
                 .unwrap()
                 .contains("\"activeTarget\":\"#head\"")
         );
+    }
+
+    #[test]
+    fn merged_table_reading_pages_keep_physical_columns_and_cell_local_links() {
+        use super::super::BrowserFlowSession;
+        use crate::flow_display::FlowLayoutOptions;
+        let source = concat!(
+            "# Before\n\n<table><tr><th colspan=2>Group</th><th>Right</th></tr>",
+            "<tr><td colspan=2>Left</td><td><a href='#before'><strong>Right</strong></a></td></tr></table>",
+        );
+        let state = BrowserFlowSession::new(source, "sans", FlowLayoutOptions::default()).unwrap();
+        let read = |offset| {
+            state
+                .reading_json(state.revision(), state.layout_revision(), offset, 1)
+                .unwrap()
+        };
+        for (index, role) in [(1, "table-header-cell"), (2, "table-cell")] {
+            let row = read(index);
+            let roles = format!("\"role\":\"{role}\"");
+            let mut cells = row.split(&roles).skip(1);
+            assert!(cells.next().unwrap().contains("\"columnSpan\":2"));
+            let right = cells.next().unwrap();
+            assert!(!right.contains("\"columnSpan\""));
+            assert!(right.contains("\"text\":\"Right\""));
+            if index == 2 {
+                assert!(right.contains("\"activeTarget\":\"#before\""));
+                assert!(right.contains("\"bold\":true"));
+            }
+            assert!(cells.next().is_none());
+        }
     }
 
     #[test]

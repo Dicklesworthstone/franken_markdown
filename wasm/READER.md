@@ -43,7 +43,9 @@ Container transcripts summarize their children and are not rendered/searched a
 second time. This prevents duplicated table content. The plain `document.text`
 joins nonempty leaves with blank lines; it is a transcript, not Markdown export.
 Headings retain their supplied levels. Code uses pre/code, quotes use blockquote,
-and tables use real rows/cells/header cells. Consecutive standalone table rows
+and tables use real rows/cells/header cells. Merged HTML table cells retain
+their authored column span. Each merged cell contributes one searchable leaf,
+and subsequent cells retain their own inline styles and links. Consecutive standalone table rows
 are grouped by enclosing source span within their owning list item. Current
 native list ownership produces real ol/ul/li structures, including nested lists
 and continuation blocks; older pages without ownership retain generic list roles.

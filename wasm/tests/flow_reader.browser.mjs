@@ -66,6 +66,22 @@ export async function run() {
         "image transcript without fetch",
       );
     });
+    await test("merged table headers and body cells retain the authored column grid", async (view) => {
+      const session = new ReadingSession([
+        node("table-header-row", "Group | Right", { children: [
+          node("table-header-cell", "Group", { columnSpan: 2 }), node("table-header-cell", "Right"),
+        ] }),
+        node("table-row", "A | Joined", { children: [
+          node("table-cell", "A"), node("table-cell", "Joined", { columnSpan: 2 }),
+        ] }),
+      ]);
+      view.render(await readFlowDocument(session));
+      const [header, body] = root.querySelector("table").rows;
+      assert(header.cells.length === 2 && header.cells[0].colSpan === 2 &&
+        header.cells[1].textContent === "Right" && header.cells[1].colSpan === 1, "header grid");
+      assert(body.cells.length === 2 && body.cells[0].colSpan === 1 &&
+        body.cells[1].colSpan === 2 && body.cells[1].textContent === "Joined", "body grid");
+    });
     await test("untrusted HTML/URL-looking text is inert; no generated links, images or scripts", async (view) => {
       globalThis.readerExecuted = false;
       const payload =

@@ -6,7 +6,7 @@
 
 use crate::ast::TableColumnSpan;
 
-use super::{BlockMeta, FlowDisplayError};
+use super::{BlockMeta, DisplayBlock, FlowDisplayError, ResumableFlowDisplay};
 
 pub(super) fn row_map(
     spans: &[TableColumnSpan],
@@ -29,6 +29,25 @@ pub(super) fn row_map(
         result[span.column + 1..span.column + span.span].fill(0);
     }
     Ok(result)
+}
+
+impl ResumableFlowDisplay {
+    /// Physical column and authored width for each visible cell, in reading order.
+    pub(crate) fn table_cell_origins(
+        &self,
+        block: usize,
+    ) -> Option<impl Iterator<Item = (usize, usize)> + '_> {
+        let (DisplayBlock::TableHeader { cells } | DisplayBlock::TableRow { cells }) =
+            self.blocks.get(block)?
+        else {
+            return None;
+        };
+        let meta = self.metadata.get(block)?;
+        Some((0..cells.len()).filter_map(move |column| {
+            let span = meta.cell_column_span(column);
+            (span > 0).then_some((column, span))
+        }))
+    }
 }
 
 impl BlockMeta {

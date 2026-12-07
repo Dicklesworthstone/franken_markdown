@@ -428,7 +428,7 @@ fn reading_node(
     node: &AccessibleReadingNode,
     engine: &crate::flow_display::ResumableFlowDisplay,
     index: usize,
-    cell: Option<usize>,
+    cell: Option<(usize, usize)>,
 ) -> fmt::Result {
     w.write_str("{\"role\":")?;
     w.string(match node.role {
@@ -458,13 +458,26 @@ fn reading_node(
     w.rect(node.bounds)?;
     w.write_str(",\"enclosingSourceSpan\":")?;
     w.span(node.source_span)?;
-    reading_inline::fields(w, node, engine, index, cell)?;
+    if let Some((_, span)) = cell
+        && span > 1
+    {
+        write!(w, ",\"columnSpan\":{span}")?;
+    }
+    reading_inline::fields(w, node, engine, index, cell.map(|(column, _)| column))?;
     w.write_str(",\"children\":[")?;
-    for (i, child) in node.children.iter().enumerate() {
-        if i != 0 {
-            w.write_char(',')?;
+    if cell.is_none()
+        && let Some(mut origins) = engine.table_cell_origins(index)
+    {
+        for (i, child) in node.children.iter().enumerate() {
+            if i != 0 {
+                w.write_char(',')?;
+            }
+            let origin = origins.next().ok_or(fmt::Error)?;
+            reading_node(w, child, engine, index, Some(origin))?;
         }
-        reading_node(w, child, engine, index, Some(i))?;
+        if origins.next().is_some() {
+            return Err(fmt::Error);
+        }
     }
     w.write_str("]}")
 }

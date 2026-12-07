@@ -49,6 +49,23 @@ test("semantic leaves are searched once instead of duplicated container transcri
   );
 });
 
+test("reading snapshots retain merged table origins and reject invalid column spans", async () => {
+  const cell = node("table-cell", "Merged", { columnSpan: 2 });
+  const doc = await readFlowDocument(new ReadingSession([
+    node("table-row", "Merged | Following", { children: [cell, node("table-cell", "Following")] }),
+  ]));
+  cell.columnSpan = 4;
+  assert.equal(doc.nodes[1].columnSpan, 2);
+  assert.equal(doc.nodes[2].columnSpan, undefined);
+  assert.equal(doc.find("Merged").matches.length, 1);
+  for (const columnSpan of [0, -1, 1.5, 1001, "2", null]) {
+    const row = node("table-row", "", { children: [node("table-cell", "", { columnSpan })] });
+    await assert.rejects(readFlowDocument(new ReadingSession([row])), code("INVALID_READING_DATA"));
+  }
+  await assert.rejects(readFlowDocument(new ReadingSession([node("paragraph", "x", { columnSpan: 2 })])),
+    code("INVALID_READING_DATA"));
+});
+
 test("literal search crosses visual wraps within logical text, preserves code and UTF-16 offsets", async () => {
   const doc = await readFlowDocument(
     new ReadingSession([

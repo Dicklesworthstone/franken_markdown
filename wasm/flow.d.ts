@@ -268,6 +268,8 @@ export interface FlowReadingListItem {
   readonly task: boolean | null;
 }
 export interface FlowReadingNode {
+  /** Authored physical column count for a merged table cell. Absence means one column. */
+  readonly columnSpan?: number;
   /** Engine-assigned heading/note destination, including collision suffixes.
    * Absent on other roles and legacy producers; never infer from reading text. */
   readonly anchorId?: string | null;

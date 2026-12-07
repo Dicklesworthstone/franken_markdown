@@ -15,6 +15,13 @@ of a measured image group; definition terms, incomplete body paragraphs and
 decoration retain their existing protection. Page-note reservations and all
 independent caption, list, table and widow/orphan rules still apply.
 
+For fenced and indented code, body pagination prefers a page break between
+source lines. A wrapped statement can move to the next page with its line
+number, highlighting and hanging indent intact. An individual source line
+taller than the printable area can still continue across pages at its original
+font size. This preference also applies when optimal or strict pagination is
+requested.
+
 `fmd input.md --to pdf --pdf-optimal-pagination` (or
 `PdfOptions::optimal_pagination = true`) now considers alternative paragraph
 shapes as well as page boundaries. The normal paragraph layout remains one

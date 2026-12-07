@@ -525,6 +525,7 @@ pub(super) fn layout_block(
             index: 0,
             count: 1,
             kind: FlowKind::Image,
+            code_continuation: false,
             list_start: false,
             heading_level: 0,
             note: 0,

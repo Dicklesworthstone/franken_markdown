@@ -1690,6 +1690,9 @@ struct FlowMark {
     index: usize,
     count: usize,
     kind: FlowKind,
+    /// Physical wrap of the preceding source code line. A page boundary here
+    /// would separate that source line from its beginning and optional number.
+    code_continuation: bool,
     /// True only on the first line of a list (the first item's marker line), so
     /// the page builder can keep a short intro/caption with the list it heads.
     list_start: bool,
@@ -1731,6 +1734,7 @@ impl Default for FlowMark {
             index: 0,
             count: 1,
             kind: FlowKind::Other,
+            code_continuation: false,
             list_start: false,
             heading_level: 0,
             note: 0,
@@ -4103,6 +4107,7 @@ fn layout_pdf_toc(max_depth: Option<u8>, indent: f32, out: &mut Vec<Line>, cx: &
                     index,
                     count,
                     kind: FlowKind::Paragraph,
+                    code_continuation: false,
                     list_start: false,
                     heading_level: 0,
                     note: 0,
@@ -5726,7 +5731,10 @@ fn layout_block_content(block: &Block, indent: f32, out: &mut Vec<Line>, cx: &mu
                         quote_bars: Vec::new(),
                         bg: gid,
                         shade: false,
-                        flow: FlowMark::default(),
+                        flow: FlowMark {
+                            code_continuation: row_idx > 0,
+                            ..FlowMark::default()
+                        },
                         list_path: Vec::new(),
                         table_cols: Vec::new(),
                         table_source_row: None,
@@ -5825,6 +5833,7 @@ fn layout_block_content(block: &Block, indent: f32, out: &mut Vec<Line>, cx: &mu
                     index: 0,
                     count: 1,
                     kind: FlowKind::Rule,
+                    code_continuation: false,
                     list_start: false,
                     heading_level: 0,
                     note: 0,
@@ -6051,6 +6060,7 @@ fn push_heading_rule(out: &mut Vec<Line>, indent: f32, page: PageGeom, group: u3
             index: 0,
             count: 1,
             kind: FlowKind::Heading,
+            code_continuation: false,
             list_start: false,
             heading_level: 0,
             note: 0,
@@ -6174,6 +6184,7 @@ fn push_figure_line(
             index: 0,
             count: 1,
             kind: FlowKind::Image,
+            code_continuation: false,
             list_start: false,
             heading_level: 0,
             note: 0,
@@ -18337,6 +18348,7 @@ fn mark_flow(out: &mut [Line], start: usize, group: u32, kind: FlowKind) {
             index,
             count,
             kind,
+            code_continuation: line.flow.code_continuation,
             list_start: false,
             heading_level: 0,
             note: 0,
@@ -19798,6 +19810,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                     index: row_idx,
                     count: depth,
                     kind,
+                    code_continuation: false,
                     list_start: false,
                     heading_level: 0,
                     note: 0,
@@ -19854,6 +19867,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
             index: 0,
             count: 1,
             kind: FlowKind::TableRule,
+            code_continuation: false,
             list_start: false,
             heading_level: 0,
             note: 0,
@@ -33281,6 +33295,12 @@ fn break_penalty(lines: &[Line], candidate: usize) -> f32 {
         && after.flow.kind == FlowKind::Code
     {
         penalty += 750_000.0;
+        // Prefer breaking between source lines to stranding a number or the
+        // beginning of a wrapped statement. This remains a soft preference:
+        // a single line can exceed a full page even in strict pagination.
+        if after.flow.code_continuation {
+            penalty += 650_000.0;
+        }
     }
 
     // Avoid club/widow/orphan breaks when splitting a paragraph-like group:
@@ -33489,6 +33509,7 @@ mod keep_with_next_tests {
                 index,
                 count,
                 kind,
+                code_continuation: false,
                 list_start: false,
                 heading_level: 0,
                 note: 0,
@@ -33767,6 +33788,7 @@ mod void_budget_tests {
                 index,
                 count,
                 kind,
+                code_continuation: false,
                 list_start: false,
                 heading_level: 0,
                 note: 0,
@@ -40105,6 +40127,7 @@ mod pdf_writer_tests {
                     } else {
                         FlowKind::TableRow
                     },
+                    code_continuation: false,
                     list_start: false,
                     heading_level: 0,
                     note: 0,
@@ -47511,6 +47534,7 @@ mod plass_pagination_tests {
                 index,
                 count,
                 kind,
+                code_continuation: false,
                 list_start: false,
                 heading_level: 0,
                 note: 0,

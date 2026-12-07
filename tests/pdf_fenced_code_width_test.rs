@@ -98,6 +98,7 @@ fn font_map(pdf: &[u8], id: usize) -> FontMap {
 
 #[derive(Debug)]
 struct PaintedRun {
+    page: usize,
     font: String,
     text: String,
     x: f32,
@@ -112,7 +113,11 @@ struct PaintedRun {
 fn painted_runs(pdf: &[u8]) -> Vec<PaintedRun> {
     let raw = String::from_utf8_lossy(pdf);
     let mut runs = Vec::new();
-    for page in raw.lines().filter(|line| line.contains("/Type /Page ")) {
+    for (page_index, page) in raw
+        .lines()
+        .filter(|line| line.contains("/Type /Page "))
+        .enumerate()
+    {
         let entries: Vec<_> = page
             .split_once("/Font <<")
             .unwrap()
@@ -167,6 +172,7 @@ fn painted_runs(pdf: &[u8]) -> Vec<PaintedRun> {
                 }
             }
             runs.push(PaintedRun {
+                page: page_index,
                 font: font_name.to_owned(),
                 text,
                 x: head[tm - 2].parse().unwrap(),
@@ -384,4 +390,55 @@ fn ordinary_fitting_code_and_diagrams_keep_their_requested_size() {
         assert_inside(&runs, &opts);
         assert!(runs.iter().all(|run| run.size == 9.5));
     }
+}
+
+#[test]
+fn page_breaks_prefer_complete_source_lines_inside_a_wrapping_fence() {
+    let first = "A".repeat(72);
+    let second = "B".repeat(72);
+    let source = format!("```unknown\n{first}\n{second}\n```\n");
+    for numbered in [false, true] {
+        for strict in [false, true] {
+            let mut opts = options(112.0);
+            opts.theme.page.size.height_pt = 144.0;
+            opts.code_line_numbers = numbered;
+            opts.strict_pagination = strict;
+            let runs = painted_runs(&render_pdf(&source, &opts).unwrap());
+            assert_inside(&runs, &opts);
+            let page_text = |page| {
+                runs.iter()
+                    .filter(|run| run.page == page)
+                    .map(|run| run.text.as_str())
+                    .collect::<String>()
+            };
+            assert_eq!(runs.last().unwrap().page, 1);
+            assert_eq!(
+                page_text(0),
+                format!("{}{first}", if numbered { "1" } else { "" })
+            );
+            assert_eq!(
+                page_text(1),
+                format!("{}{second}", if numbered { "2" } else { "" })
+            );
+            assert!(runs.iter().all(|run| run.size == 9.5));
+        }
+    }
+}
+
+#[test]
+fn a_source_line_taller_than_a_page_still_paginates_at_full_size() {
+    let text = "X".repeat(360);
+    let source = format!("```unknown\n{text}\n```\n");
+    let mut opts = options(112.0);
+    opts.theme.page.size.height_pt = 144.0;
+    opts.strict_pagination = true;
+    opts.code_line_numbers = true;
+    let runs = painted_runs(&render_pdf(&source, &opts).unwrap());
+    assert_inside(&runs, &opts);
+    assert!(runs.last().unwrap().page >= 2);
+    assert_eq!(
+        runs.iter().map(|run| run.text.as_str()).collect::<String>(),
+        format!("1{text}")
+    );
+    assert!(runs.iter().all(|run| run.size == 9.5));
 }

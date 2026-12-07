@@ -1097,3 +1097,37 @@ test("archival publishing selection applies independently of preview and resets 
   assert.equal(f.el("render-pdfPolicy").value, "off");
   assert.equal("pdfA" in f.controls.exportOptions("pdf"), false);
 });
+
+test("stylesheet fields stage separate HTML and EPUB replacements without reflowing the editor", t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  const html = "  article { color: navy; }\n", epub = "p::before { content: 'Édition'; }";
+  const original = f.controls.settings;
+  f.set("htmlCss", html);
+  f.set("epubCss", epub);
+  assert.throws(() => f.controls.exportOptions("html"), { code: "UNAPPLIED_SETTINGS" });
+  f.submit();
+  assert.equal(f.applied[0].change.previewChanged, false);
+  assert.equal(f.controls.exportOptions("html").customCss, html);
+  assert.equal(f.controls.exportOptions("epub").customCss, epub);
+  assert.deepEqual(f.controls.settings.pdf, original.pdf);
+  assert.deepEqual(f.controls.settings.svg, original.svg);
+  f.remount(f.controls.capture());
+  assert.equal(f.el("render-htmlCss").value, html);
+  f.set("htmlCss", "");
+  f.submit();
+  assert(!Object.hasOwn(f.controls.exportOptions("html"), "customCss"));
+  assert.equal(f.controls.exportOptions("epub").customCss, epub);
+  f.sourceEditor.dispatchEvent(new Event("fmd-document-replaced"));
+  assert(!Object.hasOwn(f.controls.exportOptions("epub"), "customCss"));
+});
+
+test("stylesheet settings enforce export Unicode and UTF-8 limits before applying", () => {
+  const tooLarge = "é".repeat(2 * 1024 * 1024 + 1);
+  for (const key of ["htmlCss", "epubCss"]) {
+    for (const invalid of [tooLarge, "\ud800", {}, null])
+      assert.throws(() => normalizeRenderSettings({ [key]: invalid }));
+    const accessor = Object.defineProperty({}, key, { get() { assert.fail("invoked accessor"); } });
+    assert.throws(() => normalizeRenderSettings(accessor), { code: "INVALID_OPTIONS" });
+    assert.throws(() => normalizeRenderSettings(Object.create(accessor)), { code: "INVALID_OPTIONS" });
+  }
+});

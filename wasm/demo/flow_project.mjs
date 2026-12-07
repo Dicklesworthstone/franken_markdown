@@ -36,10 +36,12 @@ export function serializeFlowProject(document, settings) {
   const project = captureFlowProject(document, settings);
   // Omitted opt-in features remain readable by older editors. Explicit auto is
   // a palette request, so it must survive serialization just like fixed colors.
-  const { pdfPolicy, appearance, ...originalSettings } = project.settings;
+  const { pdfPolicy, appearance, htmlCss, epubCss, ...originalSettings } = project.settings;
   const settingsSnapshot = { ...originalSettings,
     ...(pdfPolicy === "off" ? {} : { pdfPolicy }),
-    ...(appearance === null ? {} : { appearance }) };
+    ...(appearance === null ? {} : { appearance }),
+    ...(htmlCss === "" ? {} : { htmlCss }),
+    ...(epubCss === "" ? {} : { epubCss }) };
   const text = JSON.stringify({ ...project, settings: settingsSnapshot }, null, 2) + "\n";
   if (new TextEncoder().encode(text).length > FLOW_PROJECT_LIMIT)
     throw new FlowError("BUDGET_EXCEEDED", "Flow source project exceeds the 32 MiB JSON limit.");

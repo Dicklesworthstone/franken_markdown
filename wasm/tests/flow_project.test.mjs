@@ -158,3 +158,17 @@ test("Flow projects preserve explicit archival publication and keep ordinary pro
   }
   assert.throws(() => captureFlowProject(document, { pdfPolicy: "3a" }), { code: "INVALID_OPTIONS" });
 });
+
+test("Flow project JSON carries exact per-format stylesheets only when selected", () => {
+  const htmlCss = "/* édition */\r\n.fmd { color: navy; }\r";
+  const epubCss = "p { font-family: serif; }\n";
+  const text = serializeFlowProject(document, { htmlCss, epubCss });
+  const restored = parseFlowProject(text);
+  const output = normalizeRenderSettings(restored.settings);
+  assert.equal(output.html.customCss, htmlCss);
+  assert.equal(output.epub.customCss, epubCss);
+  assert.equal(serializeFlowProject(restored.document, restored.settings), text);
+  const defaults = JSON.parse(serializeFlowProject(document, {}));
+  assert(!Object.hasOwn(defaults.settings, "htmlCss"));
+  assert(!Object.hasOwn(defaults.settings, "epubCss"));
+});

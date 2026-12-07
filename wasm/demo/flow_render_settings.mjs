@@ -2,7 +2,7 @@
 // Applied data-only primitives: never source, file handles, images or trust grants.
 
 import { normalizeFlowExport } from "../flow_export.mjs";
-import { FlowError, validateCreation } from "../flow_session.mjs";
+import { FLOW_SOURCE_LIMIT, FlowError, validateCreation } from "../flow_session.mjs";
 import { normalizeAppearance } from "../render_typography.mjs";
 
 const DEFAULTS = Object.freeze({
@@ -56,6 +56,8 @@ const DEFAULTS = Object.freeze({
   tableCellPaddingYEm: null,
   microtype: null,
   darkMode: "auto",
+  htmlCss: "",
+  epubCss: "",
 });
 const PRESETS = Object.freeze({
   standard: Object.freeze({ font: "sans", bodySize: 14, codeSize: 13, lineHeight: 20 }),
@@ -116,7 +118,7 @@ export function normalizeRenderSettings(input = {}) {
     Object.keys(input).some((key) => !Object.hasOwn(DEFAULTS, key))
   )
     fail("Unsupported rendering settings.");
-  for (const key of ["profile", "appearance"]) {
+  for (const key of ["profile", "appearance", "htmlCss", "epubCss"]) {
     const field = Object.getOwnPropertyDescriptor(input, key);
     if ((field && !Object.hasOwn(field, "value")) || (!field && key in input))
       fail(`${key} must be a data-valued setting.`);
@@ -153,7 +155,7 @@ export function normalizeRenderSettings(input = {}) {
     codeSize: layout.codeSize,
     lineHeight: layout.lineHeight,
   });
-  for (const key of ["title", "lang", "author", ...Object.values(RUNNING_TEXT).flatMap(Object.keys)])
+  for (const key of ["title", "lang", "author", "htmlCss", "epubCss", ...Object.values(RUNNING_TEXT).flatMap(Object.keys)])
     if (typeof values[key] !== "string")
       fail(`${key} must be text; use empty text for the renderer default.`);
   // Null is the explicit "renderer default" for optional switches/numbers. Do
@@ -220,7 +222,8 @@ export function normalizeRenderSettings(input = {}) {
   const validationToken = { revision: "0", layoutRevision: "0" };
   const [, html] = normalizeFlowExport(
     "html",
-    { ...selected([...common, "author"]), darkMode: values.darkMode },
+    { ...selected([...common, "author"]), darkMode: values.darkMode,
+      ...(values.htmlCss === "" ? {} : { customCss: values.htmlCss }) },
     validationToken,
   );
   const [, pdf] = normalizeFlowExport(
@@ -235,7 +238,8 @@ export function normalizeRenderSettings(input = {}) {
     validationToken,
   );
   const [, epub] = normalizeFlowExport(
-    "epub", { ...selected([...common, "author"]), darkMode: values.darkMode }, validationToken,
+    "epub", { ...selected([...common, "author"]), darkMode: values.darkMode,
+      ...(values.epubCss === "" ? {} : { customCss: values.epubCss }) }, validationToken,
   );
   const [, svg] = normalizeFlowExport(
     "svg",
@@ -359,6 +363,8 @@ const FIELDS = [
       ["disabled", "Use light in automatic mode"],
     ],
   ],
+  ["htmlCss", "HTML replacement stylesheet (blank keeps the theme)", "textarea", FLOW_SOURCE_LIMIT],
+  ["epubCss", "EPUB replacement stylesheet (blank keeps the theme)", "textarea", FLOW_SOURCE_LIMIT],
 ];
 function mount(root) {
   let panel = root.querySelector("#render-settings");

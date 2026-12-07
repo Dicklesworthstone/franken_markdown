@@ -111,6 +111,13 @@ project saves, portable image bundles and same-document remounts; opening plain
 Markdown or resetting all settings restores Renderer default. Projects without
 an explicit appearance omit the new field so older editors can still read them.
 
+The **HTML replacement stylesheet** and **EPUB replacement stylesheet** fields
+accept independent CSS for the two publications. Leave a field blank to use the
+renderer theme for that format. Apply settings before preparing the download.
+Each field accepts up to 4 MiB of UTF-8 CSS. Flow projects preserve the applied
+stylesheets, including their original line endings. The measured Canvas preview
+continues to use its own font and layout settings.
+
 PDF additionally exposes author, page numbers, code line numbers, body size
 (6–24 pt), heading scale (1.05–2), table size (5–24 pt), target page count (1–1000),
 and microtypography (disabled, protrusion or expansion). The page count is a fit

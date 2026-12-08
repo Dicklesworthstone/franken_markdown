@@ -55,6 +55,13 @@ italic, code and strike compose as strong/em/code/s elements, including headings
 quotes, task items and table cells. Image descriptions remain text figures, not
 auto-loaded images; links enclosing images are retained even for empty alt text.
 
+GFM+ glossaries expose real `dl`, `dt`, and `dd` elements in the reader.
+Term aliases and alternate definitions keep their source order. Multiple figures
+from one definition share one `dd`. Each reading node retains its selectable
+text and source location. The optional `definitionPart` field identifies its
+list, part index and kind. Older producers and ordinary CommonMark paragraphs
+continue to render without glossary grouping.
+
 Display formulas use a `math` leaf whose text is the exact TeX source retained by
 the native engine. The DOM exposes `role="math"` with selectable, whitespace-
 preserving plain text; it does not parse HTML, TeX or MathML. Search and ordinary

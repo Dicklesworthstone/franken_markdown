@@ -180,3 +180,37 @@ fn an_underline_term_immediately_before_its_definition_is_preserved() {
         "<dl>\n<dt>Term</dt>\n<dt>===</dt>\n<dd>meaning</dd>\n</dl>\n"
     );
 }
+
+#[test]
+fn flow_reading_exposes_term_and_description_ownership_only_in_the_selected_grammar() {
+    use franken_markdown::dep_invalidation::BrowserFlowSession;
+    use franken_markdown::flow_display::FlowLayoutOptions;
+    let source = "CPU\nProcessor\n: **Central unit**\n: ![one](one.png) ![two](two.png)\n\n# End\n";
+    let read = |profile| {
+        let state = BrowserFlowSession::new_with_profile(
+            source,
+            "sans",
+            FlowLayoutOptions::default(),
+            Some(profile),
+        )
+        .unwrap();
+        state
+            .reading_json(state.revision(), state.layout_revision(), 0, 128)
+            .unwrap()
+    };
+    let page = read(Profile::GfmPlus);
+    for (part, kind, count) in [
+        (0, "term", 1),
+        (1, "term", 1),
+        (2, "description", 1),
+        (3, "description", 2),
+    ] {
+        let receipt =
+            format!(r#""definitionPart":{{"listId":"1","partIndex":{part},"kind":"{kind}"}}"#);
+        assert_eq!(page.matches(&receipt).count(), count, "{page}");
+    }
+    assert!(page.contains(r#""text":"Central unit""#));
+    assert!(page.contains(r#""bold":true"#));
+    assert_eq!(page.matches(r#""role":"image""#).count(), 2);
+    assert!(!read(Profile::CommonMarkGfm).contains("definitionPart"));
+}

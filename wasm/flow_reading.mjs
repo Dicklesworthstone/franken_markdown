@@ -368,6 +368,42 @@ function* listMetadata(raw, depth, budget, retained) {
   return Object.freeze(output);
 }
 
+function definitionPart(value, role, depth) {
+  if (value === undefined) return undefined;
+  if (depth !== 0 || !["paragraph", "blockquote", "image"].includes(role) ||
+      !value || typeof value !== "object" || Array.isArray(value))
+    invalid("invalid definition list part");
+  const { listId, partIndex, kind } = value;
+  if (typeof listId !== "string" || identity(listId) === "0" || !integer(partIndex) ||
+      (kind !== "term" && kind !== "description"))
+    invalid("invalid definition list part");
+  return Object.freeze({ listId, partIndex, kind });
+}
+
+// A list is contiguous within one owning list item. Check across page
+// boundaries too, before grouping nodes from a worker into semantic elements.
+function* validateDefinitionOrder(roots) {
+  let previous, owner;
+  const seen = new Set();
+  for (const node of roots) {
+    const part = node.definitionPart, nextOwner = node.listPath?.at(-1);
+    if (part) {
+      if (part.listId === previous?.listId) {
+        if (part.partIndex < previous.partIndex ||
+            (part.partIndex === previous.partIndex && part.kind !== previous.kind) ||
+            nextOwner?.listId !== owner?.listId || nextOwner?.itemIndex !== owner?.itemIndex)
+          invalid("inconsistent definition list ownership");
+      } else {
+        if (seen.has(part.listId)) invalid("closed definition list identity was reused");
+        seen.add(part.listId);
+      }
+    }
+    previous = part;
+    owner = nextOwner;
+    yield 1;
+  }
+}
+
 function* validateListOrder(roots) {
   let structured = null,
     previous = [];
@@ -586,6 +622,8 @@ export async function readFlowDocument(session, options = {}) {
       fail("READING_LIMIT", "reading retention limit exceeded");
     const children = input.slice();
     const bounds = rectangle(raw.bounds), enclosingSourceSpan = span(raw.enclosingSourceSpan);
+    const part = definitionPart(raw.definitionPart, role, depth);
+    if (part && children.length) invalid("definition parts must be leaves");
     const captured = { role, text, children, anchorId, inlineRuns, imageLink, listPath };
     if (!(yield* textChunks(text))) invalid("reading text contains an unpaired surrogate");
     if ((role === "heading" && (!integer(level, 6) || level < 1))
@@ -596,6 +634,7 @@ export async function readFlowDocument(session, options = {}) {
     if (anchorAlias != null && anchorId == null) invalid("heading alias requires a destination");
     const node = {
       index: nodes.length, role, text, bounds,
+      ...(part === undefined ? {} : { definitionPart: part }),
       ...(columnSpan === undefined ? {} : { columnSpan }),
       anchorId: yield* anchorMetadata(anchorId, role, nodes.length),
       ...(anchorAlias == null ? {} : { anchorAlias: yield* anchorMetadata(anchorAlias, role, nodes.length) }),
@@ -650,6 +689,7 @@ export async function readFlowDocument(session, options = {}) {
   cancelled(signal);
   check(session, expected);
   await admit(validateListOrder(roots));
+  await admit(validateDefinitionOrder(roots));
   current();
   return new FlowReadingDocument(
     owned,

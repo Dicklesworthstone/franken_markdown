@@ -268,6 +268,13 @@ export interface FlowReadingListItem {
   readonly task: boolean | null;
 }
 export interface FlowReadingNode {
+  /** Ownership of a rendered GFM+ glossary term or description. Image-only parts
+   * may produce several nodes with the same partIndex; listId is snapshot-local. */
+  readonly definitionPart?: {
+    readonly listId: string;
+    readonly partIndex: number;
+    readonly kind: "term" | "description";
+  };
   /** Authored physical column count for a merged table cell. Absence means one column. */
   readonly columnSpan?: number;
   /** Engine-assigned heading/note destination, including collision suffixes.

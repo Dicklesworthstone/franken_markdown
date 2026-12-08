@@ -340,7 +340,19 @@ export class FlowReaderView {
     const append = function* (nodes, parent, role = null) {
       for (let i = 0; i < nodes.length; ) {
         const node = nodes[i];
-        if (row(node) && role !== "table") {
+        if (node.definitionPart) {
+          const list = make("dl"), listId = node.definitionPart.listId;
+          do {
+            const { partIndex, kind } = nodes[i].definitionPart;
+            const part = make(kind === "term" ? "dt" : "dd");
+            do {
+              part.append(yield* element(nodes[i++]));
+            } while (i < nodes.length && nodes[i].definitionPart?.listId === listId &&
+              nodes[i].definitionPart.partIndex === partIndex);
+            list.append(part);
+          } while (i < nodes.length && nodes[i].definitionPart?.listId === listId);
+          parent.append(list);
+        } else if (row(node) && role !== "table") {
           const table = make("table"),
             group = [];
           do {

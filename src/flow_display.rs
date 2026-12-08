@@ -210,6 +210,14 @@ struct SourceLine {
     end_offset: usize,
 }
 
+/// One authored term or description can emit multiple blocks (such as two figures).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DefinitionPart {
+    pub list_id: u64,
+    pub part_index: usize,
+    pub is_term: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 struct BlockMeta {
     span: SourceSpan,
@@ -219,6 +227,7 @@ struct BlockMeta {
     // One shared immutable allocation per AST item, not a path copy per output.
     list_path: std::sync::Arc<[FlowListItem]>,
     quote_depth: u16,
+    definition_part: Option<DefinitionPart>,
     marker: Option<String>,
     ordered: bool,
     task: Option<bool>,
@@ -391,6 +400,10 @@ impl ResumableFlowDisplay {
     #[must_use]
     pub fn source_span_for_block(&self, index: usize) -> Option<SourceSpan> {
         self.metadata.get(index).map(|meta| meta.span)
+    }
+
+    pub(crate) fn definition_part_for_block(&self, index: usize) -> Option<DefinitionPart> {
+        self.metadata.get(index)?.definition_part
     }
 
     /// Parsed GFM column alignment for an emitted table header or body row.
@@ -1023,6 +1036,7 @@ fn prepare_document(
     let mut output = Projection::new(limits);
     let mut next_request_id = 1;
     let mut next_list_id = 1_u64;
+    let mut next_definition_list = 1_u64;
     let mut list_bytes = 0_usize;
     let mut table_alignment_bytes = 0_usize;
     while let Some(item) = work.pop() {
@@ -1345,25 +1359,36 @@ fn prepare_document(
                 // Definitions are rendered once, in numbered note order.
                 Block::FootnoteDefinition { .. } => {}
                 Block::DefinitionList(items) => {
-                    for item in items {
-                        for term in &item.terms {
-                            emit_inlines(
-                                &notes.inlines(term),
-                                &mut meta,
-                                &mut output,
-                                &mut next_request_id,
-                            )?;
-                        }
-                        for definition in &item.definitions {
-                            let mut child = meta.clone();
-                            child.list_depth = child.list_depth.saturating_add(1);
-                            emit_inlines(
-                                &notes.inlines(definition),
-                                &mut child,
-                                &mut output,
-                                &mut next_request_id,
-                            )?;
-                        }
+                    let list_id = next_definition_list;
+                    next_definition_list += 1;
+                    let depth = meta.list_depth;
+                    for (part_index, (is_term, inlines)) in items
+                        .iter()
+                        .flat_map(|item| {
+                            item.terms.iter().map(|term| (true, term)).chain(
+                                item.definitions
+                                    .iter()
+                                    .map(|definition| (false, definition)),
+                            )
+                        })
+                        .enumerate()
+                    {
+                        meta.definition_part = Some(DefinitionPart {
+                            list_id,
+                            part_index,
+                            is_term,
+                        });
+                        meta.list_depth = if is_term {
+                            depth
+                        } else {
+                            depth.saturating_add(1)
+                        };
+                        emit_inlines(
+                            &notes.inlines(inlines),
+                            &mut meta,
+                            &mut output,
+                            &mut next_request_id,
+                        )?;
                     }
                 }
             },

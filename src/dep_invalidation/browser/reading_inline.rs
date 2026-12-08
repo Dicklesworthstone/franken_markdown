@@ -126,6 +126,18 @@ pub(super) fn fields(
             w.string(alias)?;
         }
     }
+    if cell.is_none()
+        && let Some(part) = engine.definition_part_for_block(index)
+    {
+        w.write_str(",\"definitionPart\":{\"listId\":")?;
+        w.identity(part.list_id)?;
+        write!(
+            w,
+            ",\"partIndex\":{},\"kind\":\"{}\"}}",
+            part.part_index,
+            if part.is_term { "term" } else { "description" }
+        )?;
+    }
     list_path(w, engine, index, cell)?;
     w.write_str(",\"inlineRuns\":[")?;
     let mut previous_end = offset;

@@ -82,6 +82,25 @@ export async function run() {
       assert(body.cells.length === 2 && body.cells[0].colSpan === 1 &&
         body.cells[1].colSpan === 2 && body.cells[1].textContent === "Joined", "body grid");
     });
+    await test("glossaries expose terms, aliases and multi-image descriptions inside their list item", async view => {
+      const listPath = [{ listId: "1", ordered: false, start: "1", itemIndex: 0, task: null }];
+      const part = (role, text, partIndex, kind, listId = "2") => node(role, text, {
+        listPath, definitionPart: { listId, partIndex, kind },
+      });
+      const doc = await readFlowDocument(new ReadingSession([
+        node("list-item", "Hardware", { listPath }),
+        part("paragraph", "CPU", 0, "term"), part("paragraph", "Processor", 1, "term"),
+        part("paragraph", "Central unit", 2, "description"),
+        part("image", "Front", 3, "description"), part("image", "Rear", 3, "description"),
+        part("paragraph", "RAM", 0, "term", "3"), part("paragraph", "Memory", 1, "description", "3"),
+      ]));
+      view.render(doc);
+      const [first, second] = root.querySelectorAll("ul > li > dl");
+      assert(first.children.length === 4 && second.children.length === 2, "two independent lists");
+      assert([...first.children].map(el => el.localName).join() === "dt,dt,dd,dd", "term and description roles");
+      assert(first.lastChild.querySelectorAll("figure").length === 2, "both figures belong to one description");
+      assert(view.selectMatch(doc.find("Central").matches[0]) === "Central", "source text remains selectable");
+    });
     await test("untrusted HTML/URL-looking text is inert; no generated links, images or scripts", async (view) => {
       globalThis.readerExecuted = false;
       const payload =

@@ -66,6 +66,26 @@ test("reading snapshots retain merged table origins and reject invalid column sp
     code("INVALID_READING_DATA"));
 });
 
+test("glossary ownership and reading offsets survive page boundaries", async () => {
+  const definitionPart = { listId: "7", partIndex: 0, kind: "term" };
+  const term = node("paragraph", "Café", { definitionPart });
+  const desc = node("paragraph", "A coffeehouse", {
+    definitionPart: { listId: "7", partIndex: 1, kind: "description" },
+  });
+  const doc = await readFlowDocument(new ReadingSession([
+    ...Array.from({ length: 255 }, () => node("paragraph", "before")), term, desc,
+  ]));
+  definitionPart.partIndex = 12;
+  assert.deepEqual(doc.nodes[255].definitionPart, { listId: "7", partIndex: 0, kind: "term" });
+  assert(Object.isFrozen(doc.nodes[256].definitionPart));
+  assert.equal(doc.matchText(doc.find("coffeehouse").matches[0]), "coffeehouse");
+  for (const roots of [[desc, term, desc], [term, node(), term],
+    [node("image", "x", { definitionPart: { listId: "0", partIndex: 0, kind: "term" } })],
+    [node("table-row", "x", { definitionPart })]]) {
+    await assert.rejects(readFlowDocument(new ReadingSession(roots)), code("INVALID_READING_DATA"));
+  }
+});
+
 test("literal search crosses visual wraps within logical text, preserves code and UTF-16 offsets", async () => {
   const doc = await readFlowDocument(
     new ReadingSession([

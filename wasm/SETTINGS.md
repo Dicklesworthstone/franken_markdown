@@ -208,6 +208,12 @@ All paper and typography settings are applied atomically. Invalid margins,
 custom dimensions or grid/fit combinations retain the previous applied settings
 and every editable field, so the draft can be corrected or discarded.
 
+For HTML and EPUB, **Fonts embedded in HTML and EPUB** offers document subsets
+and full fonts. Full fonts retain the OpenType shaping tables for the reader and
+can substantially increase the file size. **Embedded HTML font format** selects
+WOFF1, WOFF2 or TTF for HTML. Flow source and portable projects retain
+both selections.
+
 HTML and EPUB appearance follow the reader's light/dark preference by default,
 with a light-only alternative. PDF-only settings remain scoped to PDF. The font used by
 exports comes from the current native session, not an arbitrary option overriding

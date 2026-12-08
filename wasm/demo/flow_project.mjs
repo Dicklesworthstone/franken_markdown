@@ -36,10 +36,12 @@ export function serializeFlowProject(document, settings) {
   const project = captureFlowProject(document, settings);
   // Omitted opt-in features remain readable by older editors. Explicit auto is
   // a palette request, so it must survive serialization just like fixed colors.
-  const { pdfPolicy, appearance, htmlCss, epubCss, ...originalSettings } = project.settings;
+  const { pdfPolicy, appearance, fontEmbedding, htmlFontFormat, htmlCss, epubCss, ...originalSettings } = project.settings;
   const settingsSnapshot = { ...originalSettings,
     ...(pdfPolicy === "off" ? {} : { pdfPolicy }),
     ...(appearance === null ? {} : { appearance }),
+    ...(fontEmbedding === null ? {} : { fontEmbedding }),
+    ...(htmlFontFormat === null ? {} : { htmlFontFormat }),
     ...(htmlCss === "" ? {} : { htmlCss }),
     ...(epubCss === "" ? {} : { epubCss }) };
   const text = JSON.stringify({ ...project, settings: settingsSnapshot }, null, 2) + "\n";

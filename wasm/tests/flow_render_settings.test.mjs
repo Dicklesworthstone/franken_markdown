@@ -142,6 +142,33 @@ test("publication palettes reach all exports and verification without changing m
     assert.equal(Object.hasOwn(verification, "pdfAStrict"), false);
   }
 });
+test("applied font policy reaches HTML and EPUB while preserving the Canvas layout", t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  assert.equal(f.controls.exportOptions("html").htmlFontFormat, undefined);
+  assert.equal(f.controls.exportOptions("epub").fontEmbedding, undefined);
+  for (const fontEmbedding of ["subset", "full"]) {
+    for (const htmlFontFormat of ["woff1", "woff2", "ttf"]) {
+      f.set("fontEmbedding", fontEmbedding);
+      f.set("htmlFontFormat", htmlFontFormat);
+      assert.throws(() => f.controls.exportOptions("html"), { code: "UNAPPLIED_SETTINGS" });
+      f.submit();
+      assert.equal(f.applied.at(-1).change.previewChanged, false);
+      assert.equal(f.controls.exportOptions("html").htmlFontFormat, htmlFontFormat);
+      assert.equal(f.controls.exportOptions("html").fontEmbedding, fontEmbedding);
+      assert.equal(f.controls.exportOptions("epub").fontEmbedding, fontEmbedding);
+      assert.equal(f.controls.exportOptions("epub").htmlFontFormat, undefined);
+      for (const format of ["pdf", "svg"]) {
+        assert.equal(f.controls.exportOptions(format).fontEmbedding, undefined);
+        assert.equal(f.controls.exportOptions(format).htmlFontFormat, undefined);
+      }
+    }
+  }
+  f.sourceEditor.dispatchEvent(new Event("fmd-document-replaced"));
+  assert.equal(f.controls.exportOptions("html").fontEmbedding, undefined);
+  assert.equal(f.controls.exportOptions("html").htmlFontFormat, undefined);
+  assert.deepEqual(f.controls.settings.preview, normalizeRenderSettings().preview);
+});
+
 test("appearance settings refuse invalid or inherited selections without invoking accessors", () => {
   for (const appearance of ["", "Dark", " dark ", "sepia", true, 0, {}, []])
     assert.throws(() => normalizeRenderSettings({ appearance }), { code: "INVALID_OPTIONS" });

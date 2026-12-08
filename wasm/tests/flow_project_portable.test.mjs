@@ -10,7 +10,7 @@ import { parseFlowProject } from "../demo/flow_project.mjs";
 import { normalizeRenderSettings } from "../demo/flow_render_settings.mjs";
 
 const source = Object.freeze({ filename: "café.md", source: "\ufeff# Café\r\n\n![a](caf%C3%A9%20image.png)\r" });
-const settings = Object.freeze({ profile: "commonmark-gfm", appearance: "high-contrast-dark", title: "Exact\r\nTitle", font: "serif",
+const settings = Object.freeze({ profile: "commonmark-gfm", appearance: "high-contrast-dark", title: "Exact\r\nTitle", font: "serif", fontEmbedding: "full", htmlFontFormat: "ttf",
   pageSize: "a5", footerCenter: "{page} / {pages}", pdfPolicy: "2b" });
 const png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=", "base64"));
 const gif = new Uint8Array(Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"));

@@ -66,6 +66,24 @@ test("version-one projects without running fields retain the original PDF defaul
     { maxOutputBytes: 67108864, title: "Existing project", pageNumbers: true, metadataEpochSeconds: 0 });
 });
 
+test("Flow projects preserve font embedding policy and omit unused options for older readers", () => {
+  const legacy = JSON.parse(serializeFlowProject(document, settings));
+  assert.equal(Object.hasOwn(legacy.settings, "fontEmbedding"), false);
+  assert.equal(Object.hasOwn(legacy.settings, "htmlFontFormat"), false);
+  const saved = serializeFlowProject(document, { ...settings, fontEmbedding: "full", htmlFontFormat: "woff2" });
+  const restored = parseFlowProject(saved);
+  assert.deepEqual(restored.document, document);
+  assert.equal(serializeFlowProject(restored.document, restored.settings), saved);
+  const publication = normalizeRenderSettings(restored.settings);
+  assert.equal(publication.html.htmlFontFormat, "woff2");
+  assert.equal(publication.html.fontEmbedding, "full");
+  assert.equal(publication.epub.fontEmbedding, "full");
+  for (const key of ["fontEmbedding", "htmlFontFormat"]) {
+    for (const invalid of ["", "unknown", {}, false])
+      assert.throws(() => captureFlowProject(document, { [key]: invalid }));
+  }
+});
+
 test("projects retain every explicit palette while default projects preserve older-reader compatibility", () => {
   for (const appearance of ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark", null]) {
     const text = serializeFlowProject(document, { ...settings, appearance });

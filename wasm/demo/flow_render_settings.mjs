@@ -3,11 +3,13 @@
 
 import { normalizeFlowExport } from "../flow_export.mjs";
 import { FLOW_SOURCE_LIMIT, FlowError, validateCreation } from "../flow_session.mjs";
-import { normalizeAppearance } from "../render_typography.mjs";
+import { normalizeAppearance, normalizeFontEmbedding, normalizeHtmlFontFormat } from "../render_typography.mjs";
 
 const DEFAULTS = Object.freeze({
   profile: null,
   appearance: null,
+  fontEmbedding: null,
+  htmlFontFormat: null,
   font: "sans",
   bodySize: 14,
   codeSize: 13,
@@ -104,7 +106,7 @@ const RUNNING_TEXT = Object.freeze({
   header: Object.freeze({ headerLeft: "left", headerCenter: "center", headerRight: "right" }),
   footer: Object.freeze({ footerLeft: "left", footerCenter: "center", footerRight: "right" }),
 });
-const optionalSelects = ["profile", "appearance", "microtype", "pageSize", "pageOrientation"];
+const optionalSelects = ["profile", "appearance", "fontEmbedding", "htmlFontFormat", "microtype", "pageSize", "pageOrientation"];
 const equal = (a, b) => Object.keys(DEFAULTS).every((key) => a.values[key] === b.values[key]);
 const previewEqual = (a, b) =>
   Object.keys(a.preview).length === Object.keys(b.preview).length &&
@@ -118,7 +120,7 @@ export function normalizeRenderSettings(input = {}) {
     Object.keys(input).some((key) => !Object.hasOwn(DEFAULTS, key))
   )
     fail("Unsupported rendering settings.");
-  for (const key of ["profile", "appearance", "htmlCss", "epubCss"]) {
+  for (const key of ["profile", "appearance", "fontEmbedding", "htmlFontFormat", "htmlCss", "epubCss"]) {
     const field = Object.getOwnPropertyDescriptor(input, key);
     if ((field && !Object.hasOwn(field, "value")) || (!field && key in input))
       fail(`${key} must be a data-valued setting.`);
@@ -129,10 +131,11 @@ export function normalizeRenderSettings(input = {}) {
       input[key] === undefined ? value : input[key],
     ]),
   );
-  if (values.appearance !== null) {
-    try { values.appearance = normalizeAppearance(values.appearance); }
-    catch (error) { fail(error.message); }
-  }
+  try {
+    if (values.appearance !== null) values.appearance = normalizeAppearance(values.appearance);
+    if (values.fontEmbedding !== null) values.fontEmbedding = normalizeFontEmbedding(values.fontEmbedding);
+    if (values.htmlFontFormat !== null) values.htmlFontFormat = normalizeHtmlFontFormat(values.htmlFontFormat);
+  } catch (error) { fail(error.message); }
   const { font, layout, profile } = validateCreation("", {
     font: values.font,
     profile: values.profile === null ? undefined : values.profile,
@@ -222,7 +225,7 @@ export function normalizeRenderSettings(input = {}) {
   const validationToken = { revision: "0", layoutRevision: "0" };
   const [, html] = normalizeFlowExport(
     "html",
-    { ...selected([...common, "author"]), darkMode: values.darkMode,
+    { ...selected([...common, "author", "fontEmbedding", "htmlFontFormat"]), darkMode: values.darkMode,
       ...(values.htmlCss === "" ? {} : { customCss: values.htmlCss }) },
     validationToken,
   );
@@ -238,7 +241,7 @@ export function normalizeRenderSettings(input = {}) {
     validationToken,
   );
   const [, epub] = normalizeFlowExport(
-    "epub", { ...selected([...common, "author"]), darkMode: values.darkMode,
+    "epub", { ...selected([...common, "author", "fontEmbedding"]), darkMode: values.darkMode,
       ...(values.epubCss === "" ? {} : { customCss: values.epubCss }) }, validationToken,
   );
   const [, svg] = normalizeFlowExport(
@@ -363,6 +366,13 @@ const FIELDS = [
       ["disabled", "Use light in automatic mode"],
     ],
   ],
+  ["fontEmbedding", "Fonts embedded in HTML and EPUB", "select", [
+    ["", "Renderer default"], ["subset", "Subset for this document"],
+    ["full", "Full fonts (preserve shaping tables, larger files)"],
+  ]],
+  ["htmlFontFormat", "Embedded HTML font format", "select", [
+    ["", "Renderer default"], ["woff1", "WOFF1"], ["woff2", "WOFF2"], ["ttf", "TTF"],
+  ]],
   ["htmlCss", "HTML replacement stylesheet (blank keeps the theme)", "textarea", FLOW_SOURCE_LIMIT],
   ["epubCss", "EPUB replacement stylesheet (blank keeps the theme)", "textarea", FLOW_SOURCE_LIMIT],
 ];

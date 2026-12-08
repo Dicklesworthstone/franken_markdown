@@ -208,9 +208,10 @@ They are safe (they never corrupt the tree) and are candidates for future beads.
   header tiers, and vertically merged cells retain the documented native
   projection. [Horizontal spans](HTML_TABLE_SPANS.md) have one logical cell with
   `/ColSpan` and associations to the actual intersecting header origins. A
-  horizontal panel preserves spans wholly contained in its columns; if it cuts
-  any span, that panel keeps its rectangular projection and reports
-  `table_span_fallback`. Other panels can retain their complete merged cells.
+  horizontal panel that cuts a header repeats its label over the visible
+  columns and associates data with that local header. Cut body cells keep
+  rectangular slots. Other spans in that panel stay merged, and a cut
+  triggers `table_span_fallback`.
 
 ## Non-goals
 

@@ -1,6 +1,7 @@
 //! Measured horizontal table cells and their logical PDF ownership.
 //!
-//! Row spans and panels that cut a merged cell keep their rectangular projection.
+//! Row spans and cut body cells keep their rectangular slots. Cut headers label
+//! their visible columns in each panel.
 //! A validated horizontal span wraps once at its actual combined cell measure.
 
 use super::{Line, RenderWarning, SNode, TableCellMeasure, TableColumnMetrics};

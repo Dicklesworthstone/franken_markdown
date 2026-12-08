@@ -325,11 +325,17 @@ fn invalid_svg_span_metadata_preserves_the_rectangular_projection() {
 }
 
 #[test]
-fn crossing_svg_spans_keep_readable_rectangles_with_one_fallback_diagnostic() {
+fn a_crossing_svg_header_repeats_its_label_and_link_in_each_panel() {
     let mut table = numbered_table(13);
     // Seven columns fit: the first panel ends at source column six, and
     // the second repeats zero before source columns seven through twelve.
-    merge(&mut table, 0, 6, 2, text("Cut"));
+    merge(
+        &mut table,
+        0,
+        6,
+        2,
+        linked("Cut", "https://example.com/group"),
+    );
     let options = panel_options();
     let mut poster = Poster::new(&options);
     poster.table(&table, 20.0, 230.0);
@@ -342,18 +348,18 @@ fn crossing_svg_spans_keep_readable_rectangles_with_one_fallback_diagnostic() {
         1
     );
     assert_eq!(panels(&poster).len(), 2);
-    let mut rectangular = table;
-    rectangular.col_spans.clear();
-    let mut expected = Poster::new(&options);
-    expected.table(&rectangular, 20.0, 230.0);
+    let painted = painted_text(&poster);
+    assert_eq!(painted.matches("Cut").count(), 2);
+    for column in 0..13 {
+        assert_eq!(
+            painted.matches(&format!("B{column:02}")).count(),
+            if column == 0 { 2 } else { 1 }
+        );
+    }
     let height = poster.y + 20.0;
-    let actual = poster.emit(height);
-    let expected = expected.emit(height);
-    assert_eq!(
-        actual.0, expected.0,
-        "fallback preserves complete ordinary panel paint"
-    );
-    assert_eq!(actual.1, expected.1);
+    let output = poster.emit(height);
+    let svg = std::str::from_utf8(&output.0).unwrap();
+    assert_eq!(svg.matches("href=\"https://example.com/group\"").count(), 2);
 }
 
 #[test]
@@ -527,7 +533,7 @@ fn crossing_svg_spans_leave_complete_spans_in_other_panels_merged() {
         }
     }
     let painted = painted_text(&poster);
-    assert_eq!(painted.matches("CUT").count(), 1);
+    assert_eq!(painted.matches("CUT").count(), 2);
     for column in 0..19 {
         assert_eq!(
             painted.matches(&format!("B{column:02}")).count(),

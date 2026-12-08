@@ -71,7 +71,7 @@ impl Poster {
                 let w = poster
                     .wrap(&pieces, size, f64::MAX)
                     .iter()
-                    .map(|line| poster.words_width(line, size))
+                    .map(|line| table_line_measure(line))
                     .fold(0.0_f64, f64::max)
                     + 2.0 * pad_x;
                 let preferred = w.min(avail * 0.6);
@@ -131,19 +131,19 @@ impl Poster {
         for columns in Panels::new(ncols, capacity) {
             let projected =
                 crate::table_columns::project(spans, panelled.then_some(columns.as_slice()));
-            let panel_spans = projected.as_deref().unwrap_or(&[]);
-            let panel_natural: &[f64] = if projected.is_none() {
-                // A cut span falls back only in this panel. The ordinary
-                // measures are shared by every rejected panel, so a wide
-                // table cannot repeatedly reshape all of its source cells.
+            let panel_spans = projected.spans.as_ref();
+            let panel_natural: &[f64] = if projected.cut {
+                // Use the unmerged source-column widths as the starting
+                // point when a span is cut. Cache that measurement across
+                // panels; the visible spans still own wrapping and borders.
                 rectangular.get_or_insert_with(|| measure(self, &[]))
             } else {
                 &natural
             };
-            if projected.is_none() && !span_fallback_reported {
+            if projected.cut && !span_fallback_reported {
                 self.warnings.push(super::SvgWarning {
                     code: "svg_table_span_fallback",
-                    message: "One or more table panels use a rectangular projection because a merged cell crosses a panel boundary".to_owned(),
+                    message: "A merged cell crosses a table panel boundary; headers label their visible columns and split body cells use rectangular slots".to_owned(),
                 });
                 span_fallback_reported = true;
             }
@@ -183,7 +183,12 @@ impl Poster {
                         }
                         let width = widths[c..c + span].iter().sum::<f64>();
                         let mut pieces = Vec::new();
-                        if let Some(cell) = cells.get(columns[c]) {
+                        let origin = if row_index.is_none() {
+                            projected.header_column(c, columns[c])
+                        } else {
+                            columns[c]
+                        };
+                        if let Some(cell) = cells.get(origin) {
                             poster.flatten(cell, st, &mut pieces);
                         }
                         let padding = cell_padding(width, size, pad_x);
@@ -206,7 +211,11 @@ impl Poster {
                     + 2.0 * pad_y;
                 let mut cx = l;
                 for (c, width, cell_lines) in &wrapped {
-                    let source_column = columns[*c];
+                    let source_column = if row_index.is_none() {
+                        projected.header_column(*c, columns[*c])
+                    } else {
+                        columns[*c]
+                    };
                     let padding = cell_padding(*width, size, pad_x);
                     let cell_w = *width - 2.0 * padding;
                     let mut line_top = top + pad_y;
@@ -391,6 +400,21 @@ impl Iterator for Panels {
         self.next = end;
         Some(columns)
     }
+}
+
+/// Match the paragraph planner's outward-rounded word and glue widths.
+/// After padding subtraction and distribution across merged columns, the
+/// inner width is rounded down by the planner. One extra millipoint keeps
+/// those floating-point operations from losing its final decision unit.
+fn table_line_measure(words: &[Word]) -> f64 {
+    if words.is_empty() {
+        return 0.0;
+    }
+    let units: f64 = words
+        .iter()
+        .map(|word| (word.w * 1000.0).ceil() + (word.gap * 1000.0).ceil())
+        .sum();
+    (units + 1.0) / 1000.0
 }
 
 /// Keep ordinary proportions when every column remains readable. Otherwise

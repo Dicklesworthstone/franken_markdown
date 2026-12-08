@@ -3,16 +3,37 @@
 use crate::ast::TableColumnSpan;
 use std::borrow::Cow;
 
+/// Complete cells and the visible portions of header cells in one panel.
+/// Header labels may live in an earlier panel; retain their source indices
+/// separately from the local columns used for layout and tagging.
+pub(crate) struct Projection<'a> {
+    pub(crate) spans: Cow<'a, [TableColumnSpan]>,
+    pub(crate) cut: bool,
+    header_origins: Vec<(usize, usize)>,
+}
+
+impl Projection<'_> {
+    pub(crate) fn header_column(&self, panel_column: usize, source_column: usize) -> usize {
+        self.header_origins
+            .binary_search_by_key(&panel_column, |&(column, _)| column)
+            .map_or(source_column, |index| self.header_origins[index].1)
+    }
+}
+
 /// Project admitted geometry into a panel's sorted, unique source columns.
-/// Every intersecting span must be complete. A partial span selects rectangular
-/// layout for this panel; spans entirely outside it have no effect. In particular,
-/// a repeated context column cannot acquire the missing remainder of its span.
+/// Cut body cells retain their rectangular slots; their values are not copied
+/// into another panel. A cut header labels each of its visible column groups.
 pub(crate) fn project<'a>(
     spans: &'a [TableColumnSpan],
     columns: Option<&[usize]>,
-) -> Option<Cow<'a, [TableColumnSpan]>> {
+) -> Projection<'a> {
+    let mut projection = Projection {
+        spans: Cow::Borrowed(spans),
+        cut: false,
+        header_origins: Vec::new(),
+    };
     let Some(columns) = columns.filter(|_| !spans.is_empty()) else {
-        return Some(Cow::Borrowed(spans));
+        return projection;
     };
     let mut projected = Vec::new();
     let mut remaining = spans;
@@ -34,18 +55,28 @@ pub(crate) fn project<'a>(
             previous = Some(index);
             let start = columns.partition_point(|&column| column < span.column);
             let end = columns.partition_point(|&column| column < span.column + span.span);
-            if end - start != span.span {
-                return None;
+            let visible = end - start;
+            if visible != span.span {
+                projection.cut = true;
+                if span.row != 0 {
+                    continue;
+                }
+                if columns[start] != span.column {
+                    projection.header_origins.push((start, span.column));
+                }
             }
-            projected.push(TableColumnSpan {
-                row: span.row,
-                column: start,
-                span: span.span,
-            });
+            if visible > 1 {
+                projected.push(TableColumnSpan {
+                    row: span.row,
+                    column: start,
+                    span: visible,
+                });
+            }
         }
         remaining = later_rows;
     }
-    Some(Cow::Owned(projected))
+    projection.spans = Cow::Owned(projected);
+    projection
 }
 
 #[cfg(test)]
@@ -70,15 +101,19 @@ mod tests {
         ];
         let columns = [0, 6, 7, 8, 9, 10, 11, 12];
         assert_eq!(
-            project(&spans, Some(&columns)).unwrap().as_ref(),
+            project(&spans, Some(&columns)).spans.as_ref(),
             &[cell(0, 1, 3), cell(7, 1, 2), cell(7, 5, 3), cell(40, 3, 2)]
         );
-        assert!(project(&spans, Some(&[0, 30, 31])).unwrap().is_empty());
+        assert!(project(&spans, Some(&[0, 30, 31])).spans.is_empty());
     }
 
     #[test]
-    fn a_partial_span_in_a_later_row_rejects_the_complete_panel() {
-        let spans = [cell(0, 6, 2), cell(3, 0, 2)];
-        assert!(project(&spans, Some(&[0, 6, 7])).is_none());
+    fn a_cut_body_span_does_not_discard_an_unrelated_header_or_its_source() {
+        let spans = [cell(0, 5, 3), cell(3, 0, 2)];
+        let panel = project(&spans, Some(&[0, 6, 7]));
+        assert!(panel.cut);
+        assert_eq!(panel.spans.as_ref(), &[cell(0, 1, 2)]);
+        assert_eq!(panel.header_column(1, 6), 5);
+        assert_eq!(panel.header_column(0, 0), 0);
     }
 }

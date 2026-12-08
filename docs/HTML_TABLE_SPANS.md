@@ -27,15 +27,19 @@ grid position, with empty covered slots. Values following a vertical span stay
 under the correct columns. Coupled row heights, vertical merging across pages,
 and arbitrary multi-level headers remain unsupported.
 
-PDF and SVG horizontal panels preserve a merged cell when its complete contiguous
-column range is present in that panel. A span entirely outside the panel has
-no effect. If any span is cut by a panel boundary, that panel keeps the complete
-rectangular projection; other panels can still retain their complete merged
-cells. PDF reports `table_span_fallback`; SVG reports
-`svg_table_span_fallback` once per affected authored table. This also applies
-to a repeated context column: repeating its origin cannot manufacture the rest
-of its span. A wider page or content measure can keep merged cells together.
-Fallback preserves source content and does not claim merged logical PDF cells.
+PDF and SVG horizontal panels retain every complete span they contain. If a
+merged header crosses the edge of a panel, its label and links appear over
+the columns it covers in each panel. The tagged PDF associates data cells
+with that panel’s actual header and records its visible column count. For
+example, a five-column heading split after the second column labels two
+columns in the first panel and three in the next.
+
+A cut body span keeps its rectangular slots. Its value remains at the source
+origin, including when column zero repeats as row context. Other merged
+cells in the same panel keep their full width and header associations.
+A cut span produces the existing `table_span_fallback` (PDF) or
+`svg_table_span_fallback` (SVG) diagnostic. A wider measure can keep the
+source span together.
 
 Ordinary pipe tables retain their existing output. Financial pipe-table marker
 rows remain unchanged. Caller-built tables combining merged cells with

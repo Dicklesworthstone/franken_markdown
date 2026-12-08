@@ -671,3 +671,57 @@ fn cached_tables_keep_distinct_rectangular_and_merged_layouts() {
         2
     );
 }
+
+#[test]
+fn crossing_header_labels_every_panel_without_discarding_intact_merged_cells() {
+    let mut table = numbered_table(12);
+    merge_cell(&mut table, 0, 1, 2, "Pair");
+    merge_cell(&mut table, 0, 5, 5, "Geo");
+    table.head[5] = vec![Inline::Link {
+        dest: "https://example.com/regions".to_owned(),
+        title: None,
+        content: vec![Inline::Text("Geo".to_owned())],
+    }];
+    // Column 6 is in the first panel and 7 in the second.
+    merge_cell(&mut table, 1, 6, 2, "Split");
+    merge_cell(&mut table, 1, 8, 2, "Blue");
+    let doc = Document {
+        blocks: vec![Block::Table(table)],
+    };
+    let pdf = render_pdf_document(&doc, &options()).unwrap();
+    let tree = nodes(&pdf);
+    let tables: Vec<_> = tree.iter().filter(|node| node.tag == "Table").collect();
+    assert_eq!(tables.len(), 2);
+    let first = children(&tree, tables[0]);
+    let second = children(&tree, tables[1]);
+    let first_head = children(&tree, first[0]);
+    let second_head = children(&tree, second[0]);
+    assert_eq!(first_head.len(), 5);
+    assert_eq!(second_head.len(), 4);
+    assert!(first_head[1].body.contains("/ColSpan 2"));
+    assert!(first_head[4].body.contains("/ColSpan 2"));
+    assert!(second_head[1].body.contains("/ColSpan 3"));
+    let first_body = children(&tree, first[1]);
+    let second_body = children(&tree, second[1]);
+    assert!(second_body[2].body.contains("/ColSpan 2"));
+    for cell in &first_body[5..7] {
+        assert_eq!(headers(cell), vec![header_id(first_head[4])]);
+    }
+    for cell in &second_body[1..3] {
+        assert_eq!(headers(cell), vec![header_id(second_head[1])]);
+    }
+    let paint = runs(&pdf);
+    for (label, copies) in [("Geo", 2), ("Pair", 1), ("Split", 1), ("Blue", 1)] {
+        assert_eq!(
+            paint.iter().filter(|run| run.text == label).count(),
+            copies,
+            "{label}"
+        );
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&pdf)
+            .matches("/URI (https://example.com/regions)")
+            .count(),
+        2
+    );
+}

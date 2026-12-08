@@ -2884,7 +2884,7 @@ impl RenderWarning {
                 strategy.as_str()
             ),
             Self::ParagraphPaginationLimited(report) => report.limitation_message(),
-            Self::TableSpanFallback => "one or more horizontal table panels retained the rectangular cell projection because a merged cell crosses a panel boundary; use a wider page measure to keep that cell together".to_string(),
+            Self::TableSpanFallback => "a merged cell crosses a horizontal table panel boundary; headers label their visible columns and split body cells use rectangular slots".to_string(),
             Self::UnresolvedImage(dest) => format!(
                 "image '{dest}' has no --pdf-image mapping; rendered as alt text \
                  (add --pdf-image '{dest}=PATH')"
@@ -19420,8 +19420,8 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
         return;
     }
     let projected_spans = table_colspans::project(spec.col_spans, spec.columns);
-    let col_span_fallback = projected_spans.is_none();
-    let horizontal_spans = projected_spans.as_deref().unwrap_or(&[]);
+    let col_span_fallback = projected_spans.cut;
+    let horizontal_spans = projected_spans.spans.as_ref();
     let head_spans = table_colspans::row(horizontal_spans, 0, ncol);
     let row_spans: Vec<_> = if horizontal_spans.is_empty() {
         Vec::new()
@@ -19453,7 +19453,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
         .map(|column| {
             table
                 .head
-                .get(source_column(column))
+                .get(projected_spans.header_column(column, source_column(column)))
                 .map_or_else(Vec::new, |cell| {
                     cell_tokens(cell, true, faces, &mut *spec.links)
                 })
@@ -19732,7 +19732,13 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                 }
                 let cw = cell_width(k);
                 let base = tx.get(k).copied().unwrap_or(left);
-                let effective_align = match table.align.get(source_column(k)) {
+                let source = source_column(k);
+                let aligned_column = if kind == FlowKind::TableHeader {
+                    projected_spans.header_column(k, source)
+                } else {
+                    source
+                };
+                let effective_align = match table.align.get(aligned_column) {
                     Some(Align::Decimal) => Align::Decimal,
                     Some(Align::Right) => Align::Right,
                     Some(Align::Center) => Align::Center,

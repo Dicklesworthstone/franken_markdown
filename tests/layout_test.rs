@@ -1560,6 +1560,34 @@ fn negative_non_forced_penalty_rewards_a_break() {
 }
 
 #[test]
+fn classic_line_breaking_preserves_competing_fitness_classes() {
+    let font = load_body(FontFamily::Sans, FontStyle::Regular).unwrap();
+    let source = "When the rain finally stopped, the children ran outside to play in the garden.";
+    let items = paragraph_items_from_text(&font, source, FontSize::from_points(10));
+    let width = LayoutUnit::from_points(116);
+    let lines = break_paragraph(&items, width);
+    let ends: Vec<_> = lines.iter().map(|line| line.end).collect();
+    assert_eq!(ends, [7, 13, 25, 27]);
+    assert_eq!(lines.last().unwrap().demerits, 60_911);
+
+    // Compare independent multi-objective search across nearby measures.
+    // This paragraph has no discretionary penalties, so retaining the cheapest
+    // path per fitness class must give the same scalar score as its full front.
+    let mut pareto = ParagraphLayoutScratch::new();
+    pareto.set_pareto_breaking(true);
+    let mut oracle = Vec::new();
+    for width in 90..=145 {
+        let measure = LayoutUnit::from_points(width);
+        break_paragraph_into(&items, measure, &mut pareto, &mut oracle);
+        assert_eq!(
+            break_paragraph(&items, measure).last().unwrap().demerits,
+            oracle.last().unwrap().demerits,
+            "measure {width}"
+        );
+    }
+}
+
+#[test]
 fn large_paragraph_breaks_in_near_linear_time() {
     // Regression for the O(candidates^2) breaker (a single large paragraph could
     // take tens of seconds). With active-node deactivation this must be fast;

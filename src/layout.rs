@@ -2442,6 +2442,78 @@ struct BreakState {
     fitness: FitnessClass,
 }
 
+// Each candidate fixes the break penalty and flagged status. Classic
+// adjacent-line costs also depend on how tightly the previous line fitted.
+const ADJACENT_FITNESS_DEMERITS: i64 = 3_000;
+
+#[derive(Debug, Default)]
+struct ScalarPaths {
+    paths: Vec<BreakState>,
+    ends: Vec<usize>,
+}
+
+impl ScalarPaths {
+    fn clear(&mut self) {
+        self.paths.clear();
+        self.ends.clear();
+    }
+
+    fn range(&self, candidate: usize) -> std::ops::Range<usize> {
+        let start = candidate.checked_sub(1).map_or(0, |i| self.ends[i]);
+        start..self.ends[candidate]
+    }
+
+    fn predecessor(&self, candidate: usize, next: FitnessClass) -> Option<(usize, BreakState)> {
+        let mut range = self.range(candidate);
+        let first = range.next()?;
+        let best = self.paths[first];
+        // The first path has the lowest total entering this breakpoint. Only
+        // inspect its runners-up if this transition would incur a penalty.
+        if !range.is_empty() && fitness_distance(best.fitness, next) > 1 {
+            let ceiling = best.line.demerits.saturating_add(ADJACENT_FITNESS_DEMERITS);
+            if let Some(i) = range
+                .filter(|&i| {
+                    let alternative = &self.paths[i];
+                    alternative.line.demerits < ceiling
+                        && fitness_distance(alternative.fitness, next) <= 1
+                })
+                .min_by_key(|&i| {
+                    let path = &self.paths[i];
+                    (path.line.demerits, path.prev.unwrap_or(usize::MAX))
+                })
+            {
+                return Some((i, self.paths[i]));
+            }
+        }
+        Some((first, best))
+    }
+
+    fn finish_candidate(&mut self, mut classes: [Option<BreakState>; 4]) {
+        let best = classes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, state)| {
+                // The paragraph-start sentinel is visited before real breaks in
+                // the nearest-first scan and yields to them on an equal cost.
+                state.map(|s| (s.line.demerits, s.prev.unwrap_or(usize::MAX), i))
+            })
+            .min();
+        if let Some((least, _, i)) = best {
+            self.paths.extend(classes[i].take());
+            // On the next line the most a different class can save is one
+            // adjacent-fitness penalty. Keep only paths that could still win.
+            let ceiling = least.saturating_add(ADJACENT_FITNESS_DEMERITS);
+            self.paths.extend(
+                classes
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s.line.demerits < ceiling),
+            );
+        }
+        self.ends.push(self.paths.len());
+    }
+}
+
 /// One member of a Pareto front in the multi-objective breaker (opt-in):
 /// a full break-path state carrying BOTH cost dimensions. `line.demerits`
 /// stays the classic scalar (`structure + hyphen` plus river/overfull edges)
@@ -2520,7 +2592,7 @@ pub struct ParagraphLayoutScratch {
     candidates: Vec<BreakCandidate>,
     after_forced: Vec<usize>,
     metrics: MetricPrefixes,
-    states: Vec<Option<BreakState>>,
+    states: ScalarPaths,
     /// Whether non-final, non-forced lines will be justified by the painter.
     /// Ragged lines must fit without either glue shrink or glyph contraction.
     justified: bool,
@@ -2563,7 +2635,7 @@ impl Default for ParagraphLayoutScratch {
             candidates: Vec::new(),
             after_forced: Vec::new(),
             metrics: MetricPrefixes::default(),
-            states: Vec::new(),
+            states: ScalarPaths::default(),
             justified: true,
             expansion_permilli: 15,
             ragged_stretch: LayoutUnit::ZERO,
@@ -2690,7 +2762,7 @@ impl ParagraphLayoutScratch {
             prefix_widths: self.metrics.width.capacity(),
             prefix_stretches: self.metrics.stretch.capacity(),
             prefix_shrinks: self.metrics.shrink.capacity(),
-            states: self.states.capacity(),
+            states: self.states.paths.capacity(),
         }
     }
 }
@@ -2805,7 +2877,7 @@ pub fn break_paragraph_into(
         scratch.pareto_front_next.clear();
         out.clear();
         for (j, candidate) in candidates.iter().enumerate() {
-            let mut best: Option<BreakState> = None;
+            let mut best_by_class: [Option<BreakState>; 4] = [None; 4];
             if scratch.pareto_breaking() {
                 scratch.pareto_front_next.clear();
             }
@@ -3070,19 +3142,12 @@ pub fn break_paragraph_into(
                 } else {
                     let prev_state = if prev_idx == j {
                         None
+                    } else if let Some(previous) = scratch.states.predecessor(prev_idx, fitness) {
+                        Some(previous)
+                    } else if overfull {
+                        break;
                     } else {
-                        match scratch.states[prev_idx] {
-                            Some(state) => Some((prev_idx, state)),
-                            None => {
-                                // No reachable path through this predecessor. For an
-                                // overfull line every earlier predecessor is only more
-                                // overfull, so stop; otherwise keep scanning.
-                                if overfull {
-                                    break;
-                                }
-                                continue;
-                            }
-                        }
+                        continue;
                     };
                     // Gradual demerits (Verna '25) are opt-in: pass the fine-grained
                     // ratio only when the paragraph policy enables them. When disabled,
@@ -3139,8 +3204,17 @@ pub fn break_paragraph_into(
                         flagged: candidate.flagged,
                         fitness,
                     };
+                    // The classic cost is Markovian in the previous fitness
+                    // class. River and gradual modes retain their existing
+                    // single-history approximation for finer-grained context.
+                    let class = if scratch.river_penalty() || scratch.gradual_demerits() {
+                        0
+                    } else {
+                        fitness_rank(fitness) as usize
+                    };
+                    let best = &mut best_by_class[class];
                     if best.is_none_or(|old| state.line.demerits <= old.line.demerits) {
-                        best = Some(state);
+                        *best = Some(state);
                     }
                 }
                 if overfull {
@@ -3153,7 +3227,7 @@ pub fn break_paragraph_into(
                 let next = std::mem::take(&mut scratch.pareto_front_next);
                 scratch.pareto_fronts.push(next);
             } else {
-                scratch.states.push(best);
+                scratch.states.finish_candidate(best_by_class);
             }
         }
 
@@ -3191,10 +3265,7 @@ pub fn break_paragraph_into(
             }
             out.reverse();
         } else {
-            let Some(mut idx) = scratch.states.len().checked_sub(1) else {
-                return;
-            };
-            if scratch.states[idx].is_none() {
+            let Some(mut index) = scratch.states.range(candidates.len() - 1).next() else {
                 // True last resort: no path exists even allowing overfull lines (e.g. a
                 // forced break makes the last candidate unreachable). Fall back to greedy
                 // first-fit rather than emitting nothing.
@@ -3207,11 +3278,12 @@ pub fn break_paragraph_into(
                     out,
                 );
                 return;
-            }
-            while let Some(state) = scratch.states[idx] {
+            };
+            loop {
+                let state = &scratch.states.paths[index];
                 out.push(state.line);
                 match state.prev {
-                    Some(prev) => idx = prev,
+                    Some(previous) => index = previous,
                     None => break,
                 }
             }
@@ -3833,7 +3905,7 @@ fn line_demerits_parts(
     // default. (Verna DocEng '25 shows this misses most spacing homogeneity
     // problems because the 4 classes are too wide.)
     let fitness_cost = if prev_fitness.is_some_and(|prev| fitness_distance(prev, fitness) > 1) {
-        3_000
+        ADJACENT_FITNESS_DEMERITS
     } else {
         0
     };

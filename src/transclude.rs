@@ -18,6 +18,7 @@
 //! receive only paths and canonical parent origins.
 
 use crate::{RenderError, Result};
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -55,7 +56,9 @@ fn include_directive_rest(trimmed: &str) -> Option<&str> {
 /// Content and canonical origin key, missing file, or a host policy refusal.
 /// The resolver must bound its own reads; returned strings already occupy
 /// memory before the expansion engine can check their emitted size.
-pub type ResolveResult = std::result::Result<Option<(String, String)>, String>;
+pub type ResolveResult = ResolvedSource<String>;
+
+pub(crate) type ResolvedSource<T> = std::result::Result<Option<(T, String)>, String>;
 
 /// Expand include directives with a 64 MiB output budget.
 ///
@@ -240,6 +243,18 @@ pub fn expand_includes_mapped_with_limit_and_profile(
     max_output_bytes: usize,
     profile: Option<crate::Profile>,
 ) -> Result<ExpandedDocument> {
+    expand_mapped_sources(src, root_origin, resolver, max_output_bytes, profile)
+}
+
+// Native books can lend the engine a retained source without copying a whole
+// file for each line-range selection. Public resolvers continue returning String.
+pub(crate) fn expand_mapped_sources<T: Borrow<String>>(
+    src: &str,
+    root_origin: &str,
+    resolver: &dyn Fn(&str, &str) -> ResolvedSource<T>,
+    max_output_bytes: usize,
+    profile: Option<crate::Profile>,
+) -> Result<ExpandedDocument> {
     let mut expansion = Expansion {
         resolver,
         output: String::with_capacity(src.len().min(max_output_bytes)),
@@ -320,8 +335,8 @@ impl ExpansionMapping {
     }
 }
 
-struct Expansion<'a> {
-    resolver: &'a dyn Fn(&str, &str) -> ResolveResult,
+struct Expansion<'a, T> {
+    resolver: &'a dyn Fn(&str, &str) -> ResolvedSource<T>,
     output: String,
     stack: Vec<ActiveInclude>,
     resolutions: usize,
@@ -360,7 +375,7 @@ pub fn include_target_spans(
     if !has_includes(source) {
         return Ok(Vec::new());
     }
-    let mut expansion = Expansion {
+    let mut expansion = Expansion::<String> {
         resolver: &|_, _| Err("source inspection cannot resolve includes".into()),
         output: String::new(),
         stack: Vec::new(),
@@ -409,7 +424,7 @@ struct ActiveInclude {
     label: String,
 }
 
-impl Expansion<'_> {
+impl<T: Borrow<String>> Expansion<'_, T> {
     fn source_id(&mut self, origin: &str) -> usize {
         self.mapping
             .as_mut()
@@ -597,7 +612,8 @@ impl Expansion<'_> {
                 }
                 Err(reason) => return Err(RenderError::InvalidInput(reason)),
             };
-            let range = selection.range(&content, &resolved)?;
+            let content = content.borrow().as_str();
+            let range = selection.range(content, &resolved)?;
             let label = selection.label(&resolved);
             if self
                 .stack

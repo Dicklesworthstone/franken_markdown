@@ -4,11 +4,12 @@
 //! portable path validation, not a race-free sandbox against concurrent hostile
 //! filesystem mutation: callers must control the tree while it is being read.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use super::manifest::{self, Manifest};
 use crate::book::source_locations::{SourceMap, SourceMapBudget};
@@ -34,6 +35,33 @@ pub(super) struct LoadedBook {
     pub images: Vec<PdfImageAsset>,
     pub warnings: Vec<String>,
     pub protected_paths: BTreeSet<PathBuf>,
+}
+
+/// One immutable first-read copy per normalized source path in this book build.
+/// The same file can be both a chapter and a recursively selected snippet.
+#[derive(Default)]
+struct SourceSnapshot {
+    files: BTreeMap<String, (PathBuf, Rc<String>)>,
+    admitted_bytes: u64,
+}
+
+impl SourceSnapshot {
+    fn read(&mut self, root: &Path, relative: &str, limit: u64) -> Result<Rc<String>, String> {
+        if let Some((_, text)) = self.files.get(relative) {
+            // A selector may scan the entire source even if it emits one line.
+            // Cache hits save filesystem I/O but still consume the work budget.
+            charge_read(&mut self.admitted_bytes, text.len())?;
+            return Ok(Rc::clone(text));
+        }
+        let (path, bytes) = read_regular(root, relative, limit)?;
+        charge_read(&mut self.admitted_bytes, bytes.len())?;
+        let text = Rc::new(
+            String::from_utf8(bytes).map_err(|_| format!("{relative}: Markdown must be UTF-8"))?,
+        );
+        self.files
+            .insert(relative.to_owned(), (path, Rc::clone(&text)));
+        Ok(text)
+    }
 }
 
 pub(super) fn load(
@@ -88,15 +116,12 @@ pub(super) fn load_sources(
         };
         return Err(format!("{message} in {}", input.display()));
     }
-    let mut inputs = Vec::with_capacity(order.len());
+    let mut chapters = Vec::with_capacity(order.len());
     let mut maps = Vec::with_capacity(order.len());
     let mut map_budget = SourceMapBudget::default();
     let mut source_bytes = Vec::with_capacity(order.len());
-    let read_bytes = Cell::new(0u64);
+    let mut snapshot = RefCell::new(SourceSnapshot::default());
     let mut expanded_bytes = 0u64;
-    // Includes may be requested repeatedly; charge every read rather than
-    // allowing a short expansion to hide unbounded resolver I/O.
-    let include_paths = std::cell::RefCell::new(BTreeSet::new());
     let per_file = max_input_bytes.min(MAX_TOTAL_SOURCE_BYTES);
     // Declared sources retain overwrite protection even when no chapter uses
     // them. Validate their identity without reading unused Markdown bodies.
@@ -104,41 +129,35 @@ pub(super) fn load_sources(
         protected_paths.insert(regular_path(&root, relative, per_file)?);
     }
     for relative in order {
-        let (path, bytes) = read_regular(&root, &relative, per_file)?;
-        charge_read(&read_bytes, bytes.len())?;
-        protected_paths.insert(path);
-        source_bytes.push(bytes.len());
-        let raw =
-            String::from_utf8(bytes).map_err(|_| format!("{relative}: Markdown must be UTF-8"))?;
+        let raw = snapshot.get_mut().read(&root, &relative, per_file)?;
+        source_bytes.push(raw.len());
         let (source, map) = if crate::transclude::has_includes(&raw) {
-            let resolve = |requested: &str, origin: &str| -> crate::transclude::ResolveResult {
-                let origin = if origin == "<input>" {
-                    &relative
-                } else {
-                    origin
+            let resolve =
+                |requested: &str, origin: &str| -> crate::transclude::ResolvedSource<Rc<String>> {
+                    let origin = if origin == "<input>" {
+                        &relative
+                    } else {
+                        origin
+                    };
+                    let parent = origin.rsplit_once('/').map_or("", |(parent, _)| parent);
+                    let requested = relative_path(parent, requested)?;
+                    let content = snapshot.borrow_mut().read(&root, &requested, per_file)?;
+                    Ok(Some((content, requested)))
                 };
-                let parent = origin.rsplit_once('/').map_or("", |(parent, _)| parent);
-                let requested = relative_path(parent, requested)?;
-                let (path, bytes) = read_regular(&root, &requested, per_file)?;
-                charge_read(&read_bytes, bytes.len())?;
-                include_paths.borrow_mut().insert(path);
-                let content = String::from_utf8(bytes)
-                    .map_err(|_| format!("{requested}: included Markdown must be UTF-8"))?;
-                Ok(Some((content, requested)))
-            };
             let remaining = (MAX_TOTAL_SOURCE_BYTES - expanded_bytes).min(per_file) as usize;
-            let expanded = crate::transclude::expand_includes_mapped_with_limit_and_profile(
+            let expanded = crate::transclude::expand_mapped_sources(
                 &raw, &relative, &resolve, remaining, profile,
             )
             .map_err(|error| format!("{relative}: {error}"))?;
-            crate::cli::source_origins::rebase_destinations_mapped_with_profile(
+            let (text, map) = crate::cli::source_origins::rebase_destinations_mapped_with_profile(
                 expanded,
                 &relative,
                 |origin| Some(origin.to_owned()),
                 remaining,
                 profile,
             )
-            .map_err(|error| format!("{relative}: {error}"))?
+            .map_err(|error| format!("{relative}: {error}"))?;
+            (Rc::new(text), map)
         } else {
             let map = SourceMap::identity(&relative, raw.len());
             (raw, map)
@@ -149,13 +168,25 @@ pub(super) fn load_sources(
         if expanded_bytes > MAX_TOTAL_SOURCE_BYTES {
             return Err("expanded book exceeds 64 MiB".to_string());
         }
-        inputs.push(BookInput {
-            path: relative,
-            source,
-        });
+        chapters.push((relative, source));
         maps.push(map_budget.admit(map));
     }
-    protected_paths.extend(include_paths.into_inner());
+    protected_paths.extend(
+        snapshot
+            .into_inner()
+            .files
+            .into_values()
+            .map(|(path, _)| path),
+    );
+    // The cache no longer holds the plain chapters. Move their original
+    // strings into the parser inputs without copying an entire book.
+    let inputs: Vec<_> = chapters
+        .into_iter()
+        .map(|(path, source)| BookInput {
+            path,
+            source: Rc::unwrap_or_clone(source),
+        })
+        .collect();
     let (book, source_diagnostics) = build_book_with_diagnostics_and_profile(&inputs, profile)
         .map_err(|error| error.to_string())?;
     let source_diagnostics = source_diagnostics
@@ -242,15 +273,14 @@ pub(super) fn load_images(loaded: &mut LoadedBook, max_image_bytes: u64) -> Resu
     Ok(())
 }
 
-fn charge_read(total: &Cell<u64>, bytes: usize) -> Result<(), String> {
+fn charge_read(total: &mut u64, bytes: usize) -> Result<(), String> {
     let next = total
-        .get()
         .checked_add(bytes as u64)
         .ok_or_else(|| "book read size overflow".to_string())?;
     if next > MAX_TOTAL_SOURCE_BYTES {
         return Err("book source/include reads exceed 64 MiB".to_string());
     }
-    total.set(next);
+    *total = next;
     Ok(())
 }
 
@@ -695,11 +725,64 @@ mod tests {
     }
 
     #[test]
+    fn a_chapter_and_its_selected_includes_share_the_first_read_bytes() {
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let name = format!("fmd-snapshot-{}.md", std::process::id());
+        let path = root.join(&name);
+        let original = "first revision\nselected 雪\n";
+        {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap()
+                .write_all(original.as_bytes())
+                .unwrap();
+        }
+        let mut snapshot = SourceSnapshot::default();
+        let chapter = snapshot.read(&root, &name, 1024).unwrap();
+        fs::write(&path, "second revision\nnew text\n").unwrap();
+        let included = snapshot
+            .read(
+                &root,
+                &relative_path("parts", &format!("../{name}")).unwrap(),
+                1024,
+            )
+            .unwrap();
+        let current = SourceSnapshot::default().read(&root, &name, 1024).unwrap();
+        fs::remove_file(path).unwrap();
+
+        assert!(Rc::ptr_eq(&chapter, &included));
+        assert_eq!(chapter.as_str(), original);
+        assert_eq!(current.as_str(), "second revision\nnew text\n");
+        assert_eq!(snapshot.admitted_bytes, (2 * original.len()) as u64);
+        let expanded = crate::transclude::expand_mapped_sources(
+            &format!("{{{{#include {name}:2}}}}\n"),
+            "book.md",
+            &|_, _| Ok(Some((included.clone(), name.clone()))),
+            1024,
+            None,
+        )
+        .unwrap();
+        assert_eq!(expanded.text, "selected 雪\n");
+        assert_eq!(expanded.source_at(0).unwrap().origin, name);
+
+        snapshot.admitted_bytes = MAX_TOTAL_SOURCE_BYTES;
+        assert!(
+            snapshot
+                .read(&root, &name, 1024)
+                .unwrap_err()
+                .contains("exceed 64 MiB")
+        );
+    }
+
+    #[test]
     fn total_read_budget_cannot_be_overrun_by_repeated_includes() {
-        let total = Cell::new(MAX_TOTAL_SOURCE_BYTES - 1);
-        charge_read(&total, 1).unwrap();
-        assert!(charge_read(&total, 1).is_err());
-        assert_eq!(total.get(), MAX_TOTAL_SOURCE_BYTES);
+        let mut total = MAX_TOTAL_SOURCE_BYTES - 1;
+        charge_read(&mut total, 1).unwrap();
+        assert!(charge_read(&mut total, 1).is_err());
+        assert_eq!(total, MAX_TOTAL_SOURCE_BYTES);
     }
 
     #[test]

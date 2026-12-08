@@ -2518,7 +2518,7 @@ pub struct ParagraphLayoutScratch {
     hyphen_scores: Vec<u8>,
     hyphen_points: Vec<usize>,
     candidates: Vec<BreakCandidate>,
-    forced_prefix: Vec<usize>,
+    after_forced: Vec<usize>,
     metrics: MetricPrefixes,
     states: Vec<Option<BreakState>>,
     /// Whether non-final, non-forced lines will be justified by the painter.
@@ -2561,7 +2561,7 @@ impl Default for ParagraphLayoutScratch {
             hyphen_scores: Vec::new(),
             hyphen_points: Vec::new(),
             candidates: Vec::new(),
-            forced_prefix: Vec::new(),
+            after_forced: Vec::new(),
             metrics: MetricPrefixes::default(),
             states: Vec::new(),
             justified: true,
@@ -2664,7 +2664,7 @@ impl ParagraphLayoutScratch {
         self.hyphen_scores.clear();
         self.hyphen_points.clear();
         self.candidates.clear();
-        self.forced_prefix.clear();
+        self.after_forced.clear();
         self.metrics.width.clear();
         self.metrics.stretch.clear();
         self.metrics.shrink.clear();
@@ -2686,7 +2686,7 @@ impl ParagraphLayoutScratch {
             hyphen_scores: self.hyphen_scores.capacity(),
             hyphen_points: self.hyphen_points.capacity(),
             candidates: self.candidates.capacity(),
-            forced_prefixes: self.forced_prefix.capacity(),
+            forced_prefixes: self.after_forced.capacity(),
             prefix_widths: self.metrics.width.capacity(),
             prefix_stretches: self.metrics.stretch.capacity(),
             prefix_shrinks: self.metrics.shrink.capacity(),
@@ -2747,7 +2747,7 @@ pub fn break_paragraph_into(
     scratch.pareto_fronts.clear();
     let candidate_stats = break_candidates_into(items, &mut scratch.candidates);
     if scratch.candidates.is_empty() {
-        scratch.forced_prefix.clear();
+        scratch.after_forced.clear();
         scratch.metrics.width.clear();
         scratch.metrics.stretch.clear();
         scratch.metrics.shrink.clear();
@@ -2770,7 +2770,7 @@ pub fn break_paragraph_into(
         if let Some(line) =
             trailing_forced_fit_break(candidate, items.len(), width, effective_width)
         {
-            scratch.forced_prefix.clear();
+            scratch.after_forced.clear();
             scratch.metrics.width.clear();
             scratch.metrics.stretch.clear();
             scratch.metrics.shrink.clear();
@@ -2786,9 +2786,9 @@ pub fn break_paragraph_into(
         .metrics
         .rebuild_from_items(items, scratch.expansion_permilli());
     if candidate_stats.has_interior_forced_break {
-        forced_break_prefixes_into(items, &mut scratch.forced_prefix);
+        index_forced_predecessors(&scratch.candidates, &mut scratch.after_forced);
     } else {
-        scratch.forced_prefix.clear();
+        scratch.after_forced.clear();
     }
 
     // TeX's third pass. Each past-stretch underfull line costs a flat 1.5e9
@@ -2819,7 +2819,7 @@ pub fn break_paragraph_into(
             // pruned predecessors are exactly those the old loop rejected as
             // INF-badness, and the `<=` tie-break below (with the reversed order)
             // keeps the same lowest-prev_idx winner the old forward `<` produced.
-            for prev_idx in (0..=j).rev() {
+            for prev_idx in legal_predecessors(j, &scratch.after_forced).rev() {
                 let start = if prev_idx == j {
                     0
                 } else {
@@ -2829,11 +2829,6 @@ pub fn break_paragraph_into(
                     }
                 };
                 if start > candidate.item_index {
-                    continue;
-                }
-                if candidate_stats.has_interior_forced_break
-                    && forced_break_between(&scratch.forced_prefix, start, candidate.item_index)
-                {
                     continue;
                 }
                 // Evaluate the segment BEFORE the reachability check so the pruning
@@ -3332,9 +3327,9 @@ pub(crate) fn break_paragraph_candidates_reported(
         .metrics
         .rebuild_from_items(items, scratch.expansion_permilli());
     if candidate_stats.has_interior_forced_break {
-        forced_break_prefixes_into(items, &mut scratch.forced_prefix);
+        index_forced_predecessors(&scratch.candidates, &mut scratch.after_forced);
     } else {
-        scratch.forced_prefix.clear();
+        scratch.after_forced.clear();
     }
 
     let max_lines = baseline_count.saturating_add(1);
@@ -3355,18 +3350,13 @@ pub(crate) fn break_paragraph_candidates_reported(
     let mut states = vec![vec![None::<CountedBreakState>; max_lines + 1]; candidates.len()];
 
     for (j, candidate) in candidates.iter().enumerate() {
-        for prev_idx in (0..=j).rev() {
+        for prev_idx in legal_predecessors(j, &scratch.after_forced).rev() {
             let start = if prev_idx == j {
                 0
             } else {
                 candidates[prev_idx].next
             };
             if start > candidate.item_index {
-                continue;
-            }
-            if candidate_stats.has_interior_forced_break
-                && forced_break_between(&scratch.forced_prefix, start, candidate.item_index)
-            {
                 continue;
             }
 
@@ -3581,33 +3571,27 @@ fn trailing_forced_fit_break(
     })
 }
 
-fn forced_break_prefixes_into(items: &[ParagraphItem], out: &mut Vec<usize>) {
+/// Index the candidate immediately after the most recent mandatory break.
+fn index_forced_predecessors(candidates: &[BreakCandidate], out: &mut Vec<usize>) {
     out.clear();
-    out.reserve(items.len() + 1);
-    let mut count = 0usize;
-    out.push(count);
-    for item in items {
-        if matches!(
-            item,
-            ParagraphItem::Penalty(Penalty {
-                penalty: FORCED_BREAK_PENALTY,
-                ..
-            })
-        ) {
-            count = count.saturating_add(1);
+    out.reserve(candidates.len());
+    let mut after_forced = 0;
+    for (index, candidate) in candidates.iter().enumerate() {
+        out.push(after_forced);
+        if candidate.penalty == FORCED_BREAK_PENALTY {
+            after_forced = index + 1;
         }
-        out.push(count);
     }
 }
 
-fn forced_break_between(prefix: &[usize], start: usize, end: usize) -> bool {
-    let before_start = prefix.get(start).copied().unwrap_or(0);
-    let before_end = prefix
-        .get(end)
-        .copied()
-        .or_else(|| prefix.last().copied())
-        .unwrap_or(before_start);
-    before_end > before_start
+fn legal_predecessors(index: usize, after_forced: &[usize]) -> std::ops::Range<usize> {
+    match after_forced.get(index).copied().unwrap_or(0) {
+        // The extra index is the solver's paragraph-start sentinel.
+        0 => 0..index + 1,
+        // The mandatory break itself is a legal predecessor. Any earlier
+        // one would join text on opposite sides of the authored line break.
+        next => next - 1..index,
+    }
 }
 
 fn break_candidates_into(
@@ -4128,6 +4112,28 @@ mod paragraph_candidate_tests {
             penalty: 0,
             flagged: false,
         })
+    }
+
+    #[test]
+    fn mandatory_breaks_bound_the_predecessors_of_both_paragraph_solvers() {
+        // An optional break, two consecutive forced breaks (a blank line),
+        // another optional break and the final forced break.
+        let mut items = Vec::new();
+        for forced in [false, true, true, false, true] {
+            items.push(ParagraphItem::Penalty(Penalty {
+                width: LayoutUnit::ZERO,
+                penalty: if forced { FORCED_BREAK_PENALTY } else { 0 },
+                flagged: false,
+            }));
+        }
+        let mut candidates = Vec::new();
+        break_candidates_into(&items, &mut candidates);
+        let mut after_forced = Vec::new();
+        index_forced_predecessors(&candidates, &mut after_forced);
+        let ranges: Vec<_> = (0..candidates.len())
+            .map(|index| legal_predecessors(index, &after_forced))
+            .collect();
+        assert_eq!(ranges, [0..1, 0..2, 1..2, 2..3, 2..4]);
     }
 
     #[test]

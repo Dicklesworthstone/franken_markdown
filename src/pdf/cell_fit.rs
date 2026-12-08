@@ -10,6 +10,23 @@ use super::{
 };
 use std::cell::RefCell;
 
+/// At whole point sizes each 1/1000-em glyph advance and kern is an exact
+/// milli-point count, so reuse the normal layout cache. Fractional sizes
+/// need the serialized font size and the complete run's PDF text advances.
+pub(super) fn width(
+    text: &str,
+    size: f32,
+    slot: u8,
+    faces: &Faces,
+    widths: &RefCell<WidthCache>,
+) -> f32 {
+    if size.fract() == 0.0 || is_inline_object(slot) {
+        text_width_cached(text, size, slot, faces, widths)
+    } else {
+        super::text_advance::run_width(text, slot, size, faces)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Position {
     run: usize,
@@ -69,8 +86,7 @@ pub(super) fn wrap_token(
     let mut start = 0;
     loop {
         let from = byte(start);
-        let measure =
-            |end| text_width_cached(&text[from..byte(end)], size, token.slot, faces, widths);
+        let measure = |end| width(&text[from..byte(end)], size, token.slot, faces, widths);
         let end = fitted_end(start, last, max_width, measure, |at| {
             let offset = byte(at);
             (
@@ -226,7 +242,7 @@ fn split_row(
                 strike: run.strike,
                 list_label: run.list_label,
                 note_spans: run.note_spans.slice(from, to),
-                width: text_width_cached(text, size, run.slot, faces, widths),
+                width: width(text, size, run.slot, faces, widths),
             });
         });
         let width = runs.iter().map(|run| run.width).sum();
@@ -268,15 +284,15 @@ fn range_width(
     faces: &Faces,
     widths: &RefCell<WidthCache>,
 ) -> f32 {
-    let mut width = 0.0;
+    let mut total = 0.0;
     for_each_piece(line, start, end, |run, from, to| {
-        width += if from == 0 && to == run.text.len() {
+        total += if from == 0 && to == run.text.len() {
             run.width
         } else {
-            text_width_cached(&run.text[from..to], size, run.slot, faces, widths)
+            width(&run.text[from..to], size, run.slot, faces, widths)
         };
     });
-    width
+    total
 }
 
 fn neighbours(line: &CellWrapLine, at: Position) -> (Option<char>, Option<char>) {

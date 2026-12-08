@@ -70,15 +70,15 @@ pub(super) fn line_measure(
                 // The actual dot origin includes kerning from the preceding
                 // digit. The dot's own advance is removed after measuring the
                 // pair in context, matching the PDF TJ adjustment.
-                super::text_width_cached(
+                super::cell_fit::width(
                     run.text.get(..remaining + 1)?,
                     size,
                     run.slot,
                     faces,
                     widths,
-                ) - super::text_width_cached(".", size, run.slot, faces, widths)
+                ) - super::cell_fit::width(".", size, run.slot, faces, widths)
             } else {
-                super::text_width_cached(run.text.get(..remaining)?, size, run.slot, faces, widths)
+                super::cell_fit::width(run.text.get(..remaining)?, size, run.slot, faces, widths)
             };
             before += prefix;
             break;

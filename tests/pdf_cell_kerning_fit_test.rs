@@ -319,3 +319,45 @@ fn a_list_toc_keeps_its_page_label_clear_of_indivisible_title_glyphs() {
         }
     }
 }
+
+#[test]
+fn long_table_runs_fit_at_the_emitted_font_precision() {
+    // At 7.5pt the serif "oo" kern paints 0.2025pt, while the paragraph
+    // planner quantizes each adjustment to 0.202pt. The 185th glyph
+    // crosses this edge only in the PDF viewer.
+    let word = "o".repeat(446);
+    let source = format!("| H |\n| --- |\n| [{word}](https://example.com/edge) |\n");
+    let mut opts = options(730.95);
+    opts.use_theme_spacing = true;
+    opts.theme.spacing.table_cell_padding_x_em = 0.0;
+    let pdf = render_pdf(&source, &opts).unwrap();
+    let paint = runs(&pdf);
+    let right = opts.theme.page.size.width_pt - opts.theme.page.margins.right_pt;
+    let rows: Vec<_> = paint.iter().filter(|run| run.text != "H").collect();
+    assert_eq!(
+        rows.iter().map(|run| run.text.as_str()).collect::<String>(),
+        word
+    );
+    for row in rows {
+        assert_eq!(row.size, 7.5);
+        assert!(row.x + row.width <= right + 0.01, "right={right}: {row:?}");
+    }
+}
+
+#[test]
+fn fractional_table_type_aligns_at_the_painted_right_edge() {
+    // The writer serializes 9.996pt as 10.00pt. Aligning this long row using
+    // the original size alone puts its painted right edge over a point out.
+    let word = "o".repeat(530);
+    let source = format!("| H |\n| ---: |\n| {word} |\n");
+    let mut opts = options(2900.0);
+    opts.table_font_size = Some(9.996);
+    opts.use_theme_spacing = true;
+    opts.theme.spacing.table_cell_padding_x_em = 0.0;
+    let pdf = render_pdf(&source, &opts).unwrap();
+    let paint = runs(&pdf);
+    let run = paint.iter().find(|run| run.text == word).unwrap();
+    assert_eq!(run.size, 10.0);
+    let right = opts.theme.page.size.width_pt - opts.theme.page.margins.right_pt;
+    assert!((right - run.x - run.width).abs() < 0.02, "{run:?}");
+}

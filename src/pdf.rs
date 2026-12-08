@@ -83,6 +83,7 @@ mod svg_geometry;
 mod svg_viewport;
 mod table_colspans;
 mod table_panels;
+mod text_advance;
 mod text_composition;
 mod text_positioning;
 mod toc_convergence;
@@ -18653,7 +18654,7 @@ fn build_cell_line_owned(
     }
     let mut total = 0.0;
     for run in &mut runs {
-        run.width = text_width_cached(&run.text, size, run.slot, faces, width_cache);
+        run.width = cell_fit::width(&run.text, size, run.slot, faces, width_cache);
         total += run.width;
     }
     CellWrapLine { runs, width: total }
@@ -18712,7 +18713,7 @@ fn wrap_cell_styled_unfitted(
             }
             continue;
         }
-        let ww = text_width_cached(&t.text, size, t.slot, faces, width_cache);
+        let ww = cell_fit::width(&t.text, size, t.slot, faces, width_cache);
         // Keep the tail available for the next token, and fit every full
         // row from the remaining source at its actual shaped width.
         if ww > max_width && max_width > 0.0 && !is_inline_object(t.slot) {
@@ -18732,7 +18733,7 @@ fn wrap_cell_styled_unfitted(
             continue;
         }
         let sw = pending.as_ref().map_or(0.0, |s| {
-            text_width_cached(" ", size, s.slot, faces, width_cache)
+            cell_fit::width(" ", size, s.slot, faces, width_cache)
         });
         if !cur.is_empty() && cur_w + sw + ww > max_width {
             lines.push(build_cell_line_owned(

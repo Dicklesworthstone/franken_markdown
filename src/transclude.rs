@@ -121,6 +121,7 @@ pub fn expand_includes_with_limit_and_profile(
         max_output_bytes,
         mapping: None,
         profile,
+        scan_budget: None,
         targets: None,
     };
     expansion.expand(src, 0, "<input>", false, 0)?;
@@ -243,7 +244,7 @@ pub fn expand_includes_mapped_with_limit_and_profile(
     max_output_bytes: usize,
     profile: Option<crate::Profile>,
 ) -> Result<ExpandedDocument> {
-    expand_mapped_sources(src, root_origin, resolver, max_output_bytes, profile)
+    expand_mapped_sources(src, root_origin, resolver, max_output_bytes, profile, None)
 }
 
 // Native books can lend the engine a retained source without copying a whole
@@ -254,6 +255,7 @@ pub(crate) fn expand_mapped_sources<T: Borrow<String>>(
     resolver: &dyn Fn(&str, &str) -> ResolvedSource<T>,
     max_output_bytes: usize,
     profile: Option<crate::Profile>,
+    scan_budget: Option<&mut usize>,
 ) -> Result<ExpandedDocument> {
     let mut expansion = Expansion {
         resolver,
@@ -263,6 +265,7 @@ pub(crate) fn expand_mapped_sources<T: Borrow<String>>(
         max_output_bytes,
         mapping: Some(ExpansionMapping::default()),
         profile,
+        scan_budget,
         targets: None,
     };
     expansion.expand(src, 0, root_origin, false, 0)?;
@@ -342,6 +345,7 @@ struct Expansion<'a, T> {
     resolutions: usize,
     max_output_bytes: usize,
     mapping: Option<ExpansionMapping>,
+    scan_budget: Option<&'a mut usize>,
     profile: Option<crate::Profile>,
     targets: Option<Vec<IncludeTargetSpan>>,
 }
@@ -383,6 +387,7 @@ pub fn include_target_spans(
         max_output_bytes: source.len(),
         mapping: None,
         profile,
+        scan_budget: None,
         targets: Some(Vec::new()),
     };
     expansion.expand(source, 0, "<source>", false, 0)?;
@@ -613,7 +618,10 @@ impl<T: Borrow<String>> Expansion<'_, T> {
                 Err(reason) => return Err(RenderError::InvalidInput(reason)),
             };
             let content = content.borrow().as_str();
-            let range = selection.range(content, &resolved)?;
+            let range = match self.scan_budget.as_deref_mut() {
+                Some(remaining) => selection.budgeted_range(content, &resolved, remaining)?,
+                None => selection.range(content, &resolved)?,
+            };
             let label = selection.label(&resolved);
             if self
                 .stack
@@ -761,6 +769,52 @@ impl Selection {
         }
     }
 
+    /// Charge the source bytes that selecting this excerpt can inspect. A
+    /// closed line range stops at its last line. Named anchors must inspect
+    /// the entire file to prove their markers are unique; open ranges and
+    /// whole-file includes also require its tail.
+    fn budgeted_range(
+        &self,
+        content: &str,
+        origin: &str,
+        remaining: &mut usize,
+    ) -> Result<Range<usize>> {
+        let exhausted = || {
+            RenderError::InvalidInput(
+                "include_scan_budget: book source scan budget exhausted".into(),
+            )
+        };
+        let bounded_lines = matches!(self, Self::Lines { end: Some(_), .. });
+        let range = if content.len() <= *remaining {
+            self.range(content, origin)?
+        } else if bounded_lines {
+            // The scanner must not inspect a whole unbounded final line just to
+            // learn it will be refused. A prefix ending inside UTF-8, a line, or
+            // a CRLF pair cannot serve as a shorter copy of that original line.
+            let mut end = *remaining;
+            while !content.is_char_boundary(end) {
+                end -= 1;
+            }
+            let prefix = &content[..end];
+            let range = self.range(prefix, origin).map_err(|_| exhausted())?;
+            if range.end == end
+                && !(prefix.ends_with('\n')
+                    || (prefix.ends_with('\r') && content.as_bytes()[end] != b'\n'))
+            {
+                return Err(exhausted());
+            }
+            range
+        } else {
+            return Err(exhausted());
+        };
+        *remaining -= if bounded_lines {
+            range.end
+        } else {
+            content.len()
+        };
+        Ok(range)
+    }
+
     /// Select by byte offsets, without allocating a second copy of a file.
     fn range(&self, content: &str, origin: &str) -> Result<Range<usize>> {
         match self {
@@ -886,6 +940,77 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn bounded_line_ranges_require_complete_physical_lines() {
+        let first = Selection::Lines {
+            start: 1,
+            end: Some(1),
+        };
+        for (source, bytes) in [
+            ("雪\r\ntail", 5),
+            ("雪\ntail", 4),
+            ("雪\rtail", 4),
+            ("雪", 3),
+        ] {
+            for mut short in 0..bytes {
+                assert!(
+                    first
+                        .budgeted_range(source, "part", &mut short)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("include_scan_budget")
+                );
+            }
+            let mut budget = bytes;
+            assert_eq!(
+                first.budgeted_range(source, "part", &mut budget).unwrap(),
+                0..bytes
+            );
+            assert_eq!(budget, 0);
+        }
+    }
+
+    #[test]
+    fn bounded_selectors_charge_omitted_lines_and_duplicate_anchor_search() {
+        let content = "one\ntwo\r\nthree\n";
+        let second = Selection::Lines {
+            start: 2,
+            end: Some(2),
+        };
+        let mut budget = 9;
+        assert_eq!(
+            second.budgeted_range(content, "part", &mut budget).unwrap(),
+            4..9
+        );
+        assert_eq!(budget, 0);
+        let marked = "// ANCHOR: a\ntext\n// ANCHOR_END: a\n// ANCHOR: a\n";
+        for selection in [
+            Selection::Whole,
+            Selection::Lines {
+                start: 2,
+                end: None,
+            },
+            Selection::Anchor("a".into()),
+        ] {
+            let mut budget = marked.len() - 1;
+            assert!(
+                selection
+                    .budgeted_range(marked, "part", &mut budget)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("include_scan_budget")
+            );
+        }
+        let mut full = marked.len();
+        assert!(
+            Selection::Anchor("a".into())
+                .budgeted_range(marked, "part", &mut full)
+                .unwrap_err()
+                .to_string()
+                .contains("duplicate start")
+        );
+    }
 
     fn resolver(files: &[(&str, &str)]) -> impl Fn(&str, &str) -> ResolveResult + use<> {
         let map: BTreeMap<String, String> = files

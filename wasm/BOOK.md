@@ -477,9 +477,9 @@ root escapes are rejected. Named snippets and line selectors such as `:3:8` or
 `:3:` reuse the existing Rust rules. Fenced and indented examples remain literal.
 No JavaScript Markdown/include parser is used.
 
-Transclusion is textual, as in the native book command: links and image URLs
-inside the inserted Markdown resolve from the **containing chapter**, not the
-snippet's directory. Use explicit book-root URLs where necessary. Source inspection
+As in the native book command, relative links and image URLs in an included
+snippet resolve from the source file that defines the destination. A fragment
+such as `#details` still addresses the containing chapter. Source inspection
 continues to inspect only the original published chapters, not include-only files
 or an expanded resource bundle. Its source-navigation targets use chapter paths,
 not positions in the mixed source list.
@@ -487,10 +487,10 @@ not positions in the mixed source list.
 Chapter and resource strings are validated and snapshotted before asynchronous
 initialization or worker dispatch. They share the API's 4096-source and 64 MiB
 UTF-8 text/path limits. Rust separately bounds expanded chapter text/paths to
-64 MiB, the sum of original text and resolver copies to 64 MiB, and the whole
-book to 4096 include resolutions; the expansion engine retains its depth-16
-limit. Selecting one line still charges a full resolver copy. These are logical
-content/work budgets, not a guarantee about physical heap usage. `sourceLength`
+64 MiB, original text plus include scans to 64 MiB, and the whole book to
+4096 include resolutions. Each expansion retains its depth-16 limit. A closed
+line selection scans through the end of its last requested line. Open-ended
+ranges, whole-file includes and named snippets charge the full source. `sourceLength`
 counts each originally supplied chapter/resource string once, excluding paths.
 
 ## Author shared sources in the workbench

@@ -6,9 +6,7 @@ use std::collections::BTreeMap;
 
 use super::{BookInput, BookRenderer, MAX_CHAPTERS, MAX_SOURCE_BYTES, paths};
 use crate::book::source_locations::{SourceMap, SourceMapBudget};
-use crate::transclude::{
-    ResolveResult, expand_includes_mapped_with_limit_and_profile, has_includes,
-};
+use crate::transclude::{ResolvedSource, expand_mapped_sources, has_includes};
 use crate::{RenderError, Result};
 
 const MAX_BOOK_RESOLUTIONS: usize = 4096;
@@ -84,8 +82,9 @@ impl BookRenderer {
     /// keys, invalid paths/output names, missing includes, invalid selectors,
     /// cycles, or expansion depth over 16. The whole book shares limits of
     /// 4096 resolver calls and 64 MiB each for input text/paths, expanded
-    /// chapter text/paths, and original text plus resolver copies. All source
-    /// validation and expansion finish before parsing; no partial book escapes.
+    /// chapter text/paths, and original source bytes plus bytes scanned for
+    /// include selections. Closed line ranges scan through their last line.
+    /// Named snippets scan the full source to check both markers are unique.
     pub fn from_sources(chapters: &[BookInput], include_sources: &[BookInput]) -> Result<Self> {
         Self::from_sources_with_profile(chapters, include_sources, None)
     }
@@ -177,14 +176,14 @@ fn prepare_with_profile(
     let mut files = BTreeMap::new();
     for input in chapters.iter().chain(include_sources) {
         let path = logical_path("", &input.path).map_err(invalid)?;
-        if files.insert(path.clone(), input.source.as_str()).is_some() {
+        if files.insert(path.clone(), &input.source).is_some() {
             return Err(invalid(format!(
                 "duplicate normalized source path {path:?}"
             )));
         }
     }
     let resolutions = Cell::new(0usize);
-    let copied_bytes = Cell::new(source_length);
+    let mut scan_budget = max_bytes - source_length;
     let mut output_bytes = 0usize;
     let mut expanded = Vec::with_capacity(chapters.len());
     let mut maps = Vec::with_capacity(chapters.len());
@@ -198,7 +197,7 @@ fn prepare_with_profile(
         )?;
         let remaining = max_bytes - output_bytes;
         let (source, map) = if has_includes(&input.source) {
-            let resolve = |requested: &str, origin: &str| -> ResolveResult {
+            let resolve = |requested: &str, origin: &str| -> ResolvedSource<&String> {
                 if resolutions.get() >= max_resolutions {
                     return Err(format!(
                         "book exceeds {max_resolutions} include resolutions"
@@ -215,22 +214,15 @@ fn prepare_with_profile(
                 let Some(&content) = files.get(&key) else {
                     return Ok(None);
                 };
-                // A tiny selected range must not hide repeated whole-file copies
-                // required by the resolver API. Charge before creating the String.
-                if content.len() > max_bytes.saturating_sub(copied_bytes.get()) {
-                    return Err(format!(
-                        "book source/include copies exceed the {max_bytes}-byte limit"
-                    ));
-                }
-                copied_bytes.set(copied_bytes.get() + content.len());
-                Ok(Some((content.to_string(), key)))
+                Ok(Some((content, key)))
             };
-            let expanded = expand_includes_mapped_with_limit_and_profile(
+            let expanded = expand_mapped_sources(
                 &input.source,
                 &path,
                 &resolve,
                 remaining,
                 profile,
+                Some(&mut scan_budget),
             )
             .map_err(|error| invalid(format!("{path}: {error}")))?;
             crate::source_origins::rebase_destinations_mapped_with_profile(
@@ -456,16 +448,18 @@ mod tests {
     }
 
     #[test]
-    fn repeated_selected_ranges_charge_full_resolver_copies_before_allocation() {
-        let chapters = [file(
-            "book.md",
-            "{{#include large.txt:1}}\n{{#include large.txt:1}}\n",
-        )];
+    fn short_excerpt_reuse_charges_only_the_examined_prefix() {
         let resources = [file("large.txt", &format!("short\n{}", "x".repeat(100)))];
+        let chapters = [file("book.md", &"{{#include large.txt:1}}\n".repeat(4))];
+        let (expanded, _) = prepare(&chapters, &resources, 280, 64).unwrap();
+        assert_eq!(expanded[0].source, "short\n".repeat(4));
+
+        // A late line must pay for every preceding byte on every scan.
+        let chapters = [file("book.md", &"{{#include large.txt:2}}\n".repeat(2))];
         let error = prepare(&chapters, &resources, 300, 64)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("source/include copies"), "{error}");
+        assert!(error.contains("include_scan_budget"), "{error}");
     }
 
     #[test]

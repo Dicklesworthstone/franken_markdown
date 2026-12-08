@@ -48,9 +48,6 @@ struct SourceSnapshot {
 impl SourceSnapshot {
     fn read(&mut self, root: &Path, relative: &str, limit: u64) -> Result<Rc<String>, String> {
         if let Some((_, text)) = self.files.get(relative) {
-            // A selector may scan the entire source even if it emits one line.
-            // Cache hits save filesystem I/O but still consume the work budget.
-            charge_read(&mut self.admitted_bytes, text.len())?;
             return Ok(Rc::clone(text));
         }
         let (path, bytes) = read_regular(root, relative, limit)?;
@@ -122,6 +119,7 @@ pub(super) fn load_sources(
     let mut source_bytes = Vec::with_capacity(order.len());
     let mut snapshot = RefCell::new(SourceSnapshot::default());
     let mut expanded_bytes = 0u64;
+    let mut scan_budget = MAX_TOTAL_SOURCE_BYTES as usize;
     let per_file = max_input_bytes.min(MAX_TOTAL_SOURCE_BYTES);
     // Declared sources retain overwrite protection even when no chapter uses
     // them. Validate their identity without reading unused Markdown bodies.
@@ -130,6 +128,9 @@ pub(super) fn load_sources(
     }
     for relative in order {
         let raw = snapshot.get_mut().read(&root, &relative, per_file)?;
+        scan_budget = scan_budget
+            .checked_sub(raw.len())
+            .ok_or("include_scan_budget: book source scan budget exhausted")?;
         source_bytes.push(raw.len());
         let (source, map) = if crate::transclude::has_includes(&raw) {
             let resolve =
@@ -146,7 +147,12 @@ pub(super) fn load_sources(
                 };
             let remaining = (MAX_TOTAL_SOURCE_BYTES - expanded_bytes).min(per_file) as usize;
             let expanded = crate::transclude::expand_mapped_sources(
-                &raw, &relative, &resolve, remaining, profile,
+                &raw,
+                &relative,
+                &resolve,
+                remaining,
+                profile,
+                Some(&mut scan_budget),
             )
             .map_err(|error| format!("{relative}: {error}"))?;
             let (text, map) = crate::cli::source_origins::rebase_destinations_mapped_with_profile(
@@ -727,7 +733,11 @@ mod tests {
     #[test]
     fn a_chapter_and_its_selected_includes_share_the_first_read_bytes() {
         let root = std::env::temp_dir().canonicalize().unwrap();
-        let name = format!("fmd-snapshot-{}.md", std::process::id());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("fmd-snapshot-{}-{nonce}.md", std::process::id());
         let path = root.join(&name);
         let original = "first revision\nselected 雪\n";
         {
@@ -756,29 +766,24 @@ mod tests {
         assert!(Rc::ptr_eq(&chapter, &included));
         assert_eq!(chapter.as_str(), original);
         assert_eq!(current.as_str(), "second revision\nnew text\n");
-        assert_eq!(snapshot.admitted_bytes, (2 * original.len()) as u64);
+        assert_eq!(snapshot.admitted_bytes, original.len() as u64);
+        let mut scan_budget = original.len();
         let expanded = crate::transclude::expand_mapped_sources(
             &format!("{{{{#include {name}:2}}}}\n"),
             "book.md",
             &|_, _| Ok(Some((included.clone(), name.clone()))),
             1024,
             None,
+            Some(&mut scan_budget),
         )
         .unwrap();
         assert_eq!(expanded.text, "selected 雪\n");
         assert_eq!(expanded.source_at(0).unwrap().origin, name);
-
-        snapshot.admitted_bytes = MAX_TOTAL_SOURCE_BYTES;
-        assert!(
-            snapshot
-                .read(&root, &name, 1024)
-                .unwrap_err()
-                .contains("exceed 64 MiB")
-        );
+        assert_eq!(scan_budget, 0);
     }
 
     #[test]
-    fn total_read_budget_cannot_be_overrun_by_repeated_includes() {
+    fn total_unique_source_read_budget_cannot_be_overrun() {
         let mut total = MAX_TOTAL_SOURCE_BYTES - 1;
         charge_read(&mut total, 1).unwrap();
         assert!(charge_read(&mut total, 1).is_err());

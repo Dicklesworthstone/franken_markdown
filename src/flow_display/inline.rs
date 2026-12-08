@@ -547,6 +547,16 @@ pub(super) fn emit_inlines(
             Leaf::Math { .. } => has_content = true,
         }
     }
+    // An authored empty description separates adjacent groups of terms. Keep
+    // its reading node without making an extra visual line or a phantom figure.
+    if !has_content && !has_image && meta.definition_part.is_some() {
+        return output.push_back(PreparedBlock {
+            block: DisplayBlock::Paragraph {
+                text: String::new(),
+            },
+            meta: meta.clone(),
+        });
+    }
     if has_image && has_content {
         let (text, runs, images, _) =
             collect(inlines, meta, output, next_id, output.remaining_bytes())?;

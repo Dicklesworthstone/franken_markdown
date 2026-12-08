@@ -57,7 +57,8 @@ auto-loaded images; links enclosing images are retained even for empty alt text.
 
 GFM+ glossaries expose real `dl`, `dt`, and `dd` elements in the reader.
 Term aliases and alternate definitions keep their source order. Multiple figures
-from one definition share one `dd`. Each reading node retains its selectable
+from one definition share one `dd`. An authored empty description separates
+adjacent term groups without drawing a blank line. Each reading node retains its selectable
 text and source location. The optional `definitionPart` field identifies its
 list, part index and kind. Older producers and ordinary CommonMark paragraphs
 continue to render without glossary grouping.

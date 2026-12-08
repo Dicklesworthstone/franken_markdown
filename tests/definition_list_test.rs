@@ -214,3 +214,52 @@ fn flow_reading_exposes_term_and_description_ownership_only_in_the_selected_gram
     assert_eq!(page.matches(r#""role":"image""#).count(), 2);
     assert!(!read(Profile::CommonMarkGfm).contains("definitionPart"));
 }
+
+#[test]
+fn empty_definitions_separate_term_groups_without_adding_ink_or_height() {
+    use franken_markdown::{
+        FontFamily,
+        flow_display::{FlowLayoutOptions, ResumableFlowDisplay},
+        fonts::BundledFlowFonts,
+    };
+    let fonts = BundledFlowFonts::new(FontFamily::Sans).unwrap();
+    let display = |source: &str| {
+        let mut flow = ResumableFlowDisplay::new(source, 1);
+        flow.process_all().unwrap();
+        [
+            flow.to_display_list(),
+            flow.to_styled_display_list(FlowLayoutOptions::default(), |text, size, role, style| {
+                fonts.shape(text, size, role, style)
+            })
+            .unwrap(),
+        ]
+    };
+    let separated = "First\n:\n\nSecond\n: meaning\n:\n\n# End";
+    let aliases = "First\nSecond\n: meaning\n\n# End";
+    for (actual, control) in display(separated).into_iter().zip(display(aliases)) {
+        let reading = actual.reading_order();
+        assert_eq!(
+            reading
+                .iter()
+                .map(|node| node.text.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "", "Second", "meaning", "", "End"]
+        );
+        for index in [1, 4] {
+            assert_eq!(reading[index].bounds.height, 0.0);
+            assert_eq!(reading[index].bounds.width, 0.0);
+        }
+        assert_eq!(
+            actual
+                .items()
+                .iter()
+                .map(|item| item.bounds())
+                .collect::<Vec<_>>(),
+            control
+                .items()
+                .iter()
+                .map(|item| item.bounds())
+                .collect::<Vec<_>>()
+        );
+    }
+}

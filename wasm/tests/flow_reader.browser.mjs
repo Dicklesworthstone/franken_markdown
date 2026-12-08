@@ -101,6 +101,21 @@ export async function run() {
       assert(first.lastChild.querySelectorAll("figure").length === 2, "both figures belong to one description");
       assert(view.selectMatch(doc.find("Central").matches[0]) === "Central", "source text remains selectable");
     });
+    await test("empty descriptions separate term groups without creating a displayed blank line", async view => {
+      const part = (text, partIndex, kind) => node("paragraph", text, {
+        definitionPart: { listId: "1", partIndex, kind },
+      });
+      const doc = await readFlowDocument(new ReadingSession([
+        part("First", 0, "term"), part("", 1, "description"), part("Second", 2, "term"),
+        part("meaning", 3, "description"), part("", 4, "description"),
+      ]));
+      view.render(doc);
+      const parts = [...root.querySelector("dl").children];
+      assert(parts.map(el => el.localName).join() === "dt,dd,dt,dd,dd", "each term owns its definitions");
+      assert([parts[1], parts[4]].every(el => !el.textContent && el.getBoundingClientRect().height === 0),
+        "empty descriptions have no ink or line box");
+      assert(root.textContent === "FirstSecondmeaning", "no synthetic text");
+    });
     await test("untrusted HTML/URL-looking text is inert; no generated links, images or scripts", async (view) => {
       globalThis.readerExecuted = false;
       const payload =

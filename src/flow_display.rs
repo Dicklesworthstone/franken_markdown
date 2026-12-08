@@ -139,6 +139,11 @@ pub enum DisplayBlock {
 }
 
 impl DisplayBlock {
+    fn is_empty_definition(&self, meta: &BlockMeta) -> bool {
+        meta.definition_part.is_some()
+            && matches!(self, Self::Paragraph { text } if text.is_empty())
+    }
+
     /// Base slug using the HTML renderer's rules. A document's emitted anchors
     /// additionally disambiguate collisions, including literal suffixed headings.
     #[must_use]
@@ -574,6 +579,16 @@ impl ResumableFlowDisplay {
             let x = f32::from(meta.list_depth) * 20.0 + f32::from(meta.quote_depth) * 16.0;
             let width = (800.0 - x).max(1.0);
             let span = meta.span;
+            if block.is_empty_definition(meta) {
+                push_reading(
+                    &mut list,
+                    AccessibleReadingRole::Paragraph,
+                    "",
+                    DisplayRect::new(x, y, 0.0, 0.0),
+                    span,
+                );
+                continue;
+            }
             match block {
                 DisplayBlock::Heading { level, text } => {
                     let size = match level {

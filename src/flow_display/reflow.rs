@@ -241,6 +241,15 @@ impl ResumableFlowDisplay {
                 continue;
             }
             let x = gutters.indent(meta);
+            if block.is_empty_definition(meta) {
+                layout.reading(
+                    AccessibleReadingRole::Paragraph,
+                    "",
+                    DisplayRect::new(x, y, 0.0, 0.0),
+                    meta.span,
+                );
+                continue;
+            }
             let width = options.viewport_width - x;
             if width <= 0.0 {
                 return Err(FlowLayoutError::InvalidOptions);

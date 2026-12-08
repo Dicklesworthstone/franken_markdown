@@ -247,7 +247,7 @@ export class FlowReaderView {
           el = make(`h${node.level}`);
           break;
         case "paragraph":
-          el = make("p");
+          el = make(node.definitionPart && !node.text ? "span" : "p");
           break;
         case "code-block":
           el = make("pre");

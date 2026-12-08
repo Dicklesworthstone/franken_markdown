@@ -163,3 +163,28 @@ fn unavoidable_baseline_overflow_is_not_lost_or_relabelled() {
     assert_eq!(candidates.variants[0].lines, baseline);
     assert_eq!(candidates.variants[0].lines[0].badness, INF_PENALTY);
 }
+
+#[test]
+fn pagination_can_trade_one_line_without_losing_the_best_spacing_history() {
+    // Enumerating all 210 ways to split these eleven words into five lines
+    // gives 16,710 demerits. Keeping just one history per break and count
+    // selects a worse penultimate line and costs 17,033 instead.
+    let items = spaces(&[
+        27_000, 10_000, 25_000, 26_000, 20_000, 14_000, 22_000, 38_000, 24_000, 13_000, 28_000,
+    ]);
+    let mut scratch = ParagraphLayoutScratch::new();
+    scratch.set_expansion_permilli(0);
+    let measure = u(100_000);
+    let mut baseline = Vec::new();
+    break_paragraph_into(&items, measure, &mut scratch, &mut baseline);
+    assert_eq!(baseline.len(), 4);
+    let alternatives = break_paragraph_candidates(&items, measure, &mut scratch);
+    let five = alternatives
+        .variants
+        .iter()
+        .find(|v| v.line_count == 5)
+        .unwrap();
+    assert_eq!(five.demerits, 16_710);
+    let ends: Vec<_> = five.lines.iter().map(|line| line.end).collect();
+    assert_eq!(ends, [3, 7, 13, 19, 21]);
+}

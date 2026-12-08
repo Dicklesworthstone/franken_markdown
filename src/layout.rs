@@ -3305,14 +3305,6 @@ pub fn break_paragraph_into(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct CountedBreakState {
-    prev: Option<(usize, usize)>,
-    line: LineBreak,
-    flagged: bool,
-    fitness: FitnessClass,
-}
-
 /// Maximum state cells retained by adjacent-line-count candidate generation.
 ///
 /// This API is a pagination quality refinement, never a reason to make an
@@ -3419,7 +3411,12 @@ pub(crate) fn break_paragraph_candidates_reported(
     }
 
     let candidates = &scratch.candidates;
-    let mut states = vec![vec![None::<CountedBreakState>; max_lines + 1]; candidates.len()];
+    // Keep the same competing fitness histories as the ordinary solver,
+    // independently for each line count. A backpointer from count L indexes
+    // the packed paths for count L-1.
+    let mut counts: Vec<ScalarPaths> = (0..=max_lines).map(|_| ScalarPaths::default()).collect();
+    let mut pending = vec![[None::<BreakState>; 4]; max_lines + 1];
+    let mut retained_paths = 0usize;
 
     for (j, candidate) in candidates.iter().enumerate() {
         for prev_idx in legal_predecessors(j, &scratch.after_forced).rev() {
@@ -3467,71 +3464,65 @@ pub(crate) fn break_paragraph_candidates_reported(
                 continue;
             }
 
-            if prev_idx == j {
-                let demerits = line_demerits(
+            let class = fitness_rank(fitness) as usize;
+            let first = prev_idx == j;
+            let line_counts = if first {
+                1..=1
+            } else {
+                2..=max_lines.min(prev_idx + 2)
+            };
+            for count in line_counts {
+                let previous = if first {
+                    None
+                } else if let Some(path) = counts[count - 1].predecessor(prev_idx, fitness) {
+                    Some(path)
+                } else {
+                    continue;
+                };
+                let edge = line_demerits(
                     badness,
                     candidate.penalty,
-                    false,
+                    previous.is_some_and(|(_, state)| state.flagged),
                     candidate.flagged,
-                    None,
+                    previous.map(|(_, state)| state.fitness),
                     fitness,
                     None,
                     fitness_milli,
                 );
-                let state = CountedBreakState {
-                    prev: None,
-                    line: LineBreak {
-                        start,
-                        end: candidate.item_index,
-                        next: candidate.next,
-                        natural_width: segment.width,
-                        badness,
+                let demerits = previous
+                    .map_or(0, |(_, state)| state.line.demerits)
+                    .saturating_add(edge);
+                let slot = &mut pending[count][class];
+                if slot.is_none_or(|old| demerits <= old.line.demerits) {
+                    *slot = Some(BreakState {
+                        prev: previous.map(|(index, _)| index),
+                        line: LineBreak {
+                            start,
+                            end: candidate.item_index,
+                            next: candidate.next,
+                            natural_width: segment.width,
+                            badness,
+                            fitness,
+                            demerits,
+                            fitness_milli,
+                        },
+                        flagged: candidate.flagged,
                         fitness,
-                        demerits,
-                        fitness_milli,
-                    },
-                    flagged: candidate.flagged,
-                    fitness,
-                };
-                if states[j][1].is_none_or(|old| demerits <= old.line.demerits) {
-                    states[j][1] = Some(state);
+                    });
                 }
-                continue;
             }
-
-            for previous_count in 1..max_lines {
-                let Some(previous) = states[prev_idx][previous_count] else {
-                    continue;
-                };
-                let line_count = previous_count + 1;
-                let demerits = previous.line.demerits.saturating_add(line_demerits(
-                    badness,
-                    candidate.penalty,
-                    previous.flagged,
-                    candidate.flagged,
-                    Some(previous.fitness),
-                    fitness,
-                    None,
-                    fitness_milli,
-                ));
-                let state = CountedBreakState {
-                    prev: Some((prev_idx, previous_count)),
-                    line: LineBreak {
-                        start,
-                        end: candidate.item_index,
-                        next: candidate.next,
-                        natural_width: segment.width,
-                        badness,
-                        fitness,
-                        demerits,
-                        fitness_milli,
+        }
+        for (paths, classes) in counts.iter_mut().zip(&mut pending).skip(1) {
+            let before = paths.paths.len();
+            paths.finish_candidate(std::mem::take(classes));
+            retained_paths += paths.paths.len() - before;
+            if retained_paths > PARAGRAPH_VARIANT_STATE_CELL_LIMIT {
+                return (
+                    ParagraphCandidates {
+                        variants: vec![baseline_variant],
                     },
-                    flagged: candidate.flagged,
-                    fitness,
-                };
-                if states[j][line_count].is_none_or(|old| demerits <= old.line.demerits) {
-                    states[j][line_count] = Some(state);
-                }
+                    true,
+                );
             }
         }
     }
@@ -3553,22 +3544,19 @@ pub(crate) fn break_paragraph_candidates_reported(
             variants.push(baseline_variant.clone());
             continue;
         }
-        let Some(final_state) = states[last_index][line_count] else {
+        let Some(final_index) = counts[line_count].range(last_index).next() else {
             continue;
         };
         let mut lines = Vec::with_capacity(line_count);
-        let mut cursor = Some((last_index, line_count));
-        while let Some((candidate_index, count)) = cursor {
-            let Some(state) = states[candidate_index][count] else {
-                lines.clear();
-                break;
-            };
+        let final_state = counts[line_count].paths[final_index];
+        let mut index = Some(final_index);
+        for count in (1..=line_count).rev() {
+            let Some(i) = index else { break };
+            let state = counts[count].paths[i];
             lines.push(state.line);
-            cursor = state.prev;
+            index = state.prev;
         }
-        if lines.len() != line_count {
-            continue;
-        }
+        debug_assert_eq!(lines.len(), line_count);
         lines.reverse();
         variants.push(ParagraphVariant {
             line_count,

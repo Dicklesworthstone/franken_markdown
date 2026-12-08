@@ -56,7 +56,7 @@ impl Candidates {
     pub fn new(opts: &PdfOptions, blocks: &[Block]) -> Self {
         let status = if !opts.requests_optimal_pagination() {
             PdfParagraphVariantStatus::NotRequested
-        } else if opts.gradual_demerits || opts.river_penalty || opts.pareto_line_breaking {
+        } else if opts.gradual_demerits || opts.river_penalty {
             PdfParagraphVariantStatus::UnsupportedTypography
         } else if collect_pdf_footnote_defs(blocks)
             .iter()

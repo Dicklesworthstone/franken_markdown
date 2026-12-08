@@ -3321,10 +3321,11 @@ const PARAGRAPH_VARIANT_STATE_CELL_LIMIT: usize = 262_144;
 /// same-measure paths through the existing breakpoint graph — no width
 /// perturbation, scaling, or approximate reflow is used.
 ///
-/// Gradual-adjacent, river, and Pareto modes carry additional predecessor state.
-/// Until the counted DP represents those dimensions exactly, those opt-in modes
-/// intentionally return only the production optimum rather than manufacture
-/// approximate alternatives.
+/// Pareto line breaking selects the minimum sum of structure and hyphenation
+/// costs. The counted search optimizes that same sum at each requested count.
+/// Gradual and river modes require more predecessor history and retain only
+/// their production optimum. So do Pareto inputs whose optional break rewards
+/// could saturate the separately accumulated hyphenation cost.
 ///
 /// Candidate generation is bounded by PARAGRAPH_VARIANT_STATE_CELL_LIMIT.
 /// Hitting that bound is a quality fallback, not an error: the baseline variant
@@ -3365,11 +3366,7 @@ pub(crate) fn break_paragraph_candidates_reported(
         lines: baseline.clone(),
     };
 
-    if scratch.gradual_demerits()
-        || scratch.river_penalty()
-        || scratch.pareto_breaking()
-        || baseline_count >= usize::MAX - 1
-    {
+    if scratch.gradual_demerits() || scratch.river_penalty() || baseline_count >= usize::MAX - 1 {
         return (
             ParagraphCandidates {
                 variants: vec![baseline_variant],
@@ -3379,7 +3376,20 @@ pub(crate) fn break_paragraph_candidates_reported(
     }
 
     let candidate_stats = break_candidates_into(items, &mut scratch.candidates);
-    if scratch.candidates.is_empty() {
+    // For feasible counted paths the cell limit also bounds all positive costs
+    // well inside i64. Public callers can supply much larger negative rewards.
+    // If their sum could underflow, summing both dimensions edge by edge need
+    // not agree with adding them after Pareto reconstruction.
+    let rewards_can_saturate = scratch.pareto_breaking()
+        && candidate_stats.has_rewarded_break
+        && scratch
+            .candidates
+            .iter()
+            .try_fold(0i64, |sum, candidate| {
+                sum.checked_add(hyphen_penalty_cost(candidate.penalty).min(0))
+            })
+            .is_none();
+    if scratch.candidates.is_empty() || rewards_can_saturate {
         return (
             ParagraphCandidates {
                 variants: vec![baseline_variant],
@@ -4243,7 +4253,10 @@ mod paragraph_candidate_tests {
             match mode {
                 0 => scratch.set_gradual_demerits(true),
                 1 => scratch.set_river_penalty(true),
-                _ => scratch.set_pareto_breaking(true),
+                _ => {
+                    scratch.set_pareto_breaking(true);
+                    scratch.set_gradual_demerits(true);
+                }
             }
             let candidates = break_paragraph_candidates(&items, LayoutUnit::ZERO, &mut scratch);
             assert_eq!(candidates.variants.len(), 1);

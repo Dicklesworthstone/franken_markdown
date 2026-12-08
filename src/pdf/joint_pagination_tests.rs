@@ -379,6 +379,33 @@ fn rejoin_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 #[test]
+fn pareto_pagination_can_save_a_page_at_the_original_measure() {
+    let doc = crate::parse_markdown(&compactable_prose());
+    let opts = PdfOptions {
+        pareto_line_breaking: true,
+        ..options_for(440.0, 196.0)
+    };
+    let faces = Faces::load(&opts).unwrap();
+    let page = PageGeom::from_theme(&opts.theme);
+    let (original, _) = unselected(&doc, &opts, &faces, page);
+    assert_eq!(
+        emitted_pages(&baseline_pdf(&original, &opts, &faces, page)).len(),
+        2
+    );
+    let rendered =
+        crate::render_pdf_document_reported(&doc, &opts, PdfEmitOptions::default()).unwrap();
+    assert_eq!(
+        rendered.pagination.paragraph_variants.status,
+        PdfParagraphVariantStatus::Planned
+    );
+    assert_eq!(
+        rendered.pagination.paragraph_variants.selected_alternatives,
+        1
+    );
+    assert_eq!(emitted_pages(&rendered.bytes).len(), 1);
+}
+
+#[test]
 fn joint_pdf_selects_a_feasible_shorter_shape_and_saves_a_page() {
     let source = compactable_prose();
     let doc = crate::parse_markdown(&source);
@@ -664,7 +691,10 @@ fn extra_state_typography_modes_keep_their_measured_paragraph_shapes() {
         match mode {
             0 => opts.gradual_demerits = true,
             1 => opts.river_penalty = true,
-            _ => opts.pareto_line_breaking = true,
+            _ => {
+                opts.river_penalty = true;
+                opts.pareto_line_breaking = true;
+            }
         }
         let faces = Faces::load(&opts).unwrap();
         let page = PageGeom::from_theme(&opts.theme);
@@ -977,7 +1007,10 @@ fn quotes_keep_baseline_layout_when_joint_selection_is_disabled() {
             0 => opts.optimal_pagination = false,
             1 => opts.gradual_demerits = true,
             2 => opts.river_penalty = true,
-            _ => opts.pareto_line_breaking = true,
+            _ => {
+                opts.river_penalty = true;
+                opts.pareto_line_breaking = true;
+            }
         }
         let faces = Faces::load(&opts).unwrap();
         let page = PageGeom::from_theme(&opts.theme);

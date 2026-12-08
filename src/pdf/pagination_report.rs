@@ -120,7 +120,7 @@ pub enum PdfParagraphVariantStatus {
     /// `optimal_pagination` is disabled.
     #[default]
     NotRequested,
-    /// Gradual, river, or Pareto typography retains its original line layouts.
+    /// Gradual spacing and river penalties require the original line layouts.
     UnsupportedTypography,
     /// The low-level document contains footnotes not prepared for page layout.
     UnpreparedFootnotes,
@@ -183,7 +183,7 @@ impl PdfParagraphVariantReport {
         }
         match self.status {
             PdfParagraphVariantStatus::UnsupportedTypography =>
-                "paragraph alternatives are unavailable with gradual, river, or Pareto line breaking; retained those measured paragraph shapes".to_string(),
+                "paragraph alternatives are unavailable with gradual spacing or river penalties; retained those measured paragraph shapes".to_string(),
             PdfParagraphVariantStatus::UnpreparedFootnotes =>
                 "paragraph alternatives require prepared numbered footnotes; retained the original measured paragraph shapes".to_string(),
             PdfParagraphVariantStatus::ContinuedFootnotes =>

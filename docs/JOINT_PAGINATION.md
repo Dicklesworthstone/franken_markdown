@@ -118,11 +118,12 @@ physical page share one separator reservation, matching the emitted page foot.
 The separator is charged again only on another page with notes, so citing several
 different notes on different lines does not invent additional separator space or
 make a physically fitting strict layout infeasible. Legacy unprepared footnote
-definitions retain baseline shapes. The same applies when gradual-demerit, river, or Pareto line
-breaking is enabled: their additional predecessor state is not represented by
-the adjacent-line-count candidate search. These cases continue to use the
-existing optimal page planner, including its footnote reservations and repeated
-table headers.
+definitions retain baseline shapes. Pareto line breaking can offer alternate
+line counts at the original measure. The page planner scores them with the same
+sum of spacing and hyphenation costs used to choose the Pareto baseline.
+Gradual spacing and river penalties need additional information about the
+preceding line. Enabling either keeps the baseline paragraph shapes and still
+runs the optimal page planner with footnote reservations and repeated headers.
 
 Candidate generation is capped at 1,024 paragraph items and 16,384 retained
 alternative lines per layout pass, in addition to the candidate generator's

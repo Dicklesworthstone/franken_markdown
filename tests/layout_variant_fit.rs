@@ -188,3 +188,63 @@ fn pagination_can_trade_one_line_without_losing_the_best_spacing_history() {
     let ends: Vec<_> = five.lines.iter().map(|line| line.end).collect();
     assert_eq!(ends, [3, 7, 13, 19, 21]);
 }
+
+#[test]
+fn pareto_pagination_preserves_the_baseline_and_prices_optional_hyphens() {
+    let mut items = spaces(&[
+        27_000, 10_000, 25_000, 26_000, 20_000, 14_000, 22_000, 38_000, 24_000, 13_000, 28_000,
+    ]);
+    for i in [5, 11, 15] {
+        items[i] = ParagraphItem::Penalty(Penalty {
+            width: u(3_000),
+            penalty: 20,
+            flagged: true,
+        });
+    }
+    let mut scratch = ParagraphLayoutScratch::new();
+    scratch.set_pareto_breaking(true);
+    scratch.set_expansion_permilli(0);
+    let mut baseline = Vec::new();
+    break_paragraph_into(&items, u(100_000), &mut scratch, &mut baseline);
+    let candidates = break_paragraph_candidates(&items, u(100_000), &mut scratch);
+    let four = candidates
+        .variants
+        .iter()
+        .find(|v| v.line_count == 4)
+        .unwrap();
+    assert_eq!(four.lines, baseline);
+    assert_eq!(four.demerits, 427);
+    let five = candidates
+        .variants
+        .iter()
+        .find(|v| v.line_count == 5)
+        .unwrap();
+    // Minimum over all 210 five-line splits, including the two chosen hyphens.
+    assert_eq!(five.demerits, 25_967);
+    assert_eq!(
+        five.lines.iter().map(|line| line.end).collect::<Vec<_>>(),
+        [5, 9, 15, 19, 21]
+    );
+}
+
+#[test]
+fn saturating_custom_hyphen_rewards_keep_the_pareto_baseline() {
+    let mut items = Vec::new();
+    for _ in 0..4 {
+        items.push(word(0, 0, 0));
+        items.push(ParagraphItem::Penalty(Penalty {
+            width: u(0),
+            penalty: i32::MIN,
+            flagged: false,
+        }));
+    }
+    items.push(word(0, 0, 0));
+    items.push(forced());
+    let mut scratch = ParagraphLayoutScratch::new();
+    scratch.set_pareto_breaking(true);
+    let mut baseline = Vec::new();
+    break_paragraph_into(&items, u(0), &mut scratch, &mut baseline);
+    let candidates = break_paragraph_candidates(&items, u(0), &mut scratch);
+    assert_eq!(candidates.variants.len(), 1);
+    assert_eq!(candidates.variants[0].lines, baseline);
+}

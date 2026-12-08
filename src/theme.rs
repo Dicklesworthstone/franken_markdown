@@ -416,6 +416,66 @@ impl ThemeColors {
             diagnostic_info: "#66b2ff".to_string(),
         }
     }
+    /// Override one named colour token with a validated `#RGB` or `#RRGGBB` hex colour.
+    ///
+    /// Accepts either `snake_case` or `kebab-case` token names matching the fields of
+    /// [`ThemeColors`] (for example `fg`, `bg`, `accent`, `code_bg`/`code-bg`,
+    /// `bg_subtle`/`bg-subtle`, `quote_bar`/`quote-bar`, `stripe`, `border`, `border_muted`).
+    ///
+    /// # Errors
+    /// Returns a human-readable error if the token name is unknown or the colour is not an
+    /// opaque `#RGB` or `#RRGGBB` hex value.
+    pub fn set_token(&mut self, token: &str, value: &str) -> Result<(), String> {
+        let normalized = normalize_hex_color(value)?;
+        let key = token.trim().to_ascii_lowercase().replace('-', "_");
+        let slot = match key.as_str() {
+            "fg" => &mut self.fg,
+            "fg_muted" => &mut self.fg_muted,
+            "bg" => &mut self.bg,
+            "bg_subtle" => &mut self.bg_subtle,
+            "border" => &mut self.border,
+            "border_muted" => &mut self.border_muted,
+            "code_bg" => &mut self.code_bg,
+            "stripe" => &mut self.stripe,
+            "quote_fg" => &mut self.quote_fg,
+            "quote_bar" => &mut self.quote_bar,
+            "accent" => &mut self.accent,
+            "selection_bg" => &mut self.selection_bg,
+            "selection_fg" => &mut self.selection_fg,
+            "search_match_bg" => &mut self.search_match_bg,
+            "search_match_fg" => &mut self.search_match_fg,
+            "directory_border" => &mut self.directory_border,
+            "diagnostic_error" => &mut self.diagnostic_error,
+            "diagnostic_warning" => &mut self.diagnostic_warning,
+            "diagnostic_info" => &mut self.diagnostic_info,
+            _ => {
+                return Err(format!(
+                    "unknown theme color token `{}` (expected one of: fg, fg_muted, bg, bg_subtle, \
+                     border, border_muted, code_bg, stripe, quote_fg, quote_bar, accent, \
+                     selection_bg, selection_fg, search_match_bg, search_match_fg, \
+                     directory_border, diagnostic_error, diagnostic_warning, diagnostic_info)",
+                    token.trim()
+                ));
+            }
+        };
+        *slot = normalized;
+        Ok(())
+    }
+}
+
+fn normalize_hex_color(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    let Some(hex) = trimmed.strip_prefix('#') else {
+        return Err(format!(
+            "theme color `{trimmed}` must be a hex color like `#1a2b3c` or `#abc`"
+        ));
+    };
+    if !matches!(hex.len(), 3 | 6) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!(
+            "theme color `{trimmed}` must be a 3- or 6-digit hex color like `#1a2b3c` or `#abc`"
+        ));
+    }
+    Ok(format!("#{}", hex.to_ascii_lowercase()))
 }
 
 impl Default for ThemeColors {
@@ -753,6 +813,54 @@ impl Theme {
     #[must_use]
     pub fn with_larger_text(self) -> Self {
         self.with_font_scale(FontScale::Preset(TypeScalePreset::Large))
+    }
+
+    /// Apply one `TOKEN=#HEX` colour override to the theme's active static palette
+    /// so HTML, PDF, EPUB, and SVG share the exact same override.
+    ///
+    /// # Errors
+    /// Returns a human-readable error if `spec` is missing `=`, names an unknown token,
+    /// or supplies an invalid hex colour.
+    pub fn apply_color_override(&mut self, spec: &str) -> Result<(), String> {
+        let Some((token, value)) = spec.split_once('=') else {
+            return Err(format!(
+                "invalid --theme-color `{spec}`: expected TOKEN=#HEX (e.g. accent=#0969da)"
+            ));
+        };
+        let target = match self.appearance {
+            SystemAppearance::Dark | SystemAppearance::HighContrastDark => &mut self.dark_colors,
+            SystemAppearance::Auto
+            | SystemAppearance::Light
+            | SystemAppearance::Charcoal
+            | SystemAppearance::HighContrastLight => &mut self.colors,
+        };
+        target.set_token(token, value)
+    }
+
+    /// Apply a sequence of `TOKEN=#HEX` colour overrides in order.
+    ///
+    /// # Errors
+    /// Returns the first validation error encountered.
+    pub fn apply_color_overrides<'a, I>(&mut self, specs: I) -> Result<(), String>
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        for spec in specs {
+            self.apply_color_override(spec)?;
+        }
+        Ok(())
+    }
+
+    /// Return a copy with `TOKEN=#HEX` colour overrides applied.
+    ///
+    /// # Errors
+    /// Returns the first validation error encountered.
+    pub fn with_color_overrides<'a, I>(mut self, specs: I) -> Result<Self, String>
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        self.apply_color_overrides(specs)?;
+        Ok(self)
     }
 
     /// Resolve the effective active colour palette based on appearance policy and host state.
@@ -1577,5 +1685,35 @@ mod type_scale_tests {
         );
         assert_eq!(FontScale::parse(""), None);
         assert_eq!(FontScale::parse("   "), None);
+    }
+
+    #[test]
+    fn theme_color_overrides_apply_to_active_palette_and_validate_hex() {
+        let theme = Theme::default()
+            .with_color_overrides([
+                "accent=#0B5FFF",
+                "fg=#102030",
+                "bg=#fbfaf7",
+                "code-bg=#eef",
+                "quote_bar=#223344",
+            ])
+            .expect("valid overrides");
+        let colors = theme.effective_colors(false, false);
+        assert_eq!(colors.accent, "#0b5fff");
+        assert_eq!(colors.fg, "#102030");
+        assert_eq!(colors.bg, "#fbfaf7");
+        assert_eq!(colors.code_bg, "#eef");
+        assert_eq!(colors.quote_bar, "#223344");
+
+        let dark = Theme::for_appearance(SystemAppearance::Dark)
+            .with_color_overrides(["accent=#ff8800"])
+            .expect("valid dark override");
+        assert_eq!(dark.effective_colors(false, false).accent, "#ff8800");
+
+        assert!(Theme::default().with_color_overrides(["accent"]).is_err());
+        assert!(Theme::default().with_color_overrides(["accent=red"]).is_err());
+        assert!(Theme::default().with_color_overrides(["accent=#12345"]).is_err());
+        assert!(Theme::default().with_color_overrides(["accent=#gggggg"]).is_err());
+        assert!(Theme::default().with_color_overrides(["unknown=#112233"]).is_err());
     }
 }

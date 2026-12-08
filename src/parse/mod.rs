@@ -5522,6 +5522,7 @@ fn parse_inlines_chars_with_refs_profiled(
     // compact bracket table. Prose must instead probe only an actual tokenizer
     // candidate: a `[` inside an already consumed GFM bare URL is not an opener.
     let mut bracket_pairs: Option<BracketPairs> = None;
+    let mut unmatched_brackets = Vec::new();
     let mut code_runs = CodeSpanSearch::default();
     let maybe_bare_email = context == InlineContext::Prose && bytes.contains(&'@');
     let mut buf = String::new();
@@ -5649,7 +5650,14 @@ fn parse_inlines_chars_with_refs_profiled(
                         })
                         .partner(i + 1)
                 } else {
-                    find_link_label_close(bytes, i, i + 1, refs, &mut profiler.inline_work)
+                    find_link_label_close(
+                        bytes,
+                        i,
+                        i + 1,
+                        refs,
+                        &mut profiler.inline_work,
+                        &mut unmatched_brackets,
+                    )
                 };
                 if profiler.inline_work.exhausted {
                     break;
@@ -5710,7 +5718,14 @@ fn parse_inlines_chars_with_refs_profiled(
                         })
                         .partner(i)
                 } else {
-                    find_link_label_close(bytes, i, i, refs, &mut profiler.inline_work)
+                    find_link_label_close(
+                        bytes,
+                        i,
+                        i,
+                        refs,
+                        &mut profiler.inline_work,
+                        &mut unmatched_brackets,
+                    )
                 };
                 if profiler.inline_work.exhausted {
                     break;
@@ -8068,15 +8083,25 @@ impl PairTable for SinglePair {
 
 /// Start at the actual prose tokenizer's candidate, never at punctuation in a
 /// consumed URL. Successful neighboring links scan disjoint labels. Repeated
-/// rejected or unmatched candidates charge every walk to the shared work budget.
+/// scans share the work budget. A probe reaching EOF also proves which nested
+/// openers have no close. Consume those positions in tokenizer order so a run
+/// of literal brackets cannot erase unrelated formatting through work exhaustion.
 fn find_link_label_close(
     chars: &[char],
     start: usize,
     open: usize,
     refs: &ReferenceMap,
     work: &mut InlineWorkBudget,
+    unmatched: &mut Vec<usize>,
 ) -> Option<usize> {
-    compute_bracket_pairs_in::<SinglePair>(chars, refs, work, start, Some(open))
+    while unmatched.last().is_some_and(|&index| index < open) {
+        unmatched.pop();
+    }
+    if unmatched.last() == Some(&open) {
+        // A failed image can probe the same bracket again as an ordinary link.
+        return None;
+    }
+    compute_bracket_pairs_in::<SinglePair>(chars, refs, work, start, Some(open), Some(unmatched))
         .0
         .filter(|&(index, _, _)| index == open)
         .map(|(_, close, _)| close)
@@ -8101,7 +8126,7 @@ fn link_before_footnote(
         return None;
     }
     work.depth += 1;
-    let pair = compute_bracket_pairs_in::<SinglePair>(chars, refs, work, open, Some(open)).0;
+    let pair = compute_bracket_pairs_in::<SinglePair>(chars, refs, work, open, Some(open), None).0;
     work.depth -= 1;
     let (_, close, contains_link) = pair.filter(|&(index, _, _)| index == open)?;
     if contains_link {
@@ -8130,6 +8155,7 @@ fn compute_bracket_pairs_in<S: PairTable>(
     work: &mut InlineWorkBudget,
     start: usize,
     root: Option<usize>,
+    unmatched: Option<&mut Vec<usize>>,
 ) -> S {
     let mut pairs = S::unpaired(chars.len());
     let capacity = if root.is_some() { 4 } else { chars.len() / 64 };
@@ -8243,6 +8269,15 @@ fn compute_bracket_pairs_in<S: PairTable>(
         }
         i += 1;
     }
+    if i >= chars.len()
+        && !work.exhausted
+        && let Some(unmatched) = unmatched
+    {
+        // Only record openers the label grammar actually visited. In particular,
+        // an intervening opaque atom may have hidden other source brackets.
+        unmatched.clear();
+        unmatched.extend(open_stack.into_iter().rev().map(|open| open.index));
+    }
     pairs
 }
 
@@ -8257,10 +8292,12 @@ fn compute_bracket_pairs(
     // and Compact is the only live arm.
     if chars.len() <= u32::MAX as usize {
         BracketPairs::Compact(
-            compute_bracket_pairs_in::<CompactTable>(chars, refs, work, 0, None).0,
+            compute_bracket_pairs_in::<CompactTable>(chars, refs, work, 0, None, None).0,
         )
     } else {
-        BracketPairs::Wide(compute_bracket_pairs_in::<WideTable>(chars, refs, work, 0, None).0)
+        BracketPairs::Wide(
+            compute_bracket_pairs_in::<WideTable>(chars, refs, work, 0, None, None).0,
+        )
     }
 }
 
@@ -10234,12 +10271,14 @@ mod bracket_tests {
                 &mut work(),
                 0,
                 None,
+                None,
             );
             let wide = compute_bracket_pairs_in::<WideTable>(
                 &chars,
                 &super::ReferenceMap::new(),
                 &mut work(),
                 0,
+                None,
                 None,
             );
             for i in 0..=chars.len() {

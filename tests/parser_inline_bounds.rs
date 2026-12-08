@@ -112,6 +112,59 @@ fn unmatched_backtick_lengths_do_not_erase_later_code_or_link_destinations() {
 }
 
 #[test]
+fn unmatched_brackets_keep_neighbors_and_their_source_destinations() {
+    let literal = "[![".repeat(4000);
+    let source = format!("[avant](/début) {literal} `[code]` ![plot](plot.png) [après](/fin)");
+    assert_eq!(
+        parse_inlines(&source),
+        vec![
+            link("avant", "/début"),
+            Inline::Text(format!(" {literal} ")),
+            Inline::Code("[code]".into()),
+            Inline::Text(" ".into()),
+            Inline::Image {
+                dest: "plot.png".into(),
+                title: None,
+                alt: "plot".into()
+            },
+            Inline::Text(" ".into()),
+            link("après", "/fin"),
+        ]
+    );
+    let spans = destination_spans(&source);
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| &source[span.range.clone()])
+            .collect::<Vec<_>>(),
+        ["/début", "plot.png", "/fin"]
+    );
+    assert!(parse_markdown_spanned(&source).diagnostics.is_empty());
+}
+
+#[test]
+fn unmatched_label_probes_respect_opaque_atoms_and_gfm_url_ownership() {
+    let source = r"literal [ \[escaped\] `[code` https://example.org/path[x ![outer ![nested](inner.png)](outer.png) [end](/ok)";
+    assert_eq!(
+        parse_inlines(source),
+        vec![
+            Inline::Text("literal [ [escaped] ".into()),
+            Inline::Code("[code".into()),
+            Inline::Text(" ".into()),
+            link("https://example.org/path[x", "https://example.org/path[x"),
+            Inline::Text(" ".into()),
+            Inline::Image {
+                dest: "outer.png".into(),
+                title: None,
+                alt: "outer nested".into(),
+            },
+            Inline::Text(" ".into()),
+            link("end", "/ok"),
+        ]
+    );
+}
+
+#[test]
 fn exhausted_scans_roll_back_destinations_and_do_not_poison_later_paragraphs() {
     // Repeated unmatched display-math scans still exhaust the budget after
     // a link is accepted, so its destination must be revoked on whole-run

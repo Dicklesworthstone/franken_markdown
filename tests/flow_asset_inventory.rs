@@ -642,3 +642,37 @@ fn heading_and_table_bytes_owned_by_flow_reach_html_pdf_and_epub_publication() {
         );
     }
 }
+
+#[test]
+fn publication_only_images_do_not_interrupt_paged_reading_or_shift_node_metadata() {
+    let source = concat!(
+        "# Start\n\n<pre>first<img src='a.png'></pre>\n\n# Middle\n\n",
+        "<pre>second<img src='b.png'></pre>\n\nTerm\n: **meaning**\n\n",
+        "| Name | Info |\n| --- | --- |\n| Item | [Link](https://example.com) |\n",
+    );
+    let state = BrowserFlowSession::new(source, "sans", FlowLayoutOptions::default()).unwrap();
+    let revision = state.revision();
+    let layout = state.layout_revision();
+    let inventory = state.asset_inventory_json(revision, layout, 0, 32).unwrap();
+    for reference in ["a.png", "b.png"] {
+        assert!(inventory.contains(reference), "{inventory}");
+    }
+    for (offset, text, metadata) in [
+        (0, "Start", r#""anchorId":"start""#),
+        (1, "first", r#""role":"code-block""#),
+        (2, "Middle", r#""anchorId":"middle""#),
+        (3, "second", r#""role":"code-block""#),
+        (4, "Term", r#""kind":"term""#),
+        (5, "meaning", r#""bold":true"#),
+        (6, "Name", r#""role":"table-header-cell""#),
+        (7, "Link", "https://example.com"),
+    ] {
+        let page = state.reading_json(revision, layout, offset, 1).unwrap();
+        assert!(page.contains(r#""total":8"#), "{page}");
+        assert!(page.contains(&format!(r#""text":"{text}""#)), "{page}");
+        assert!(page.contains(metadata), "{page}");
+        assert!(!page.contains(".png"), "{page}");
+    }
+    let end = state.reading_json(revision, layout, 8, 1).unwrap();
+    assert!(end.contains(r#""nextOffset":null,"nodes":[]"#));
+}

@@ -285,6 +285,9 @@ pub struct ResumableFlowDisplay {
     prepared: Option<VecDeque<PreparedBlock>>,
     blocks: Vec<DisplayBlock>,
     metadata: Vec<BlockMeta>,
+    // Reading position at each invisible publication-asset block. This sparse
+    // index keeps random reading pages independent of the number of prior rows.
+    publication_only_offsets: Vec<usize>,
     pending_assets: Vec<AssetRequest>,
     resolved_assets: Vec<AssetResult>,
     finished: bool,
@@ -327,6 +330,7 @@ impl ResumableFlowDisplay {
             prepared: None,
             blocks: Vec::new(),
             metadata: Vec::new(),
+            publication_only_offsets: Vec::new(),
             pending_assets: Vec::new(),
             resolved_assets: Vec::new(),
             finished: false,
@@ -405,6 +409,17 @@ impl ResumableFlowDisplay {
     #[must_use]
     pub fn source_span_for_block(&self, index: usize) -> Option<SourceSpan> {
         self.metadata.get(index).map(|meta| meta.span)
+    }
+
+    pub(crate) fn reading_block_count(&self) -> usize {
+        self.blocks.len() - self.publication_only_offsets.len()
+    }
+
+    pub(crate) fn block_index_for_reading_node(&self, index: usize) -> usize {
+        index
+            + self
+                .publication_only_offsets
+                .partition_point(|offset| *offset <= index)
     }
 
     pub(crate) fn definition_part_for_block(&self, index: usize) -> Option<DefinitionPart> {
@@ -527,6 +542,10 @@ impl ResumableFlowDisplay {
                     let request = AssetRequest::from(&*asset);
                     self.pending_assets.push(request.clone());
                     requests.push(request);
+                }
+                if item.meta.publication_only {
+                    let visible = self.blocks.len() - self.publication_only_offsets.len();
+                    self.publication_only_offsets.push(visible);
                 }
                 self.metadata.push(item.meta);
                 self.blocks.push(item.block.clone());

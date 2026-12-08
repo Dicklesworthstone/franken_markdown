@@ -409,7 +409,7 @@ pub(super) fn reading(
         header(w, state)?;
         let nodes = state.session.display().reading_order();
         let engine = state.session.engine();
-        if nodes.len() != engine.blocks().len() {
+        if nodes.len() != engine.reading_block_count() {
             return Err(fmt::Error);
         }
         pagination(w, &range, nodes.len())?;
@@ -418,7 +418,8 @@ pub(super) fn reading(
             if i != 0 {
                 w.write_char(',')?;
             }
-            reading_node(w, node, engine, range.start + i, None)?;
+            let block_index = engine.block_index_for_reading_node(range.start + i);
+            reading_node(w, node, engine, block_index, None)?;
         }
         w.write_str("]}")
     })

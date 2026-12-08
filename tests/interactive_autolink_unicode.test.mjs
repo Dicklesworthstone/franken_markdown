@@ -64,3 +64,18 @@ test('compact address lists link each recipient and leave separators in the pros
     '<p><a href="mailto:a@one.test">a@one.test</a>,<a href="mailto:b@two.test">b@two.test</a>;' +
     '<a href="MAILTO:c@three.test">MAILTO:c@three.test</a>,xmpp:d@four.test/chat</p>\n');
 });
+
+test('a timing report with literal comparisons keeps its prose and final Markdown link', () => {
+  const lines = Array.from({length: 1600}, (_, i) => 'Run ' + (i + 1) + ' met the target < 200 ms.');
+  const source = lines.join('\n') + '\nSee [measurement notes](/notes).';
+  const expected = lines.join('\n').replaceAll('<', '&lt;');
+  assert.equal(render(source), '<p>' + expected + '\nSee <a href="/notes">measurement notes</a>.</p>\n');
+});
+
+test('an incomplete angle target leaves the next email or URI available', () => {
+  for (const [target, url] of [['reader@example.test', 'mailto:reader@example.test'],
+    ['https://example.test/é', 'https://example.test/é']]) {
+    assert.equal(render('Compare a<b<' + target + '>.'),
+      '<p>Compare a&lt;b<a href="' + url + '">' + target + '</a>.</p>\n');
+  }
+});

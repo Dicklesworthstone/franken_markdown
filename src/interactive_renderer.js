@@ -1262,14 +1262,18 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     };
   }
   function autolinkAt(text, start) {
-    const close = find(text, '>', start + 1);
-    if (close < 0) return null;
+    // Stop at the first excluded character. Looking past it for a closing '>'
+    // rescans the rest of a paragraph for every ordinary comparison sign.
+    let close = start + 1;
+    for (; close < text.length; close++) {
+      charge();
+      if (text[close] === '>') break;
+      const code = text.charCodeAt(close);
+      if (text[close] === '<' || code <= 32 || code === 127) return null;
+    }
+    if (close === text.length) return null;
     const label = text.slice(start + 1, close);
     charge(label.length + 1);
-    // Absolute URIs exclude ASCII space and controls, not Unicode whitespace.
-    // Recognize the complete target before applying safeUrl's separate policy
-    // so an enclosing link cannot take over a valid but refused inner URI.
-    if (/[ <\u0000-\u001f\u007f]/.test(label)) return null;
     // URI recognition precedes email recognition: a mailto URI or an HTTP URL
     // containing '@' must never acquire another mailto prefix. Syntax ownership
     // is independent from safeUrl's unchanged scheme and backslash admission.

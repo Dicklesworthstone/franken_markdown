@@ -17,6 +17,7 @@ impl BookRenderer {
     /// # Errors
     /// Returns normal site-rendering errors, or rejects a receipt over 4 MiB.
     pub fn render_site_publication(&self) -> Result<Vec<u8>> {
+        self.validate_source_options()?;
         let receipt = receipt_json(self.book())?;
         let (mut archive, mut total) = site_archive(self.book(), &self.options().html_options())?;
         add_site_bytes(&mut total, receipt.len())?;

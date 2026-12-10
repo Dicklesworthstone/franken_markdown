@@ -698,7 +698,6 @@ pub fn parse_with_smart_punctuation(src: &str, profile: Option<Profile>) -> Docu
 }
 
 /// The same source-aware transform with diagnostics in original UTF-8 coordinates.
-#[cfg(feature = "cli")]
 pub(crate) fn parse_smart_with_diagnostics(
     src: &str,
     profile: Option<Profile>,
@@ -928,12 +927,21 @@ pub(crate) fn parse_book_document(
     src: &str,
     profile: Option<crate::Profile>,
 ) -> (SpannedDocument, NavigationCapture) {
+    parse_book_document_with_punctuation(src, profile, false)
+}
+
+/// Retain punctuation provenance until the book consumes destination ownership.
+/// The caller must remove the private text markers before exposing this tree.
+pub(crate) fn parse_book_document_with_punctuation(
+    src: &str,
+    profile: Option<crate::Profile>,
+    smart_punctuation: bool,
+) -> (SpannedDocument, NavigationCapture) {
     let source = normalized::NormalizedSource::new(src);
-    let (document, mut navigation) = parse_document_spanned_inner_with_navigation(
-        source.as_str(),
-        &mut ParseProfiler::disabled().with_profile(profile),
-        true,
-    );
+    let mut profiler = ParseProfiler::disabled().with_profile(profile);
+    profiler.protect_punctuation = smart_punctuation && src.contains(['\\', '&']);
+    let (document, mut navigation) =
+        parse_document_spanned_inner_with_navigation(source.as_str(), &mut profiler, true);
     navigation.restore(|range| source.original_range(range));
     (source.restore_spanned(document), navigation)
 }

@@ -281,14 +281,54 @@ pub(super) fn parse_chapter(
     path: &str,
     profile: Option<crate::Profile>,
 ) -> (Document, BookChapterDiagnostics, ChapterLinkSources) {
-    let (mut parsed, capture) = crate::parse::parse_book_document(&input.source, profile);
+    let (doc, report, sources, _) = parse_chapter_with_options(
+        input,
+        path,
+        super::BookParseOptions {
+            profile,
+            smart_punctuation: false,
+        },
+    );
+    (doc, report, sources)
+}
+
+pub(super) fn parse_chapter_with_options(
+    input: &BookInput,
+    path: &str,
+    options: super::BookParseOptions,
+) -> (
+    Document,
+    BookChapterDiagnostics,
+    ChapterLinkSources,
+    Option<crate::html::HeadingIdentifiers>,
+) {
+    let (mut parsed, capture) = if options.smart_punctuation {
+        crate::parse::parse_book_document_with_punctuation(&input.source, options.profile, true)
+    } else {
+        crate::parse::parse_book_document(&input.source, options.profile)
+    };
+    let protected = options.smart_punctuation.then(|| {
+        crate::smart_punctuation::prepare_spanned_source_punctuation(
+            &mut parsed,
+            input.source.contains(['\\', '&']),
+        )
+    });
+    // Remove only text markers before capture. Link destinations and raw HTML
+    // allocations must still be the parser's originals, not cloned strings.
     let sources = ChapterLinkSources::capture(&parsed, &capture, path);
+    let original = options
+        .smart_punctuation
+        .then(|| crate::html::spanned_heading_identifiers(&parsed));
     let report = BookChapterDiagnostics {
         path: path.to_string(),
         source_bytes: parsed.source_len,
         diagnostics: std::mem::take(&mut parsed.diagnostics),
     };
-    (parsed.into_document(), report, sources)
+    let mut document = parsed.into_document();
+    if let Some(protected) = protected {
+        crate::smart_punctuation::finish_prepared_source_punctuation(&mut document, &protected);
+    }
+    (document, report, sources, original)
 }
 
 /// Shared bounded admission for the diagnosed builder, before parser work.

@@ -73,6 +73,7 @@ impl BookRenderer {
     /// Same complete-link-report admission as [`Self::validate_links`]. Missing
     /// or exhausted optional source metadata never rejects an admitted report.
     pub fn validate_links_with_sources(&self) -> Result<LocatedLinkReport> {
+        self.validate_source_options()?;
         check_with_sources(self.book(), self.source_diagnostics().link_sources())
     }
 }

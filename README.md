@@ -668,7 +668,7 @@ options, never to their text values; `--` protects option-shaped input filenames
 | `--microtype off\|protrusion\|full\|protrusion-only\|expansion` | Microtypography for justified PDF body paragraphs: `protrusion` hangs punctuation into the margin and adds ±1.5% glyph expansion (`full`, alias `all`, is the same combination); `protrusion-only` hangs punctuation without expansion; `expansion` is glyph expansion alone. Default `off` keeps output byte-identical |
 | `--microtype-expansion PERMILLE` | Glyph-expansion budget for justified PDF lines, 0..=50 per mille of the line width (default 15 for the expanding modes); `0` turns expansion off, and a positive budget turns it on even with `--microtype off` |
 | `--typography-homogeneous`, `--typography-antiriver`, `--typography-pareto` | Opt-in line-breaking refinements: gradual adjacent-line spacing demerits, whitespace-river penalties, and Pareto-front Knuth-Plass search |
-| `--smart-punctuation[=true\|false]` | Typographic punctuation in static HTML/PDF/SVG/EPUB: curly quotes and apostrophes (`"it's"` becomes “it’s”), `--` as an en dash, `---` as an em dash and `...` as an ellipsis. Quote direction is decided across emphasis, links and code spans; code, math, raw HTML prose, URLs, email addresses and image destinations are unchanged. Resolved local fragments are remapped only when needed to keep addressing the original heading, footnote or citation, including collisions and supported HTML `href` attributes. Backslash escapes and character references keep their literal punctuation. Also on `fmd verify`, config `smart_punctuation`, MCP `smartPunctuation`, and the library's `parse::parse_with_smart_punctuation`. Saved interactive HTML rejects this option because its editing runtime cannot retain the transform; use static output, or `--smart-punctuation=false` for an editable workspace |
+| `--smart-punctuation[=true\|false]` | Typographic punctuation in static HTML/PDF/SVG/EPUB: curly quotes and apostrophes (`"it's"` becomes “it’s”), `--` as an en dash, `---` as an em dash and `...` as an ellipsis. Quote direction is decided across emphasis, links and code spans; code, math, raw HTML prose, URLs, email addresses and image destinations are unchanged. Resolved local fragments are remapped only when needed to keep addressing the original heading, footnote or citation, including collisions and supported HTML `href` attributes. Backslash escapes and character references keep their literal punctuation. Also on `fmd book` (including its checks), `fmd verify`, config `smart_punctuation`, MCP `smartPunctuation`, and the library's `parse::parse_with_smart_punctuation`. Saved interactive HTML rejects this option because its editing runtime cannot retain the transform; use static output, or `--smart-punctuation=false` for an editable workspace |
 | `--pdf-ragged-right[=true\|false]` | Set PDF body paragraphs flush left with a ragged right edge instead of justified. The optimal breaker keeps the rag even and hyphenates only where a line would otherwise fall about 3 em short; microtype and homogeneous spacing act only on justified lines. Good for narrow phone-sized pages |
 | `--pdf-optimal-pagination` | Choose page breaks with a document-wide dynamic program (Plass) instead of greedy page filling |
 | `--pdf-strict-pagination[=true\|false]` | Require the supported hard pagination rules or return a typed refusal; implies optimal pagination. See [the pagination contract](docs/JOINT_PAGINATION.md#require-the-supported-hard-pagination-rules) |
@@ -742,6 +742,24 @@ edition is staged for writing. A render, page-budget or protected-input failure
 preserves the previous outputs. Shared images and host fonts are loaded once;
 optional remote images are fetched once per URL for the complete edition.
 Use `--out-dir` for `all`; `both` continues to produce HTML and PDF only.
+
+Book publishing supports the same source-aware smart punctuation as individual
+documents:
+
+```bash
+fmd book chapters --to all --smart-punctuation --out-dir dist
+fmd book chapters --check-links --smart-punctuation --json
+```
+
+The transform runs after include expansion and before chapter titles,
+navigation, search and publication are assembled. Curly quotes, dashes and
+ellipses agree across the HTML site, PDF and EPUB. Escapes and character
+references retain literal punctuation; code, math, image destinations and
+external URLs retain their spelling. Links between chapters keep addressing
+their original headings, including when transformed headings create slug
+collisions. The persistent `smart_punctuation` setting also applies to books;
+`--smart-punctuation=false` overrides it and `--no-config` disables inheritance.
+Both `--check-links` and `--check-pdf` inspect the selected punctuation policy.
 
 Check a configured PDF edition before writing its publications:
 
@@ -1135,7 +1153,7 @@ Resolution order for the config path:
 | `pdf_baseline_grid_pt` | `0` (disabled), or finite spacing `1`..`144` points | `0` |
 | `typography_homogeneous`, `typography_antiriver`, `typography_pareto` | `true`/`false` | `false` |
 | `pdf_ragged_right` | `true`/`false`; flush-left PDF body paragraphs | `false` |
-| `smart_punctuation` | `true`/`false`; curly quotes, dashes and ellipses in render, watch and batch | `false` |
+| `smart_punctuation` | `true`/`false`; curly quotes, dashes and ellipses in render, watch, batch and book | `false` |
 
 The render-default keys apply to `fmd render`, `watch` and `batch`. A flag
 always wins; for `lang`, `toc` and `toc_depth`, document frontmatter also beats

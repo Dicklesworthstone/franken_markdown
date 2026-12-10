@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use super::{BookInput, BookRenderer, MAX_CHAPTERS, MAX_SOURCE_BYTES, paths};
+use crate::book::BookParseOptions;
 use crate::book::source_locations::{SourceMap, SourceMapBudget};
 use crate::transclude::{ResolvedSource, expand_mapped_sources, has_includes};
 use crate::{RenderError, Result};
@@ -31,10 +32,10 @@ impl BookRenderer {
     pub(crate) fn from_workspace_sources(
         expanded: &[BookInput],
         source_length: usize,
-        profile: Option<crate::Profile>,
+        options: BookParseOptions,
         maps: &[SourceMap],
     ) -> Result<Self> {
-        let mut renderer = Self::new_with_profile(expanded, profile)?;
+        let mut renderer = Self::new_with_options(expanded, options)?;
         renderer.source_diagnostics = renderer.source_diagnostics.with_source_maps(maps)?;
         renderer.source_length = source_length;
         Ok(renderer)
@@ -100,14 +101,34 @@ impl BookRenderer {
         include_sources: &[BookInput],
         profile: Option<crate::Profile>,
     ) -> Result<Self> {
+        Self::from_sources_with_options(
+            chapters,
+            include_sources,
+            BookParseOptions {
+                profile,
+                smart_punctuation: false,
+            },
+        )
+    }
+
+    /// Expand includes before applying source-aware typography and deriving
+    /// chapter titles and navigation. Original source ranges remain unchanged.
+    ///
+    /// # Errors
+    /// Same bounded source/expansion admission as [`Self::from_sources`].
+    pub fn from_sources_with_options(
+        chapters: &[BookInput],
+        include_sources: &[BookInput],
+        options: BookParseOptions,
+    ) -> Result<Self> {
         let (expanded, source_length, maps) = prepare_with_profile(
             chapters,
             include_sources,
             MAX_SOURCE_BYTES,
             MAX_BOOK_RESOLUTIONS,
-            profile,
+            options.profile,
         )?;
-        let mut renderer = Self::new_with_profile(&expanded, profile)?;
+        let mut renderer = Self::new_with_options(&expanded, options)?;
         renderer.source_diagnostics = renderer.source_diagnostics.with_source_maps(&maps)?;
         renderer.source_length = source_length;
         Ok(renderer)

@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use super::build_book;
 use super::{
-    Book, BookInput, BookSourceDiagnostics, build_book_with_diagnostics_and_profile,
-    inject_book_nav, merge, out_name, paths,
+    Book, BookInput, BookParseOptions, BookSourceDiagnostics,
+    build_book_with_diagnostics_and_options, inject_book_nav, merge, out_name, paths,
 };
 use crate::wasm::WasmRenderOptions;
 use crate::{
@@ -70,6 +70,7 @@ pub struct BookRenderer {
     book: Book,
     source_diagnostics: BookSourceDiagnostics,
     options: WasmRenderOptions,
+    parse_options: BookParseOptions,
     source_length: usize,
 }
 
@@ -90,6 +91,21 @@ impl BookRenderer {
     /// # Errors
     /// Same bounded source/path/diagnostic admission as [`Self::new`].
     pub fn new_with_profile(inputs: &[BookInput], profile: Option<crate::Profile>) -> Result<Self> {
+        Self::new_with_options(
+            inputs,
+            BookParseOptions {
+                profile,
+                smart_punctuation: false,
+            },
+        )
+    }
+
+    /// Parse once using source-aware dialect and typography choices.
+    /// All publications share the resulting titles, anchors and destinations.
+    ///
+    /// # Errors
+    /// Same bounded admission as [`Self::new`].
+    pub fn new_with_options(inputs: &[BookInput], parse_options: BookParseOptions) -> Result<Self> {
         if inputs.is_empty() || inputs.len() > MAX_CHAPTERS {
             return Err(invalid("expected between 1 and 4096 chapters"));
         }
@@ -108,15 +124,18 @@ impl BookRenderer {
                 }
             }
         }
-        let (book, source_diagnostics) = build_book_with_diagnostics_and_profile(inputs, profile)?;
+        let (book, source_diagnostics) =
+            build_book_with_diagnostics_and_options(inputs, parse_options)?;
         Ok(Self {
             book,
             source_diagnostics,
             options: WasmRenderOptions {
-                profile,
+                profile: parse_options.profile,
+                smart_punctuation: parse_options.smart_punctuation,
                 ..WasmRenderOptions::default()
             },
             source_length,
+            parse_options,
         })
     }
 
@@ -142,6 +161,28 @@ impl BookRenderer {
         self.source_length
     }
 
+    /// Actual source choices used for the retained AST, independent of later
+    /// presentation-option changes. Source text is retained by `BookWorkspace`.
+    #[must_use]
+    pub const fn parse_options(&self) -> BookParseOptions {
+        self.parse_options
+    }
+
+    pub(crate) fn set_equivalent_parse_options(&mut self, options: BookParseOptions) {
+        self.parse_options = options;
+        self.options.profile = options.profile;
+        self.options.smart_punctuation = options.smart_punctuation;
+    }
+
+    pub(crate) fn validate_source_options(&self) -> Result<()> {
+        if self.options.smart_punctuation != self.parse_options.smart_punctuation {
+            return Err(invalid(
+                "smart punctuation requires source parsing; rebuild with BookParseOptions or use BookWorkspace::set_smart_punctuation",
+            ));
+        }
+        Ok(())
+    }
+
     /// Reader-visible full-content search index for the retained expanded book.
     ///
     /// Reuses the exact index embedded in HTML-site exports, including code,
@@ -152,6 +193,7 @@ impl BookRenderer {
     /// Rejects invalid chapter paths, more than 250,000 searchable entries,
     /// or an index larger than 32 MiB. Never returns a truncated index.
     pub fn search_index_json(&self) -> Result<String> {
+        self.validate_source_options()?;
         site_search::index_json(&self.book)
     }
 
@@ -162,6 +204,8 @@ impl BookRenderer {
     }
 
     /// Configure subsequent renders without reparsing source documents.
+    /// Changing `smart_punctuation` requires rebuilding with `BookParseOptions`
+    /// or calling `BookWorkspace::set_smart_punctuation`; mismatched renders fail.
     pub fn options_mut(&mut self) -> &mut WasmRenderOptions {
         &mut self.options
     }
@@ -206,6 +250,7 @@ impl BookRenderer {
     /// # Errors
     /// Returns path, asset-budget, or renderer validation failures.
     pub fn render_pdf(&self) -> Result<Vec<u8>> {
+        self.validate_source_options()?;
         validate_assets(&self.options.pdf_image_assets)?;
         render_book_pdf(&self.book, &self.options.pdf_options())
     }
@@ -219,6 +264,7 @@ impl BookRenderer {
     /// # Errors
     /// See [`Self::render_pdf`].
     pub fn render_pdf_reported(&self) -> Result<BookPdfRenderReport> {
+        self.validate_source_options()?;
         render_book_pdf_reported(&self.book, &self.options.pdf_options())
     }
 
@@ -227,6 +273,7 @@ impl BookRenderer {
     /// # Errors
     /// Returns asset-budget or EPUB validation failures.
     pub fn render_epub(&self) -> Result<Vec<u8>> {
+        self.validate_source_options()?;
         validate_assets(&self.options.pdf_image_assets)?;
         crate::epub::render_book_epub(&self.book, &self.options.html_options())
     }
@@ -236,6 +283,7 @@ impl BookRenderer {
     /// # Errors
     /// Returns path, asset-budget, output-budget, or HTML rendering failures.
     pub fn render_site(&self) -> Result<Vec<u8>> {
+        self.validate_source_options()?;
         validate_assets(&self.options.pdf_image_assets)?;
         render_book_site(&self.book, &self.options.html_options())
     }

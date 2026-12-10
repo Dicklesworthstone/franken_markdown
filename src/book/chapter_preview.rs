@@ -27,6 +27,7 @@ impl BookRenderer {
     /// The HTML emitter's transient allocation is not bounded by that output
     /// ceiling. As with site exports, rendering is synchronous and read-only.
     pub fn render_chapter_html(&self, selected: usize) -> Result<String> {
+        self.validate_source_options()?;
         let sources = preview_paths(self, selected)?;
         self.chapter_html_with_paths(selected, &sources)
     }
@@ -50,6 +51,7 @@ impl BookRenderer {
         page_limit: usize,
         message_limit: usize,
     ) -> Result<Vec<u8>> {
+        self.validate_source_options()?;
         let sources = preview_paths(self, selected)?;
         let mut json = String::new();
         append(

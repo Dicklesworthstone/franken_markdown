@@ -106,9 +106,9 @@ impl BookWorkspace {
             .checked_add(1)
             .ok_or_else(|| invalid("source revision exhausted; create a new workspace"))?;
         let mut next = if self.expanded.is_some() {
-            Self::from_sources_with_profile(chapters, resources, self.parse_profile)?
+            Self::from_sources_with_options(chapters, resources, self.renderer.parse_options())?
         } else {
-            Self::new_with_profile(chapters, self.parse_profile)?
+            Self::new_with_options(chapters, self.renderer.parse_options())?
         };
         next.revision = revision;
         let report = next.source_set_report(true);

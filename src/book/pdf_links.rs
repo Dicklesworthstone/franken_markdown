@@ -122,6 +122,7 @@ impl BookRenderer {
         options: &PdfOptions,
         settings: PdfASettings,
     ) -> Result<Vec<u8>> {
+        self.validate_source_options()?;
         validate_settings(settings)?;
         let document = super::book_pdf_document_with_assets(self.book(), &options.image_assets)?;
         let plan = prepare_configured(self.book(), document, options, settings)?;
@@ -138,6 +139,7 @@ impl BookRenderer {
         options: &PdfOptions,
         settings: PdfASettings,
     ) -> Result<BookPdfRenderReport> {
+        self.validate_source_options()?;
         validate_settings(settings)?;
         let document = super::book_pdf_document_with_assets(self.book(), &options.image_assets)?;
         render_reported(self.book(), document, options, settings)

@@ -141,6 +141,7 @@ impl BookRenderer {
     /// # Errors
     /// See [`check_book_links`].
     pub fn validate_links(&self) -> Result<LinkReport> {
+        self.validate_source_options()?;
         check_book_links(self.book())
     }
 }

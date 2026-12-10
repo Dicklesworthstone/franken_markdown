@@ -125,6 +125,9 @@ pub struct WasmRenderOptions {
     pub lang: Option<String>,
     /// Markdown authoring profile (e.g. CommonMark/GFM default vs GFM-plus).
     pub profile: Option<crate::Profile>,
+    /// Apply source-aware smart punctuation before layout. Disabled by default;
+    /// escaped punctuation, character references, code and destinations stay literal.
+    pub smart_punctuation: bool,
     /// Generate a table of contents.
     pub toc: bool,
     /// Maximum heading depth for table of contents (e.g. 1..=6).
@@ -428,6 +431,28 @@ impl WasmRenderOptions {
         self
     }
 
+    /// Return a copy with source-aware smart punctuation enabled or disabled.
+    #[must_use]
+    pub fn with_smart_punctuation(mut self, enabled: bool) -> Self {
+        self.smart_punctuation = enabled;
+        self
+    }
+
+    /// Parse once while retaining diagnostics in the original source coordinates.
+    /// Punctuation must run here, before escapes and references lose provenance.
+    pub(crate) fn parse_source(
+        &self,
+        markdown: &str,
+    ) -> (crate::Document, Vec<crate::ParseDiagnostic>) {
+        if self.smart_punctuation {
+            crate::parse::parse_smart_with_diagnostics(markdown, self.profile)
+        } else {
+            let mut parsed = parse_markdown_spanned_with_profile(markdown, self.profile);
+            let diagnostics = std::mem::take(&mut parsed.diagnostics);
+            (parsed.into_document(), diagnostics)
+        }
+    }
+
     pub(crate) fn html_options(&self) -> HtmlOptions {
         let mut theme = self.theme.clone();
         if let Some(scale) = self.font_scale {
@@ -673,9 +698,8 @@ impl WasmRenderOutput {
 /// [`WasmRenderOptions::with_custom_css_bytes`] to validate byte-supplied CSS
 /// before rendering.
 pub fn render_html(markdown: &str, options: &WasmRenderOptions) -> Result<WasmRenderOutput> {
-    let parsed = parse_markdown_spanned_with_profile(markdown, options.profile);
-    let diagnostics = wasm_diagnostics(&parsed.diagnostics);
-    let doc = parsed.into_document();
+    let (doc, parse_diagnostics) = options.parse_source(markdown);
+    let diagnostics = wasm_diagnostics(&parse_diagnostics);
     let html = render_html_document(&doc, &options.html_options())?;
     Ok(WasmRenderOutput {
         format: WasmOutputFormat::Html,
@@ -692,9 +716,8 @@ pub fn render_html(markdown: &str, options: &WasmRenderOptions) -> Result<WasmRe
 /// # Errors
 /// Propagates renderer errors.
 pub fn render_pdf(markdown: &str, options: &WasmRenderOptions) -> Result<WasmRenderOutput> {
-    let parsed = parse_markdown_spanned_with_profile(markdown, options.profile);
-    let mut diagnostics = wasm_diagnostics(&parsed.diagnostics);
-    let doc = parsed.into_document();
+    let (doc, parse_diagnostics) = options.parse_source(markdown);
+    let mut diagnostics = wasm_diagnostics(&parse_diagnostics);
     let pdf_options = options.pdf_options();
     // Use findings from the completed render, with its actual profile, fitted
     // options and measured lines, rather than repeating a warning preflight.

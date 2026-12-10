@@ -186,6 +186,7 @@ impl BookRenderer {
         options: &PdfOptions,
         settings: PdfASettings,
     ) -> Result<BookPdfVerificationReport> {
+        self.validate_source_options()?;
         verify_book_pdf(self.book(), self.source_diagnostics(), options, settings)
     }
 }

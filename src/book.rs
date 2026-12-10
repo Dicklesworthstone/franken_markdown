@@ -20,6 +20,8 @@ mod diagnostics;
 mod merge;
 #[path = "book/paths.rs"]
 mod paths;
+#[path = "book/punctuation.rs"]
+mod punctuation;
 pub(crate) use paths::ChapterLinkIndex;
 #[path = "book/source_locations.rs"]
 pub(crate) mod source_locations;
@@ -63,6 +65,17 @@ pub struct BookInput {
     /// Book-relative path (e.g. `guide/install.md`); forward slashes.
     pub path: String,
     pub source: String,
+}
+
+/// Source-aware book parsing choices. Defaults preserve historical output.
+/// These choices run before chapter titles, anchors and cross-chapter links
+/// are derived; changing an already parsed AST cannot recover source escapes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BookParseOptions {
+    pub profile: Option<crate::Profile>,
+    /// Convert prose punctuation while retaining escaped/entity punctuation,
+    /// code, math, HTML, image alt text and destinations as authored.
+    pub smart_punctuation: bool,
 }
 
 /// One chapter's public model.
@@ -128,7 +141,21 @@ pub fn build_book_with_profile(
     inputs: &[BookInput],
     profile: Option<crate::Profile>,
 ) -> Result<Book> {
-    build_book_inner(inputs, None, profile)
+    build_book_with_options(
+        inputs,
+        BookParseOptions {
+            profile,
+            smart_punctuation: false,
+        },
+    )
+}
+
+/// Parse source-aware typography and dialect choices before deriving navigation.
+///
+/// # Errors
+/// Same path and collision checks as [`build_book`].
+pub fn build_book_with_options(inputs: &[BookInput], options: BookParseOptions) -> Result<Book> {
+    build_book_inner(inputs, None, options)
 }
 
 /// Parse a book once while preserving recoverable parser findings for every
@@ -157,9 +184,28 @@ pub fn build_book_with_diagnostics_and_profile(
     inputs: &[BookInput],
     profile: Option<crate::Profile>,
 ) -> Result<(Book, BookSourceDiagnostics)> {
+    build_book_with_diagnostics_and_options(
+        inputs,
+        BookParseOptions {
+            profile,
+            smart_punctuation: false,
+        },
+    )
+}
+
+/// Parse a book with source-aware typography and original diagnostic ownership.
+/// Source locations continue to address the supplied UTF-8 bytes even when
+/// typographic text has a different rendered length.
+///
+/// # Errors
+/// Same complete-book admission as [`build_book_with_diagnostics`].
+pub fn build_book_with_diagnostics_and_options(
+    inputs: &[BookInput],
+    options: BookParseOptions,
+) -> Result<(Book, BookSourceDiagnostics)> {
     diagnostics::admit_inputs(inputs)?;
     let mut reports = Vec::with_capacity(inputs.len());
-    let book = build_book_inner(inputs, Some(&mut reports), profile)?;
+    let book = build_book_inner(inputs, Some(&mut reports), options)?;
     let (reports, sources) = reports.into_iter().unzip();
     let report = BookSourceDiagnostics::new_with_link_sources(reports, sources)?;
     Ok((book, report))
@@ -173,7 +219,7 @@ fn build_book_inner(
             validation::link_sources::ChapterLinkSources,
         )>,
     >,
-    profile: Option<crate::Profile>,
+    options: BookParseOptions,
 ) -> Result<Book> {
     if inputs.is_empty() {
         return Err(RenderError::InvalidInput(
@@ -184,16 +230,22 @@ fn build_book_inner(
     let mut chapters = Vec::with_capacity(inputs.len());
     let mut link_metadata_units = 0usize;
     let mut parsed_destination_bytes = 0usize;
+    let mut original_headings = Vec::new();
     for (input, path) in inputs.iter().zip(paths) {
         let (frontmatter, _) = parse::split_frontmatter(&input.source);
-        let doc = if let Some(reports) = diagnostics.as_deref_mut() {
-            let (doc, report, mut sources) =
-                self::diagnostics::parse_chapter(input, &path, profile);
-            sources.admit_metadata(&mut link_metadata_units, &mut parsed_destination_bytes);
-            reports.push((report, sources));
+        let doc = if diagnostics.is_some() || options.smart_punctuation {
+            let (doc, report, mut sources, original) =
+                self::diagnostics::parse_chapter_with_options(input, &path, options);
+            if let Some(reports) = diagnostics.as_deref_mut() {
+                sources.admit_metadata(&mut link_metadata_units, &mut parsed_destination_bytes);
+                reports.push((report, sources));
+            }
+            if let Some(original) = original {
+                original_headings.push(original);
+            }
             doc
         } else {
-            crate::parse_markdown_with_profile(&input.source, profile)
+            crate::parse_markdown_with_profile(&input.source, options.profile)
         };
         let title = frontmatter
             .as_ref()
@@ -207,6 +259,9 @@ fn build_book_inner(
             frontmatter,
             doc,
         });
+    }
+    if options.smart_punctuation {
+        punctuation::preserve_navigation(&mut chapters, original_headings);
     }
     paths::canonicalize(&mut chapters);
     Ok(Book { chapters })

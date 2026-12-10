@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 
 use super::{
-    BookChapter, BookChapterDiagnostics, BookInput, BookRenderer, BookSourceDiagnostics,
-    first_heading_text, path_stem, paths,
+    BookChapter, BookChapterDiagnostics, BookInput, BookParseOptions, BookRenderer,
+    BookSourceDiagnostics, first_heading_text, path_stem, paths,
 };
 use crate::parse;
 use crate::wasm::WasmRenderOptions;
@@ -105,13 +105,27 @@ impl BookWorkspace {
         chapters: &[BookInput],
         profile: Option<crate::Profile>,
     ) -> Result<Self> {
-        let renderer = BookRenderer::new_with_profile(chapters, profile)?;
+        Self::new_with_options(
+            chapters,
+            BookParseOptions {
+                profile,
+                smart_punctuation: false,
+            },
+        )
+    }
+
+    /// Capture source with explicit typography and authoring-dialect choices.
+    ///
+    /// # Errors
+    /// Same source admission as [`Self::new`].
+    pub fn new_with_options(chapters: &[BookInput], options: BookParseOptions) -> Result<Self> {
+        let renderer = BookRenderer::new_with_options(chapters, options)?;
         Ok(Self {
             renderer,
             chapters: capture(chapters)?,
             resources: Vec::new(),
             expanded: None,
-            parse_profile: profile,
+            parse_profile: options.profile,
             revision: 0,
         })
     }
@@ -137,16 +151,35 @@ impl BookWorkspace {
         resources: &[BookInput],
         profile: Option<crate::Profile>,
     ) -> Result<Self> {
+        Self::from_sources_with_options(
+            chapters,
+            resources,
+            BookParseOptions {
+                profile,
+                smart_punctuation: false,
+            },
+        )
+    }
+
+    /// Expand and retain a source collection with source-aware typography.
+    ///
+    /// # Errors
+    /// Same atomic source/expansion admission as [`Self::from_sources`].
+    pub fn from_sources_with_options(
+        chapters: &[BookInput],
+        resources: &[BookInput],
+        options: BookParseOptions,
+    ) -> Result<Self> {
         let (expanded, source_length, maps) =
-            BookRenderer::prepare_workspace_sources(chapters, resources, profile)?;
+            BookRenderer::prepare_workspace_sources(chapters, resources, options.profile)?;
         let renderer =
-            BookRenderer::from_workspace_sources(&expanded, source_length, profile, &maps)?;
+            BookRenderer::from_workspace_sources(&expanded, source_length, options, &maps)?;
         Ok(Self {
             renderer,
             chapters: capture(chapters)?,
             resources: capture(resources)?,
             expanded: Some(expanded),
-            parse_profile: profile,
+            parse_profile: options.profile,
             revision: 0,
         })
     }
@@ -179,9 +212,37 @@ impl BookWorkspace {
     /// Include, source-budget or diagnostic-budget failures preserve the entire
     /// previous usable renderer, profile and source capture.
     pub fn set_authoring_profile(&mut self, profile: Option<crate::Profile>) -> Result<()> {
+        self.set_parse_options(BookParseOptions {
+            profile,
+            ..self.renderer.parse_options()
+        })
+    }
+
+    /// Atomically reparse retained source to enable or disable smart punctuation.
+    /// Escapes, character references, titles and cross-chapter targets are
+    /// recovered from source; rendering never applies a lossy AST-only shortcut.
+    /// Source revisions and host resources remain unchanged.
+    ///
+    /// # Errors
+    /// Same atomic source/expansion admission as [`Self::set_authoring_profile`].
+    pub fn set_smart_punctuation(&mut self, enabled: bool) -> Result<()> {
+        self.set_parse_options(BookParseOptions {
+            smart_punctuation: enabled,
+            ..self.renderer.parse_options()
+        })
+    }
+
+    /// Change source parsing choices together in one atomic rebuild.
+    ///
+    /// # Errors
+    /// Same atomic source/expansion admission as [`Self::set_authoring_profile`].
+    pub fn set_parse_options(&mut self, options: BookParseOptions) -> Result<()> {
+        let profile = options.profile;
         let commonmark = |value| value == Some(crate::Profile::CommonMarkGfm);
-        if commonmark(profile) == commonmark(self.parse_profile) {
-            self.renderer.options_mut().profile = profile;
+        if commonmark(profile) == commonmark(self.parse_profile)
+            && options.smart_punctuation == self.renderer.parse_options().smart_punctuation
+        {
+            self.renderer.set_equivalent_parse_options(options);
             self.parse_profile = profile;
             return Ok(());
         }
@@ -189,18 +250,18 @@ impl BookWorkspace {
             let (expanded, source_length, maps) =
                 BookRenderer::prepare_workspace_sources(&self.chapters, &self.resources, profile)?;
             let renderer =
-                BookRenderer::from_workspace_sources(&expanded, source_length, profile, &maps)?;
+                BookRenderer::from_workspace_sources(&expanded, source_length, options, &maps)?;
             (Some(expanded), renderer)
         } else {
             (
                 None,
-                BookRenderer::new_with_profile(&self.chapters, profile)?,
+                BookRenderer::new_with_options(&self.chapters, options)?,
             )
         };
         // All fallible work is finished. Preserve host resources by moving the
         // complete options object, then publish the newly parsed dialect.
         std::mem::swap(self.renderer.options_mut(), renderer.options_mut());
-        renderer.options_mut().profile = profile;
+        renderer.set_equivalent_parse_options(options);
         self.renderer = renderer;
         self.expanded = expanded;
         self.parse_profile = profile;
@@ -228,6 +289,10 @@ impl BookWorkspace {
     /// available allowance changes; the receipt counts that parser invocation.
     /// Changed ASTs and their full-book link bindings publish together; other
     /// AST allocations and all render options/assets are retained.
+    /// With smart punctuation enabled, an actual source edit reparses the
+    /// complete bounded book so every cross-chapter fragment retains its
+    /// authored target through heading-ID changes. Exact source no-ops still
+    /// reuse the entire capture; receipts report every actual reparse.
     ///
     /// # Errors
     /// Rejects empty/oversized batches, unknown or duplicate paths, source or
@@ -341,6 +406,34 @@ impl BookWorkspace {
             (None, None)
         };
         let next = expanded.as_deref().unwrap_or(&chapters);
+        if self.renderer.parse_options().smart_punctuation {
+            // Reparse the complete bounded book from authored destinations.
+            // A changed heading may take another chapter's old target spelling;
+            // a retained canonical URL alone cannot preserve that ownership.
+            let mut renderer = match maps {
+                Some(ref maps) => BookRenderer::from_workspace_sources(
+                    next,
+                    source_length,
+                    self.renderer.parse_options(),
+                    maps,
+                )?,
+                None => BookRenderer::new_with_options(next, self.renderer.parse_options())?,
+            };
+            let report = BookSourceUpdate {
+                revision,
+                source_length,
+                chapter_count: chapters.len(),
+                changed_sources: changes.len(),
+                reparsed_chapters: (0..chapters.len()).collect(),
+            };
+            std::mem::swap(self.renderer.options_mut(), renderer.options_mut());
+            self.renderer = renderer;
+            self.chapters = chapters;
+            self.resources = resources;
+            self.expanded = expanded;
+            self.revision = revision;
+            return Ok(report);
+        }
         let previous = self.expanded.as_deref().unwrap_or(&self.chapters);
         let mut replacements = Vec::with_capacity(chapters.len());
         let mut diagnostics = Vec::with_capacity(chapters.len());

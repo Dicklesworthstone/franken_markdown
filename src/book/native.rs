@@ -102,6 +102,12 @@ pub(crate) struct BookArgs {
     /// native config, with all extensions enabled when no profile is configured.
     #[arg(long, value_name = "PROFILE", value_parser = options::parse_authoring_profile)]
     profile: Option<Profile>,
+    /// Typographic quotes, apostrophes, dashes and ellipses in every book format.
+    /// Escapes, character references, code, math and external destinations remain
+    /// literal. Chapter links retain their original targets. Use =false to
+    /// override the configured smart_punctuation setting.
+    #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    smart_punctuation: Option<bool>,
     /// Complete replacement stylesheet for HTML/EPUB.
     #[arg(long)]
     css: Option<PathBuf>,
@@ -248,6 +254,7 @@ pub(crate) fn dispatch(mut args: BookArgs, json: bool, no_config: bool) -> ExitC
             }
         };
         args.profile = args.profile.or(config.render.profile);
+        args.smart_punctuation = args.smart_punctuation.or(config.render.smart_punctuation);
         return preflight::run(&args, json);
     }
     match run(args, no_config) {
@@ -341,6 +348,11 @@ fn run(mut args: BookArgs, no_config: bool) -> Result<Receipt, Failure> {
     };
     // The selected grammar owns includes and link checks before publication.
     args.profile = args.profile.or(config.render.profile);
+    args.smart_punctuation = args.smart_punctuation.or(config.render.smart_punctuation);
+    let parse_options = super::BookParseOptions {
+        profile: args.profile,
+        smart_punctuation: args.smart_punctuation.unwrap_or(false),
+    };
     let mut theme = config.to_theme_with_appearance(args.appearance);
     if let Some(font) = args.font.as_deref() {
         theme = theme.with_font(
@@ -352,19 +364,20 @@ fn run(mut args: BookArgs, no_config: bool) -> Result<Receipt, Failure> {
         publishing::prepare(&args.publishing, &args.pdf_spacing, args.to, &config.render)?;
     let typography = options::prepare(&args, theme, &config.render)?;
     let (mut loaded, link_check) = if args.deny_broken_links {
-        let mut loaded = inputs::load_sources(&args.input, args.max_input_bytes, args.profile)
-            .map_err(|e| error(66, "book_error", e))?;
-        let report = preflight::require_clean(&loaded.book, args.profile)?;
+        let mut loaded =
+            inputs::load_sources_with_options(&args.input, args.max_input_bytes, parse_options)
+                .map_err(|e| error(66, "book_error", e))?;
+        let report = preflight::require_clean(&loaded.book, parse_options)?;
         inputs::load_images(&mut loaded, args.max_pdf_image_bytes)
             .map_err(|e| error(66, "book_error", e))?;
         (loaded, format!(",\"link_check\":{report}"))
     } else {
         (
-            inputs::load(
+            inputs::load_with_options(
                 &args.input,
                 args.max_input_bytes,
                 args.max_pdf_image_bytes,
-                args.profile,
+                parse_options,
             )
             .map_err(|e| error(66, "book_error", e))?,
             String::new(),

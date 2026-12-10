@@ -54,13 +54,39 @@ pub(crate) fn is_smart_mark(ch: char) -> bool {
 /// Consume those private markers before looking up anchors or exposing the AST.
 /// Each recorded index addresses the flattened character stream of one inline run.
 pub(crate) fn finish_source_punctuation(doc: &mut Document, may_have_markers: bool) {
-    if !may_have_markers {
-        smarten_punctuation(doc);
-        return;
-    }
+    let protected = remove_source_markers(doc.blocks.iter_mut(), may_have_markers);
+    transform(doc, &protected);
+}
+
+/// Consume private text markers without moving or editing destination strings:
+/// parser-owned navigation keys must remain valid until the book captures them.
+pub(crate) fn prepare_spanned_source_punctuation(
+    doc: &mut crate::SpannedDocument,
+    may_have_markers: bool,
+) -> BTreeMap<usize, Vec<usize>> {
+    remove_source_markers(
+        doc.blocks.iter_mut().map(|block| &mut block.node),
+        may_have_markers,
+    )
+}
+
+pub(crate) fn finish_prepared_source_punctuation(
+    doc: &mut Document,
+    protected: &BTreeMap<usize, Vec<usize>>,
+) {
+    transform(doc, protected);
+}
+
+fn remove_source_markers<'a>(
+    blocks: impl Iterator<Item = &'a mut Block>,
+    may_have_markers: bool,
+) -> BTreeMap<usize, Vec<usize>> {
     let mut protected = BTreeMap::new();
+    if !may_have_markers {
+        return protected;
+    }
     let mut run = 0;
-    visit_runs(&mut doc.blocks, &mut |inlines| {
+    let mut remove = |inlines: &mut [Inline]| {
         let mut pieces = Vec::new();
         collect(inlines, &mut pieces);
         let mut index = 0;
@@ -86,8 +112,11 @@ pub(crate) fn finish_source_punctuation(doc: &mut Document, may_have_markers: bo
             }
         }
         run += 1;
-    });
-    transform(doc, &protected);
+    };
+    for block in blocks {
+        visit_runs(std::slice::from_mut(block), &mut remove);
+    }
+    protected
 }
 
 fn transform(doc: &mut Document, protected: &BTreeMap<usize, Vec<usize>>) {
@@ -140,63 +169,96 @@ fn headings_need_work(blocks: &[Block]) -> bool {
 /// visible text or zipping publication order would lose that ownership.
 fn preserve_local_navigation(doc: &mut Document, original: crate::html::HeadingIdentifiers) {
     let current = crate::html::heading_identifiers(doc);
-    let mut targets: BTreeMap<&str, &str> = original
-        .headings
-        .iter()
-        .zip(&current.headings)
-        .filter_map(|(old, new)| Some((old.as_deref()?, new.as_deref()?)))
-        .collect();
-    let current_notes: BTreeMap<_, _> = current
-        .footnotes
-        .iter()
-        .map(|note| (note.source_id.as_str(), note))
-        .collect();
-    for old in &original.footnotes {
-        if let Some(new) = current_notes.get(old.source_id.as_str()) {
-            targets.insert(&old.body, &new.body);
-            targets.insert(&old.reference, &new.reference);
+    let remap = NavigationRemap::new(original, current);
+    crate::safe_html::visit_destinations(&mut doc.blocks, &mut |destination, kind| {
+        if kind == crate::safe_html::UrlKind::Link
+            && destination
+                .trim_matches(|ch: char| ch.is_ascii_whitespace() || ch.is_control())
+                .starts_with(['#', '?'])
+            && let Some(rebound) = remap.destination(destination)
+        {
+            *destination = rebound;
+        }
+    });
+}
+
+/// Source-owned target identity, shared by local and cross-chapter navigation.
+pub(crate) struct NavigationRemap {
+    original_aliases: crate::anchors::HeadingAliases,
+    current_aliases: crate::anchors::HeadingAliases,
+    targets: BTreeMap<String, String>,
+    current_exact: BTreeSet<String>,
+}
+
+impl NavigationRemap {
+    pub(crate) fn new(
+        original: crate::html::HeadingIdentifiers,
+        current: crate::html::HeadingIdentifiers,
+    ) -> Self {
+        let mut targets: BTreeMap<String, String> = original
+            .headings
+            .iter()
+            .zip(&current.headings)
+            .filter_map(|(old, new)| Some((old.as_ref()?.clone(), new.as_ref()?.clone())))
+            .collect();
+        let current_notes: BTreeMap<_, _> = current
+            .footnotes
+            .iter()
+            .map(|note| (note.source_id.as_str(), note))
+            .collect();
+        for old in &original.footnotes {
+            if let Some(new) = current_notes.get(old.source_id.as_str()) {
+                targets.insert(old.body.clone(), new.body.clone());
+                targets.insert(old.reference.clone(), new.reference.clone());
+            }
+        }
+        let current_exact: BTreeSet<_> = current
+            .headings
+            .iter()
+            .flatten()
+            .chain(&current.other_anchors)
+            .cloned()
+            .collect();
+        Self {
+            original_aliases: original.aliases,
+            current_aliases: current.aliases,
+            targets,
+            current_exact,
         }
     }
-    let current_exact: BTreeSet<_> = current
-        .headings
-        .iter()
-        .flatten()
-        .chain(&current.other_anchors)
-        .map(String::as_str)
-        .collect();
 
-    crate::safe_html::visit_destinations(&mut doc.blocks, &mut |destination, kind| {
-        if kind != crate::safe_html::UrlKind::Link || !destination.starts_with(['#', '?']) {
-            return;
-        }
-        let Some((prefix, fragment)) = destination.split_once('#') else {
-            return;
-        };
-        let Some(decoded) = crate::anchors::decode_fragment(fragment) else {
-            return;
-        };
-        let target = targets.get(decoded.as_str()).copied().or_else(|| {
-            original
-                .aliases
-                .resolve_alias(&decoded)
-                .and_then(|id| targets.get(id).copied())
-        });
-        let Some(target) = target else {
-            return;
-        };
-        let still_resolves = current_exact
+    /// Return a replacement only when the authored fragment would lose its
+    /// original target. Queries and still-valid encoded spellings are retained.
+    pub(crate) fn destination(&self, destination: &str) -> Option<String> {
+        // Safe HTML URLs may carry surrounding whitespace or controls. Match
+        // the renderer's URL interpretation without rewriting a valid literal.
+        let destination =
+            destination.trim_matches(|ch: char| ch.is_ascii_whitespace() || ch.is_control());
+        let (prefix, fragment) = destination.split_once('#')?;
+        let decoded = crate::anchors::decode_fragment(fragment)?;
+        let target = self
+            .targets
             .get(decoded.as_str())
-            .copied()
-            .or_else(|| current.aliases.resolve_alias(&decoded));
+            .map(String::as_str)
+            .or_else(|| {
+                self.original_aliases
+                    .resolve_alias(&decoded)
+                    .and_then(|id| self.targets.get(id).map(String::as_str))
+            })?;
+        let still_resolves = self
+            .current_exact
+            .get(decoded.as_str())
+            .map(String::as_str)
+            .or_else(|| self.current_aliases.resolve_alias(&decoded));
         if still_resolves == Some(target) {
             // Preserve the author's query and encoded spelling whenever it
             // still reaches the original source-owned target.
-            return;
+            return None;
         }
         let mut rebound = format!("{prefix}#");
         push_fragment_identifier(target, &mut rebound);
-        *destination = rebound;
-    });
+        Some(rebound)
+    }
 }
 
 /// A generated identifier is literal text, not an already escaped URL. A

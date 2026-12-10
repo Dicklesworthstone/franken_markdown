@@ -14,8 +14,8 @@ use std::rc::Rc;
 use super::manifest::{self, Manifest};
 use crate::book::source_locations::{SourceMap, SourceMapBudget};
 use crate::book::{
-    Book, BookInput, BookSourceDiagnostics, build_book_with_diagnostics_and_profile,
-    resolve_book_destination,
+    Book, BookInput, BookParseOptions, BookSourceDiagnostics,
+    build_book_with_diagnostics_and_options, resolve_book_destination,
 };
 use crate::{Block, Inline, PdfImageAsset};
 
@@ -61,24 +61,43 @@ impl SourceSnapshot {
     }
 }
 
+#[cfg(test)]
 pub(super) fn load(
     input: &Path,
     max_input_bytes: u64,
     max_image_bytes: u64,
     profile: Option<crate::Profile>,
 ) -> Result<LoadedBook, String> {
-    let mut loaded = load_sources(input, max_input_bytes, profile)?;
+    load_with_options(
+        input,
+        max_input_bytes,
+        max_image_bytes,
+        BookParseOptions {
+            profile,
+            ..BookParseOptions::default()
+        },
+    )
+}
+
+pub(super) fn load_with_options(
+    input: &Path,
+    max_input_bytes: u64,
+    max_image_bytes: u64,
+    options: BookParseOptions,
+) -> Result<LoadedBook, String> {
+    let mut loaded = load_sources_with_options(input, max_input_bytes, options)?;
     load_images(&mut loaded, max_image_bytes)?;
     Ok(loaded)
 }
 
 /// Discovery, role selection and expansion only. The check command never
 /// calls the image phase or inspects presentation configuration.
-pub(super) fn load_sources(
+pub(super) fn load_sources_with_options(
     input: &Path,
     max_input_bytes: u64,
-    profile: Option<crate::Profile>,
+    options: BookParseOptions,
 ) -> Result<LoadedBook, String> {
+    let profile = options.profile;
     let root = input
         .canonicalize()
         .map_err(|error| format!("opening {}: {error}", input.display()))?;
@@ -193,7 +212,7 @@ pub(super) fn load_sources(
             source: Rc::unwrap_or_clone(source),
         })
         .collect();
-    let (book, source_diagnostics) = build_book_with_diagnostics_and_profile(&inputs, profile)
+    let (book, source_diagnostics) = build_book_with_diagnostics_and_options(&inputs, options)
         .map_err(|error| error.to_string())?;
     let source_diagnostics = source_diagnostics
         .with_source_maps(&maps)

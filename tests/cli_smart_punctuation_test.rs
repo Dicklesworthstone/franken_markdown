@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const SOURCE: &str = "He said \"it's done\"---twice... pages 3--5, a\\-\\-b, and `\"--raw\"` stays.";
+const SOURCE: &str =
+    "He said \"it's done\"---twice... pages 3--5, a\\-\\-b, and `\"--raw\"` stays.";
 
 fn fmd(args: &[&str], config: Option<&PathBuf>) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fmd"));

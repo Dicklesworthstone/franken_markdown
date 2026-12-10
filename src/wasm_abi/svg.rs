@@ -190,6 +190,58 @@ pub fn render_svg_configured_appearance(
     toc_depth: Option<u32>,
     appearance: Option<String>,
 ) -> Result<FmdRenderResult, JsValue> {
+    render_svg_configured_source(
+        markdown,
+        font,
+        dark_mode,
+        font_scale,
+        max_width_pt,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        authoring_profile,
+        toc,
+        toc_depth,
+        appearance,
+        false,
+    )
+}
+
+/// Render with source-aware smart punctuation and all existing publication options.
+/// Earlier exports delegate with punctuation disabled, preserving their ABI.
+/// Escaped punctuation, character references, code and destinations stay literal.
+///
+/// # Errors
+/// Retains the option, resource and rendering errors of the appearance binding.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderSvgConfiguredSource)]
+pub fn render_svg_configured_source(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    font_scale: Option<f64>,
+    max_width_pt: Option<f64>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    authoring_profile: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    appearance: Option<String>,
+    smart_punctuation: bool,
+) -> Result<FmdRenderResult, JsValue> {
     let appearance = super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile =
         super::parse_authoring_profile(authoring_profile.as_deref()).map_err(JsValue::from_str)?;
@@ -212,6 +264,7 @@ pub fn render_svg_configured_appearance(
     let mut options = options_with_font_and_dark_mode(font, dark_mode)?;
     super::apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
+    options.smart_punctuation = smart_punctuation;
     options.toc = toc;
     options.toc_depth = super::heading_depth(toc_depth)?;
     options.font_scale = positive_f32(font_scale, "fontScale")?;
@@ -338,9 +391,9 @@ pub(super) fn render_with_options(
         toc: options.toc,
         toc_depth: options.toc_depth,
     };
-    let parsed = crate::parse_markdown_spanned_with_profile(markdown, options.profile);
+    let (document, parse_diagnostics) = options.parse_source(markdown);
     let mut diagnostics = String::from("[");
-    for diagnostic in &parsed.diagnostics {
+    for diagnostic in &parse_diagnostics {
         let severity = match diagnostic.severity {
             crate::DiagnosticSeverity::Warning => "warning",
             crate::DiagnosticSeverity::Error => "error",
@@ -354,7 +407,6 @@ pub(super) fn render_with_options(
             &diagnostic.message,
         );
     }
-    let document = parsed.into_document();
     let document = crate::apply_profile(&document, options.profile);
     let (bytes, report, warnings) = crate::svg::render_svg_with_resources(
         &document,

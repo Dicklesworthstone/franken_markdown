@@ -27,13 +27,14 @@ pub use pdf_page::{
     render_book_pdf_configured_page, render_book_pdf_configured_profiled,
     render_book_pdf_configured_sources, render_pdf_configured_appearance,
     render_pdf_configured_grid, render_pdf_configured_page, render_pdf_configured_profiled,
-    verify_pdf_configured, verify_pdf_configured_appearance,
+    render_pdf_configured_source, verify_pdf_configured, verify_pdf_configured_appearance,
 };
 
 mod epub;
 pub use epub::{
     render_epub_configured_advanced, render_epub_configured_appearance,
     render_epub_configured_metadata, render_epub_configured_profiled,
+    render_epub_configured_source,
 };
 
 #[cfg(test)]
@@ -51,6 +52,9 @@ mod interactive_appearance_tests;
 #[cfg(test)]
 mod appearance_tests;
 
+#[cfg(test)]
+mod smart_punctuation_tests;
+
 mod analysis_profiles;
 pub use analysis_profiles::{
     render_semantic_diff_html_profiled, search_index_full, search_index_profiled,
@@ -60,7 +64,7 @@ pub use analysis_profiles::{
 mod svg;
 pub use svg::{
     render_svg_configured_appearance, render_svg_configured_navigation,
-    render_svg_configured_profiled, render_svg_configured_resources,
+    render_svg_configured_profiled, render_svg_configured_resources, render_svg_configured_source,
 };
 
 mod font_collection;
@@ -1083,12 +1087,77 @@ pub fn render_html_configured_appearance(
     author: Option<String>,
     appearance: Option<String>,
 ) -> std::result::Result<FmdRenderResult, JsValue> {
+    render_html_configured_source(
+        markdown,
+        font,
+        dark_mode,
+        title,
+        custom_css,
+        allow_raw_html,
+        font_scale,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        lang,
+        toc,
+        toc_depth,
+        html_font_format,
+        font_embedding,
+        authoring_profile,
+        author,
+        appearance,
+        false,
+    )
+}
+
+/// Render with source-aware smart punctuation and all existing publication options.
+/// Earlier exports delegate with punctuation disabled, preserving their ABI.
+/// Escaped punctuation, character references, code and destinations stay literal.
+///
+/// # Errors
+/// Retains the option, resource and rendering errors of the appearance binding.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderHtmlConfiguredSource)]
+pub fn render_html_configured_source(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    custom_css: Option<String>,
+    allow_raw_html: bool,
+    font_scale: Option<f64>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    lang: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    html_font_format: Option<String>,
+    font_embedding: Option<String>,
+    authoring_profile: Option<String>,
+    author: Option<String>,
+    appearance: Option<String>,
+    smart_punctuation: bool,
+) -> std::result::Result<FmdRenderResult, JsValue> {
     let appearance = parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile =
         parse_authoring_profile(authoring_profile.as_deref()).map_err(JsValue::from_str)?;
     let mut options = options_with_font_and_dark_mode(font, dark_mode)?;
     apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
+    options.smart_punctuation = smart_punctuation;
     options.font_embedding = font_embedding
         .as_deref()
         .map(|value| {

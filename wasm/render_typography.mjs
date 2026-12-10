@@ -13,6 +13,27 @@ export function normalizeAuthoringProfile(value) {
   return value;
 }
 
+/** Source-aware punctuation is opt-in. Omitted and false preserve legacy calls. */
+export function normalizeSmartPunctuation(value) {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") invalid("smartPunctuation must be boolean");
+  return value;
+}
+
+/** A successful source-aware renderer explicitly acknowledges this policy.
+ * Older facades cannot silently drop an opt-in during worker publication. */
+export function smartPunctuationReceipt(report, expected, code = "UNSUPPORTED_WASM_PACKAGE") {
+  const field = report && typeof report === "object"
+    ? Object.getOwnPropertyDescriptor(report, "smartPunctuation") : undefined;
+  const selected = field?.value;
+  if ((field && !Object.hasOwn(field, "value"))
+      || (selected !== undefined && selected !== true)
+      || selected !== (expected === true ? true : undefined)
+      || (!field && report && "smartPunctuation" in Object(report)))
+    throw Object.assign(new Error("Document output did not acknowledge source-aware smart punctuation; rebuild matching renderer and worker packages"), { code });
+  return selected === true ? { smartPunctuation: true } : {};
+}
+
 /** Shared built-in palette selection. Explicit auto remains a request, so an
  * older package cannot silently treat an unsupported preset as omission. */
 export function normalizeAppearance(value) {

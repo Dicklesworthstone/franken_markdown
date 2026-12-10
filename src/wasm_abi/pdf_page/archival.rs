@@ -258,6 +258,104 @@ pub fn render_pdf_configured_appearance(
     authoring_profile: Option<String>,
     appearance: Option<String>,
 ) -> std::result::Result<FmdRenderResult, JsValue> {
+    render_pdf_configured_source(
+        markdown,
+        font,
+        dark_mode,
+        title,
+        author,
+        metadata_epoch_seconds,
+        allow_raw_html,
+        code_line_numbers,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        base_font_size,
+        heading_scale,
+        table_font_size,
+        page_numbers,
+        font_scale,
+        lang,
+        toc,
+        toc_depth,
+        fit_to_pages,
+        microtype_protrusion,
+        page_geometry,
+        running_slots,
+        header_rule,
+        footer_rule,
+        skip_first_page,
+        running_image_destinations,
+        running_image_positions,
+        running_image_heights,
+        typography,
+        profile,
+        strict,
+        baseline_grid_pt,
+        authoring_profile,
+        appearance,
+        false,
+    )
+}
+
+/// Render with source-aware smart punctuation and all existing publication options.
+/// Earlier exports delegate with punctuation disabled, preserving their ABI.
+/// Escaped punctuation, character references, code and destinations stay literal.
+///
+/// # Errors
+/// Retains the option, resource and rendering errors of the appearance binding.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderPdfConfiguredSource)]
+pub fn render_pdf_configured_source(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    author: Option<String>,
+    metadata_epoch_seconds: Option<f64>,
+    allow_raw_html: bool,
+    code_line_numbers: bool,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    base_font_size: Option<f64>,
+    heading_scale: Option<f64>,
+    table_font_size: Option<f64>,
+    page_numbers: bool,
+    font_scale: Option<f64>,
+    lang: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    fit_to_pages: Option<u32>,
+    microtype_protrusion: bool,
+    page_geometry: Vec<f64>,
+    running_slots: Vec<String>,
+    header_rule: bool,
+    footer_rule: bool,
+    skip_first_page: bool,
+    running_image_destinations: Vec<String>,
+    running_image_positions: Vec<u32>,
+    running_image_heights: Vec<u32>,
+    typography: Option<String>,
+    profile: &str,
+    strict: bool,
+    baseline_grid_pt: Option<f64>,
+    authoring_profile: Option<String>,
+    appearance: Option<String>,
+    smart_punctuation: bool,
+) -> std::result::Result<FmdRenderResult, JsValue> {
     let appearance =
         super::super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let authoring_profile = super::super::parse_authoring_profile(authoring_profile.as_deref())
@@ -322,6 +420,7 @@ pub fn render_pdf_configured_appearance(
     .with_running(running);
     super::super::apply_appearance(&mut options, appearance);
     options.profile = authoring_profile;
+    options.smart_punctuation = smart_punctuation;
     options.theme.page.baseline_grid = grid;
     options
         .apply_typography_tokens(typography.as_deref())
@@ -409,9 +508,8 @@ fn render_archival(
     if settings == PdfASettings::OFF {
         return wasm::render_pdf(source, options);
     }
-    let parsed = crate::parse_markdown_spanned_with_profile(source, options.profile);
-    let mut diagnostics: Vec<WasmDiagnostic> = parsed
-        .diagnostics
+    let (doc, parse_diagnostics) = options.parse_source(source);
+    let mut diagnostics: Vec<WasmDiagnostic> = parse_diagnostics
         .iter()
         .map(|item| WasmDiagnostic {
             code: Some(item.code),
@@ -424,7 +522,6 @@ fn render_archival(
             message: item.message.clone(),
         })
         .collect();
-    let doc = parsed.into_document();
     let pdf_options = options.pdf_options();
     let rendered = crate::render_pdf_document_with_diagnostics(
         &doc,

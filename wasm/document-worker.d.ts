@@ -1,7 +1,7 @@
 import type { FmdAppearance, FmdDiagnostic, FmdRenderOptions, FmdPdfRenderOptions, FmdPdfVerifyOptions, FmdPdfVerificationReport, FmdInteractiveRenderOptions, FmdDiffOptions, FmdSemanticDiff, FmdAuthoringProfile, FmdSearchOptions, FmdSearchIndex } from "./franken_markdown.js";
 
 export type DocumentFormat = "html" | "pdf" | "svg" | "epub" | "interactive-html";
-type Shared = Pick<FmdRenderOptions, "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize">;
+type Shared = Pick<FmdRenderOptions, "smartPunctuation" | "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize">;
 export interface DocumentOptions {
   html: Shared & Pick<FmdRenderOptions, "title" | "author" | "customCss" | "allowRawHtml" | "lang" | "toc" | "tocDepth" | "pdfImages" | "fontAssets" | "htmlFontFormat" | "fontEmbedding">;
   pdf: Shared & Pick<FmdPdfRenderOptions, "title" | "author" | "metadataEpochSeconds" | "allowRawHtml" | "codeLineNumbers" | "pageNumbers" | "baseFontSize" | "headingScale" | "tableFontSize" | "lang" | "toc" | "tocDepth" | "fitToPages" | "microtype" | "microtypeProtrusion" | "typography" | "optimalPagination" | "strictPagination" | "footnoteBacklinks" | "splitFootnotes" | "baselineGridPt" | "pdfImages" | "fontAssets" | "page" | "running" | "pdfA" | "pdfAStrict">;
@@ -19,6 +19,8 @@ export interface DocumentOutput<K extends DocumentFormat = DocumentFormat> {
   readonly profile?: FmdAuthoringProfile;
   /** Checked against the captured selection, including editable HTML. */
   readonly appearance?: FmdAppearance;
+  /** Source-aware punctuation receipt, checked against the captured request. */
+  readonly smartPunctuation?: K extends "interactive-html" ? never : true;
   readonly bytes: Uint8Array;
   /** Source-byte findings and optional document scope/reason codes are preserved. */
   readonly diagnostics: FmdDiagnostic[];

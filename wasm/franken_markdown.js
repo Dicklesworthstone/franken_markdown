@@ -1,6 +1,6 @@
 import { pdfPageGeometry } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { normalizeAnalysisOptions, normalizeSearchOptions, searchIndexTextBytes, SEARCH_INDEX_SOURCE_LIMIT, SEARCH_INDEX_REPORT_LIMIT, validateSearchIndex, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { normalizeSmartPunctuation, normalizeAnalysisOptions, normalizeSearchOptions, searchIndexTextBytes, SEARCH_INDEX_SOURCE_LIMIT, SEARCH_INDEX_REPORT_LIMIT, validateSearchIndex, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import * as wasmBindings from "./pkg/franken_markdown.js";
 import initWasm, {
   renderEpubConfigured,
@@ -169,17 +169,21 @@ export async function extractFontCollectionFace(bytes, faceIndex = 0) {
 }
 
 export async function renderHtml(markdown, options = {}) {
+  const smartPunctuation = normalizeSmartPunctuation(options.smartPunctuation);
   const appearance = normalizeAppearance(options.appearance);
   const profile = normalizeAuthoringProfile(options.profile);
-  const render = appearance !== undefined
+  const render = smartPunctuation
+    ? requireBrowserBinding("renderHtmlConfiguredSource", "source-aware smart punctuation")
+    : appearance !== undefined
     ? requireBrowserBinding("renderHtmlConfiguredAppearance", "HTML appearance presets")
     : profile === undefined ? renderHtmlConfiguredAdvanced
     : requireBrowserBinding("renderHtmlConfiguredProfiled", "Markdown authoring profiles");
+  if (smartPunctuation) requireBindingArguments(render, 25, "Source-aware smart punctuation");
   if (appearance !== undefined) requireBindingArguments(render, 24, "HTML appearance presets");
   if (profile !== undefined) requireBindingArguments(render, 22, "Markdown authoring profiles");
   const author = htmlAuthorOption(options.author);
   const metadataBinding = () => {
-    if (appearance !== undefined) return render;
+    if (smartPunctuation || appearance !== undefined) return render;
     const binding = requireBrowserBinding("renderHtmlConfiguredMetadata", "HTML author metadata");
     requireBindingArguments(binding, 23, "HTML author metadata");
     return binding;
@@ -244,12 +248,13 @@ export async function renderHtml(markdown, options = {}) {
   await init();
   applySourceMetadata(args, { title: 3, author: 22, lang: 16, toc: 17, tocDepth: 18 }, toc === undefined);
   args[22] = htmlAuthorOption(args[22]);
-  if (appearance !== undefined) {
+  if (smartPunctuation || appearance !== undefined) {
     args[19] = htmlFontFormat;
     args[20] = fontEmbedding;
     args[21] = profile;
     args[23] = appearance;
-    return normalizeResult(render(...args), profile, appearance);
+    if (smartPunctuation) args[24] = true;
+    return normalizeResult(render(...args), profile, appearance, smartPunctuation);
   }
   if (args[22] !== undefined && args[22] !== "") {
     args[19] = htmlFontFormat;
@@ -265,6 +270,7 @@ export async function renderHtml(markdown, options = {}) {
 
 export async function renderPdf(markdown, options = {}) {
   // Admit and capture geometry before initializing WASM or copying assets.
+  const smartPunctuation = normalizeSmartPunctuation(options.smartPunctuation);
   const appearance = normalizeAppearance(options.appearance);
   const profile = normalizeAuthoringProfile(options.profile);
   const archival = normalizePdfArchival(options.pdfA, options.pdfAStrict);
@@ -273,7 +279,9 @@ export async function renderPdf(markdown, options = {}) {
   validateBaselineGridFit(baselineGridPt, fitToPages);
   const geometry = pdfPageGeometry(options.page);
   const running = pdfRunningOption(options.running);
-  const render = appearance !== undefined
+  const render = smartPunctuation
+    ? requireBrowserBinding("renderPdfConfiguredSource", "source-aware smart punctuation")
+    : appearance !== undefined
     ? requireBrowserBinding("renderPdfConfiguredAppearance", "PDF appearance presets")
     : profile !== undefined
     ? requireBrowserBinding("renderPdfConfiguredProfiled", "Markdown authoring profiles")
@@ -292,6 +300,7 @@ export async function renderPdf(markdown, options = {}) {
     error.code = "UNSUPPORTED_WASM_PACKAGE";
     throw error;
   }
+  if (smartPunctuation) requireBindingArguments(render, 42, "Source-aware smart punctuation");
   if (appearance !== undefined) requireBindingArguments(render, 41, "PDF appearance presets");
   if (profile !== undefined) requireBindingArguments(render, 40, "Markdown authoring profiles");
   if (archival.pdfA) requireBindingArguments(render, baselineGridPt > 0 ? 39 : 38,
@@ -364,13 +373,14 @@ export async function renderPdf(markdown, options = {}) {
   await init();
   applySourceMetadata(args, { title: 3, author: 4, lang: 22, toc: 23, tocDepth: 24 }, toc === undefined);
   try {
-    if (profile !== undefined || appearance !== undefined) {
+    if (smartPunctuation || profile !== undefined || appearance !== undefined) {
       const result = normalizeResult(render(...args, geometry, running?.slots ?? [],
         running?.headerRule ?? false, running?.footerRule ?? false, running?.skipFirstPage ?? false,
         running?.imageDestinations ?? [], running?.imagePositions ?? new Uint32Array(),
         running?.imageHeights ?? new Uint32Array(), typography, archival.pdfA ?? "off",
         archival.pdfAStrict ?? false, baselineGridPt, profile,
-        ...(appearance === undefined ? [] : [appearance])), profile, appearance);
+        ...(smartPunctuation ? [appearance, true] : appearance === undefined ? [] : [appearance])),
+        profile, appearance, smartPunctuation);
       return archival.pdfA ? Object.freeze({ ...result, ...archival }) : result;
     }
     if (archival.pdfA) {
@@ -644,14 +654,18 @@ function runningImageOption(value, label) {
 }
 
 export async function renderSvg(markdown, options = {}) {
+  const smartPunctuation = normalizeSmartPunctuation(options?.smartPunctuation);
   const appearance = normalizeAppearance(options?.appearance);
   const profile = normalizeAuthoringProfile(options?.profile);
-  const navigation = appearance === undefined ? wasmBindings.renderSvgConfiguredNavigation
+  const navigation = smartPunctuation
+    ? requireBrowserBinding("renderSvgConfiguredSource", "source-aware smart punctuation")
+    : appearance === undefined ? wasmBindings.renderSvgConfiguredNavigation
     : requireBrowserBinding("renderSvgConfiguredAppearance", "SVG appearance presets");
   const supportsNavigation = typeof navigation === "function";
   const render = supportsNavigation ? navigation
     : profile === undefined ? wasmBindings.renderSvgConfiguredResources
     : requireBrowserBinding("renderSvgConfiguredProfiled", "Markdown authoring profiles");
+  if (smartPunctuation) requireBindingArguments(render, 19, "Source-aware smart punctuation");
   if (appearance !== undefined) requireBindingArguments(render, 18, "SVG appearance presets");
   else if (supportsNavigation) requireBindingArguments(render, 17, "SVG tables of contents");
   else if (profile !== undefined) requireBindingArguments(render, 15, "Markdown authoring profiles");
@@ -662,13 +676,14 @@ export async function renderSvg(markdown, options = {}) {
   }
   if (supportsNavigation) prepared.args.push(profile, prepared.toc, prepared.depth);
   else if (profile !== undefined) prepared.args.push(profile);
-  if (appearance !== undefined) prepared.args.push(appearance);
+  if (smartPunctuation || appearance !== undefined) prepared.args.push(appearance);
+  if (smartPunctuation) prepared.args.push(true);
   await init();
   try {
     if (supportsNavigation) {
       applySourceMetadata(prepared.args, { toc: 15, tocDepth: 16 }, prepared.inheritToc);
     }
-    if (typeof render === "function") return normalizeResult(render(...prepared.args), profile, appearance);
+    if (typeof render === "function") return normalizeResult(render(...prepared.args), profile, appearance, smartPunctuation);
     const legacy = normalizeResult(renderSvgConfigured(...prepared.args.slice(0, 5)));
     // New JavaScript cannot give an older binary complete renderer diagnostics.
     return Object.freeze({ ...legacy, diagnostics: [...legacy.diagnostics, {
@@ -784,11 +799,15 @@ function svgTextBytes(text, maximum, label) {
 }
 
 export async function renderEpub(markdown, options = {}) {
+  const smartPunctuation = normalizeSmartPunctuation(options.smartPunctuation);
   const appearance = normalizeAppearance(options.appearance);
   const profile = normalizeAuthoringProfile(options.profile);
-  const metadataBinding = appearance === undefined ? wasmBindings.renderEpubConfiguredMetadata
+  const metadataBinding = smartPunctuation
+    ? requireBrowserBinding("renderEpubConfiguredSource", "source-aware smart punctuation")
+    : appearance === undefined ? wasmBindings.renderEpubConfiguredMetadata
     : requireBrowserBinding("renderEpubConfiguredAppearance", "EPUB appearance presets");
   const hasMetadata = typeof metadataBinding === "function";
+  if (smartPunctuation) requireBindingArguments(metadataBinding, 23, "Source-aware smart punctuation");
   if (hasMetadata) requireBindingArguments(metadataBinding, appearance === undefined ? 21 : 22,
     "EPUB metadata and appearance presets");
   const render = hasMetadata ? metadataBinding
@@ -819,12 +838,13 @@ export async function renderEpub(markdown, options = {}) {
   if (hasMetadata) {
     prepared.args[18] = fontEmbedding;
     prepared.args[19] = profile;
-    if (appearance !== undefined) prepared.args[21] = appearance;
+    if (smartPunctuation || appearance !== undefined) prepared.args[21] = appearance;
+    if (smartPunctuation) prepared.args[22] = true;
   } else {
     prepared.args.length = legacyArgumentCount;
   }
   if (typeof render === "function") {
-    return normalizeResult(render(...prepared.args), profile, appearance);
+    return normalizeResult(render(...prepared.args), profile, appearance, smartPunctuation);
   }
   if (prepared.requiresAdvanced || prepared.args[7] || prepared.args[8] !== undefined) {
     const error = new Error("EPUB assets, CSS and navigation require a WASM package rebuilt from matching source");
@@ -967,7 +987,7 @@ function interactiveTextBytes(value, maximum, label) {
 
 function interactiveHtmlArguments(markdown, input) {
   const fields = ["font", "darkMode", "title", "lang", "fontScale", "typeSize", "customCss",
-    "allowRawHtml", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat", "profile", "appearance"];
+    "allowRawHtml", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat", "profile", "appearance", "smartPunctuation"];
   function data(value, keys, label) {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${label} must be a data object`);
     const prototype = Object.getPrototypeOf(value);
@@ -981,6 +1001,8 @@ function interactiveHtmlArguments(markdown, input) {
     return result;
   }
   const options = data(input, fields, "interactive HTML option");
+  if (normalizeSmartPunctuation(options.smartPunctuation))
+    throw Object.assign(new TypeError("Interactive HTML cannot retain smart punctuation after edits; use static HTML for source-aware punctuation"), { code: "INVALID_OPTIONS" });
   const profile = normalizeAuthoringProfile(Object.getOwnPropertyDescriptor(options, "profile")?.value);
   const appearance = normalizeAppearance(Object.getOwnPropertyDescriptor(options, "appearance")?.value);
   // The selected grammar must exist before source coercion or asset snapshots.
@@ -1333,6 +1355,8 @@ function bookSiteArguments(files, options, fontEmbedding, profile) {
 }
 
 export async function renderBookPdf(files, options = {}) {
+  if (normalizeSmartPunctuation(options.smartPunctuation))
+    throw Object.assign(new TypeError("Browser book PDF does not yet support source-aware smart punctuation"), { code: "INVALID_OPTIONS" });
   rejectUnsupportedAppearance(options, "Book appearance presets require renderBookPdf from the ./book entry point");
   if (typeof wasmBindings.renderBookPdfConfiguredPage !== "function"
       && typeof wasmBindings.renderBookPdfConfiguredAdvanced !== "function"
@@ -1578,7 +1602,7 @@ function rejectUnsupportedAppearance(options, message) {
     throw Object.assign(new Error(message), { code: "UNSUPPORTED_WASM_PACKAGE" });
 }
 
-function normalizeResult(result, profile, appearance) {
+function normalizeResult(result, profile, appearance, smartPunctuation) {
   let bytes;
   let diagnostics;
   let format;
@@ -1600,6 +1624,7 @@ function normalizeResult(result, profile, appearance) {
   const output = {
     ...(profile === undefined ? {} : { profile }),
     ...(appearance === undefined ? {} : { appearance }),
+    ...(smartPunctuation === true ? { smartPunctuation: true } : {}),
     format,
     mimeType,
     extension,

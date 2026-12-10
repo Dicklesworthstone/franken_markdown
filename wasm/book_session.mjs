@@ -7,7 +7,7 @@ export { parseBookSourceDiagnosticsReport } from "./book_source_diagnostics.mjs"
 // Pure adapter logic. Engine loading is injected so lifecycle and validation
 // can be tested without replacing the production renderer or its WASM binary.
 import { normalizePdfPage, pdfPageGeometry } from "./pdf_page.mjs";
-import { appearanceReceipt, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
+import { normalizeSmartPunctuation, appearanceReceipt, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
 
 import { BOOK_SEARCH_INDEX_MAX_BYTES, parseBookSearchIndex } from "./book_search_index.mjs";
 const MAX_CHAPTERS = 4096;
@@ -146,6 +146,8 @@ function bookRunning(value) {
   return Object.freeze({ header, footer, skipFirstPage });
 }
 function bookRenderOptions(options) {
+  if (normalizeSmartPunctuation(options.smartPunctuation))
+    throw updateError("INVALID_OPTIONS", "Browser book exports do not yet support source-aware smart punctuation.");
   const result = {};
   const appearance = normalizeAppearance(options.appearance);
   if (appearance !== undefined) result.appearance = appearance;

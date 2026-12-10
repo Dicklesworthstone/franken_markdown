@@ -96,6 +96,11 @@ export interface FmdRenderOptions {
    * commonmark-gfm keeps definition lists literal; gfm-plus enables them.
    * An explicit profile requires matching profiled WASM bindings. */
   profile?: FmdAuthoringProfile;
+  /** Opt-in source-aware quotes, apostrophes, dashes and ellipses for static
+   * HTML/PDF/SVG/EPUB. Escapes, character references, code and destinations stay
+   * literal. True requires matching Source bindings; false/omitted preserve
+   * legacy output. Captured before asynchronous initialization. */
+  smartPunctuation?: boolean;
   font?: FmdFont;
   darkMode?: FmdDarkMode;
   /** Built-in palette for HTML/PDF/SVG/EPUB. Explicit values, including auto,
@@ -285,6 +290,8 @@ export interface FmdInteractiveRenderOptions extends Pick<FmdRenderOptions,
   "profile" | "appearance" | "font" | "darkMode" | "title" | "lang" | "fontScale" | "typeSize" | "customCss" |
   "toc" | "tocDepth" | "pdfImages" | "fontAssets" | "htmlFontFormat"> {
   allowRawHtml?: false;
+  /** Editable HTML cannot yet retain smart punctuation after edits; true is rejected. */
+  smartPunctuation?: false;
 }
 
 export interface FmdRenderOutput {
@@ -292,6 +299,8 @@ export interface FmdRenderOutput {
   readonly profile?: FmdAuthoringProfile;
   /** Present only after a matching native renderer applied the selected palette. */
   readonly appearance?: FmdAppearance;
+  /** Present only after matching native source-aware punctuation ran. */
+  readonly smartPunctuation?: true;
   format: FmdOutputFormat;
   mimeType: string;
   extension: "html" | "pdf" | "svg" | "epub" | "zip";
@@ -320,7 +329,7 @@ export interface FmdDiffRenderOutput extends FmdRenderOutput {
  * native palette; auto is deterministic light for static SVG.
  */
 export interface FmdSvgRenderOptions extends Pick<FmdRenderOptions,
-  "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize" | "maxWidthPt" | "pdfImages" | "fontAssets" | "toc" | "tocDepth"> {}
+  "smartPunctuation" | "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize" | "maxWidthPt" | "pdfImages" | "fontAssets" | "toc" | "tocDepth"> {}
 export interface FmdSvgRenderOutput extends FmdRenderOutput {
   format: "svg";
   mimeType: "image/svg+xml";
@@ -344,7 +353,7 @@ export interface FmdBookSourceOptions {
  * renderBookPdfConfiguredSources in the matching generated WASM package.
  * Chapter-aware PDF/A and appearance selection are available from ./book.
  */
-export interface FmdBookPdfOptions extends Omit<FmdPdfRenderOptions, "pdfA" | "pdfAStrict" | "appearance">,
+export interface FmdBookPdfOptions extends Omit<FmdPdfRenderOptions, "pdfA" | "pdfAStrict" | "appearance" | "smartPunctuation">,
   FmdBookSourceOptions {}
 
 /** Canonical offline HTML-site options. PDF-only settings are rejected rather

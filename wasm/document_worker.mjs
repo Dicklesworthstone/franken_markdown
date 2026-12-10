@@ -4,7 +4,7 @@ import { FlowWorkerError, OwnedWorkerRpc, serveOwnedWorker, workerLimits } from 
 
 import { normalizePdfPage } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { analysisAuthoringProfileReceipt, appearanceReceipt, authoringProfileReceipt, normalizeSearchOptions, searchIndexReceipt, validateSearchIndex, SEARCH_INDEX_REPORT_LIMIT, normalizeAppearance, isPdfPaginationError, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { normalizeSmartPunctuation, smartPunctuationReceipt, analysisAuthoringProfileReceipt, appearanceReceipt, authoringProfileReceipt, normalizeSearchOptions, searchIndexReceipt, validateSearchIndex, SEARCH_INDEX_REPORT_LIMIT, normalizeAppearance, isPdfPaginationError, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 
 export { FlowWorkerError } from "./worker_transport.mjs";
 export { SEARCH_INDEX_REPORT_LIMIT } from "./render_typography.mjs";
@@ -18,7 +18,7 @@ const FORMATS = Object.freeze({
   epub: ["renderEpub", "application/epub+zip", "epub"],
   "interactive-html": ["renderInteractiveHtml", "text/html; charset=utf-8", "html"],
 });
-const SHARED = ["font", "darkMode", "appearance", "fontScale", "typeSize"];
+const SHARED = ["smartPunctuation", "font", "darkMode", "appearance", "fontScale", "typeSize"];
 const SETTINGS = {
   html: [...SHARED, "profile", "title", "author", "customCss", "allowRawHtml", "lang", "toc", "tocDepth", "pdfImages", "fontAssets", "htmlFontFormat", "fontEmbedding"],
   pdf: [...SHARED, "profile", "title", "author", "metadataEpochSeconds", "allowRawHtml", "codeLineNumbers", "pageNumbers", "baseFontSize", "headingScale", "tableFontSize", "lang", "toc", "tocDepth", "fitToPages", "microtype", "microtypeProtrusion", "typography", "optimalPagination", "strictPagination", "footnoteBacklinks", "splitFootnotes", "pdfImages", "fontAssets", "page", "running", "baselineGridPt", "pdfA", "pdfAStrict"],
@@ -114,6 +114,12 @@ function normalize(format, source, options, knownSourceLength) {
     fail("INVALID_OPTIONS", "unsupported document format");
   const sourceLength = knownSourceLength ?? text(source, DOCUMENT_SOURCE_LIMIT, "Markdown");
   const out = record(options, SETTINGS[format], "render option");
+  if (out.smartPunctuation !== undefined) {
+    try { out.smartPunctuation = normalizeSmartPunctuation(out.smartPunctuation); }
+    catch (error) { fail(error.code, error.message); }
+  }
+  if (format === "interactive-html" && out.smartPunctuation === true)
+    fail("INVALID_OPTIONS", "Interactive HTML cannot retain smart punctuation after edits; use static HTML for source-aware punctuation");
   if (out.profile !== undefined) {
     try { out.profile = normalizeAuthoringProfile(out.profile); }
     catch (error) { fail(error.code, error.message); }
@@ -151,7 +157,7 @@ function normalize(format, source, options, knownSourceLength) {
         baselineGridPt: normalizeBaselineGridPt }[key];
       try { out[key] = normalize(value); }
       catch (error) { fail(error.code, error.message); }
-    } else if (["allowRawHtml", "codeLineNumbers", "pageNumbers", "toc", "microtypeProtrusion", "optimalPagination", "strictPagination", "footnoteBacklinks", "splitFootnotes", "pdfAStrict"].includes(key)) {
+    } else if (["smartPunctuation", "allowRawHtml", "codeLineNumbers", "pageNumbers", "toc", "microtypeProtrusion", "optimalPagination", "strictPagination", "footnoteBacklinks", "splitFootnotes", "pdfAStrict"].includes(key)) {
       if (typeof value !== "boolean") fail("INVALID_OPTIONS", `${key} must be boolean`);
     } else if (["fontScale", "typeSize"].includes(key)) {
       if (typeof value === "string") text(value, 64, key);
@@ -288,7 +294,10 @@ function renderProfile(value, expected, code = "WORKER_PROTOCOL_ERROR") {
     ? Object.getOwnPropertyDescriptor(value, "profile")?.value : expected.profile;
   const appearance = expected === undefined
     ? Object.getOwnPropertyDescriptor(value, "appearance")?.value : expected.appearance;
-  try { return { ...authoringProfileReceipt(value, profile, code), ...appearanceReceipt(value, appearance, code) }; }
+  const smartPunctuation = expected === undefined
+    ? Object.getOwnPropertyDescriptor(value, "smartPunctuation")?.value : expected.smartPunctuation;
+  try { return { ...authoringProfileReceipt(value, profile, code), ...appearanceReceipt(value, appearance, code),
+    ...smartPunctuationReceipt(value, smartPunctuation, code) }; }
   catch (error) { fail(error.code, error.message); }
 }
 function result(value, format, max, expectedLength, expectedPolicy, profileCode) {
@@ -652,6 +661,7 @@ export function createWorkerRenderer(options = {}) {
         : format === "publish" ? { sourceLength: input.sourceLength, formats: input.targets.map(target => target.format),
           policies: input.targets.map(target => ({
             ...normalizePdfArchival(target.options.pdfA, target.options.pdfAStrict), profile: target.options.profile, appearance: target.options.appearance,
+            smartPunctuation: target.options.smartPunctuation,
           })) }
         : input.sourceLength;
       return rpc.request(format, input.charge, () => initialPayload ?? prepare(), controls).then(value => {

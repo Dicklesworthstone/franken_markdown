@@ -12,7 +12,9 @@ use crate::PageStyle;
 use crate::wasm;
 
 mod archival;
-pub use archival::{render_pdf_configured_appearance, render_pdf_configured_profiled};
+pub use archival::{
+    render_pdf_configured_appearance, render_pdf_configured_profiled, render_pdf_configured_source,
+};
 mod book_advanced;
 mod book_sources;
 mod grid;

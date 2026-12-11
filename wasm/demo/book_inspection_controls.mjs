@@ -1,6 +1,6 @@
 import { bookInspectionOptions, inspectionDownload, readBookInspection } from "../book_inspection.mjs";
 import { analysisAuthoringProfileReceipt } from "../render_typography.mjs";
-import { parseBookLinkReport, parseBookSourceDiagnosticsReport } from "../book_session.mjs";
+import { bookSmartPunctuationReceipt, parseBookLinkReport, parseBookSourceDiagnosticsReport } from "../book_session.mjs";
 import { bookSourceSelections } from "../book_source_diagnostics.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -239,7 +239,13 @@ export function createBookInspectionControls({ root, controls, collection, worke
         captured = controls.checkpoint();
       const files = project.files.filter((file) => file.role !== "include")
         .map(({ path, source }) => ({ path, source }));
-      const analysis = bookInspectionOptions(project.options);
+      // This panel inspects original source, not the typographic publication.
+      // Select only the grammar without reading publication/resource getters;
+      // retain descriptor admission for a malformed accessor-valued profile.
+      const profile = Object.getOwnPropertyDescriptor(project.options ?? {}, "profile");
+      const sourceOptions = {};
+      if (profile) Object.defineProperty(sourceOptions, "profile", profile);
+      const analysis = bookInspectionOptions(sourceOptions);
       if (!files.length)
         throw fail("EMPTY_BOOK", "Add a published chapter before running chapter inspection.");
       ticket = ++generation;
@@ -729,8 +735,10 @@ function createBookCheckControls({ root, controls, collection, worker, urls = UR
         ? "Expanding selected sources and collecting parser diagnostics in a separate worker. No images, fonts or URLs are loaded."
         : "Expanding selected sources and checking local chapter navigation in a separate worker. No images, fonts or URLs are loaded.";
       const profile = project.options?.profile;
+      const smartPunctuation = project.options?.smartPunctuation;
       const result = await worker.render(files, parser ? "diagnostics" : "links", {
         ...(profile === undefined ? {} : { profile }),
+        ...(smartPunctuation === undefined ? {} : { smartPunctuation }),
         includeSources,
       });
       if (disposed || suspended || ticket !== generation || captured !== controls.checkpoint()) {
@@ -738,6 +746,7 @@ function createBookCheckControls({ root, controls, collection, worker, urls = UR
       }
       if (result.format !== (parser ? "book-diagnostics" : "book-links"))
         throw fail(parser ? "INVALID_BOOK_SOURCE_DIAGNOSTICS" : "INVALID_LINK_REPORT", "The worker returned a different result type.");
+      bookSmartPunctuationReceipt(result, smartPunctuation);
       report = (parser ? parseBookSourceDiagnosticsReport : parseBookLinkReport)(
         result.bytes,
         files.map((file) => file.path),

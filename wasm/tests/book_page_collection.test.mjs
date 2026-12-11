@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { File } from "node:buffer";
-import { createBookCollection, normalizeBookProject, serializeBookProject,
+import { BOOK_SOURCE_PROJECT_VERSION, createBookCollection, normalizeBookProject, serializeBookProject,
   readBookProject, readPortableBookProject, discardPortableBookProject } from "../demo/book_collection.mjs";
 import { normalizePdfPage, pdfPageGeometry } from "../pdf_page.mjs";
 
@@ -98,9 +98,9 @@ test("page-bearing projects require v3 and malformed geometry rejects before rep
   }
   // PDF/A, baseline-grid and authoring-dialect schemas all retain geometry.
   // Supported schema admission must not admit unknown future versions.
-  for (const schemaVersion of [5, 6, 7, 8])
+  for (const schemaVersion of [5, 6, 7, 8, 9])
     assert.deepEqual(normalizeBookProject({ schemaVersion, files: [], options: { page: page() } }).options.page, normalizePdfPage(page()));
-  assert.throws(() => normalizeBookProject({ schemaVersion: 9, files: [] }), { code: "INVALID_PROJECT" });
+  assert.throws(() => normalizeBookProject({ schemaVersion: BOOK_SOURCE_PROJECT_VERSION + 1, files: [] }), { code: "INVALID_PROJECT" });
 });
 
 test("schema 6 preserves combined page geometry and baseline grids through source-project recovery", async () => {
@@ -123,9 +123,9 @@ test("schema 6 preserves combined page geometry and baseline grids through sourc
   assert.equal(serializeBookProject(target.project()), serialized);
   // Admitting the supported schema cannot permit older readers to discard a
   // grid, or permit malformed geometry to overwrite the current source.
-  for (const schemaVersion of [7, 8])
+  for (const schemaVersion of [7, 8, 9])
     assert.deepEqual(normalizeBookProject({ ...project, schemaVersion }).options, project.options);
-  for (const schemaVersion of [1, 2, 3, 4, 5, 9]) {
+  for (const schemaVersion of [1, 2, 3, 4, 5, BOOK_SOURCE_PROJECT_VERSION + 1]) {
     assert.throws(() => book.replaceProject({ ...project, schemaVersion }), { code: "INVALID_PROJECT" });
     assert.deepEqual(book.snapshot(), before);
     assert.equal(book.revision, revision);

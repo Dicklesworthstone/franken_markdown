@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { File } from "node:buffer";
 import {
-  createBookCollection, normalizeBookPublication, normalizeBookProject,
+  BOOK_SOURCE_PROJECT_VERSION, createBookCollection, normalizeBookPublication, normalizeBookProject,
   readBookProject, readPortableBookProject, discardPortableBookProject,
 } from "../demo/book_collection.mjs";
 import { createBookBindings, prepareBookInput } from "../book_session.mjs";
@@ -72,7 +72,7 @@ test("grid-bearing projects require version 6 even when a concealed grid spells 
   const project = normalizeBookProject({ schemaVersion: 6, files: [],
     options: { baselineGridPt: 14, pdfA: "2b", pdfAStrict: true } });
   assert.equal(project.options.baselineGridPt, 14); assert.equal(project.options.pdfAStrict, true);
-  assert.throws(() => normalizeBookProject({ ...project, schemaVersion: 9 }), { code: "INVALID_PROJECT" });
+  assert.throws(() => normalizeBookProject({ ...project, schemaVersion: BOOK_SOURCE_PROJECT_VERSION + 1 }), { code: "INVALID_PROJECT" });
 });
 
 test("source-only and portable project round trips preserve grids and explicit resource authority", async t => {

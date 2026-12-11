@@ -15,7 +15,7 @@ export const BOOK_WORKBENCH_LIMITS = Object.freeze({
   projectBytes: 64 * MIB,
 });
 const L = BOOK_WORKBENCH_LIMITS;
-export const BOOK_SOURCE_PROJECT_VERSION = 8;
+export const BOOK_SOURCE_PROJECT_VERSION = 9;
 const newlineView = (source) => source.replace(/\r\n?/g, "\n");
 export function bookPath(value) {
   if (
@@ -116,7 +116,7 @@ function sourceTree(value) {
 // Canonical, data-only fields already supported by the native book facade.
 // Deliberately excludes assets, include policy, CSS and metadata/page controls.
 export const BOOK_PUBLICATION_FIELDS = Object.freeze([
-  "profile", "appearance",
+  "profile", "smartPunctuation", "appearance",
   "typography", "baseFontSize", "headingScale", "tableFontSize", "tocDepth",
   "fitToPages", "baselineGridPt", "codeLineNumbers", "metadataEpochSeconds", "running", "htmlFontFormat", "fontEmbedding",
   "pdfA", "pdfAStrict",
@@ -202,6 +202,12 @@ export function normalizeBookProject(project) {
   ) {
     throw bookError("INVALID_PROJECT", "Source roles require project schema version 2.");
   }
+  // Smart typography changes published heading identity. Only an enabled
+  // policy needs the new schema; false/undefined canonicalize to omission.
+  // Inspect its descriptor so admission never invokes an option accessor.
+  if (project.schemaVersion < 9 && project.options &&
+      Object.getOwnPropertyDescriptor(project.options, "smartPunctuation")?.value === true)
+    throw bookError("INVALID_PROJECT", "Smart punctuation requires source-project schema version 9.");
   // The palette is publication intent, including an explicit automatic choice.
   // Older workbenches must not reopen it as their implicit native default.
   if (project.schemaVersion < 8 && project.options &&
@@ -223,7 +229,7 @@ export function normalizeBookProject(project) {
       ["pdfA", "pdfAStrict"].some(key => Object.hasOwn(project.options, key)))
     throw bookError("INVALID_PROJECT", "PDF/A emission settings require source-project schema version 5.");
   if (project.schemaVersion < 4 && project.options &&
-      BOOK_PUBLICATION_FIELDS.some(key => Object.hasOwn(project.options, key)))
+      BOOK_PUBLICATION_FIELDS.some(key => key !== "smartPunctuation" && Object.hasOwn(project.options, key)))
     throw bookError("INVALID_PROJECT", "Publishing profiles require source-project schema version 4.");
   const options = settings(project.options);
   if (project.schemaVersion < 3 && options.page !== undefined)
@@ -396,7 +402,8 @@ export function createBookCollection() {
       ...(role === "include" ? { role } : {}),
     }));
   const project = () => ({
-    schemaVersion: options.appearance !== undefined ? BOOK_SOURCE_PROJECT_VERSION
+    schemaVersion: options.smartPunctuation === true ? BOOK_SOURCE_PROJECT_VERSION
+      : options.appearance !== undefined ? 8
       : options.profile !== undefined ? 7
       : options.baselineGridPt !== undefined ? 6 : options.pdfA === "2b" ? 5
       : BOOK_PUBLICATION_FIELDS.some(key => options[key] !== undefined) ? 4

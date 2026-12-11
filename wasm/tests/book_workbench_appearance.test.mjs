@@ -81,7 +81,7 @@ test("appearance uses the shared canonical validator and rejects invalid transac
 
 test("only explicit appearances require version 8 and removal restores every older minimum", t => {
   const book = createBookCollection(); t.after(() => book.dispose());
-  assert.equal(BOOK_SOURCE_PROJECT_VERSION, 8);
+  assert.equal(BOOK_SOURCE_PROJECT_VERSION, 9);
   for (const value of [{}, { appearance: undefined }]) {
     book.setPublication(value, book.revision);
     assert.equal(book.revision, 0); assert.equal(book.project().schemaVersion, 1);
@@ -110,7 +110,7 @@ test("older schemas refuse appearance intent before portable resource decoding",
       assert.throws(() => normalizeBookProject({ schemaVersion, files: [], options: { appearance } }),
         { code: "INVALID_PROJECT", message: /schema version 8/ });
   }
-  assert.throws(() => normalizeBookProject({ schemaVersion: 9, files: [] }), { code: "INVALID_PROJECT" });
+  assert.throws(() => normalizeBookProject({ schemaVersion: BOOK_SOURCE_PROJECT_VERSION + 1, files: [] }), { code: "INVALID_PROJECT" });
   const book = collection(t); book.setPublication({ appearance: "charcoal" }, book.revision);
   const output = await book.portableDownload(), raw = JSON.parse(await output.blob.text());
   raw.project.schemaVersion = 7; raw.images[0].data = "not base64";

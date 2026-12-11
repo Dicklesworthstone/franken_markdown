@@ -117,6 +117,20 @@ test("collection exposes only immutable image keys to source rename", t => {
   assert.deepEqual(f.collection.imageDestinations, ["plot.svg", "other.svg"]);
 });
 
+test("source rename preserves smart publication policy while rewriting only original source", async t => {
+  const f = fixture(t);
+  f.collection.setPublication({ profile: "commonmark-gfm", smartPunctuation: true }, f.collection.revision);
+  const before = f.collection.snapshot();
+  await f.manager.prepare();
+  assert.equal(f.calls[0][3].profile, "commonmark-gfm");
+  assert.equal(Object.hasOwn(f.calls[0][3], "smartPunctuation"), false);
+  f.manager.apply();
+  assert.equal(f.collection.options.smartPunctuation, true);
+  assert.equal(f.collection.project().schemaVersion, 9);
+  assert.deepEqual(f.collection.snapshot().options.images, before.options.images);
+  assert.deepEqual(f.collection.snapshot().options.fontAssets, before.options.fontAssets);
+});
+
 test("adding or revoking image keys invalidates pending and prepared source renames", async t => {
   const gate = deferred(), f = fixture(t, () => gate.promise), pending = f.manager.prepare();
   f.collection.append({ chapters: [], images: [{ destination: "guide/plot.svg", bytes: Uint8Array.of(5) }] });

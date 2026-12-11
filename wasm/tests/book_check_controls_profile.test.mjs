@@ -13,7 +13,7 @@ class Element extends EventTarget {
   append(...children) { this.children.push(...children); }
 }
 
-function setup(parser, initialProfile) {
+function setup(parser, initialProfile, initialPunctuation) {
   const prefix = parser ? "parser-" : "links-", elements = {};
   for (const id of ["run", "cancel", "summary", "status", "findings", "count", "previous", "next", "save", "download"])
     elements[prefix + id] = new Element();
@@ -25,9 +25,10 @@ function setup(parser, initialProfile) {
     { path: "one.md", source: "# One\n", role: "chapter" },
     { path: "part.md", source: "# Part\r\n", role: "include" },
   ];
-  let profile = initialProfile, revision = 0, reads = 0, cancelled = 0;
+  let profile = initialProfile, smartPunctuation = initialPunctuation, revision = 0, reads = 0, punctuationReads = 0, cancelled = 0;
   const listeners = new Set(), jobs = [];
-  const options = { get profile() { reads++; return profile; } };
+  const options = { get profile() { reads++; return profile; },
+    get smartPunctuation() { punctuationReads++; return smartPunctuation; } };
   for (const key of ["images", "fontAssets", "customCss", "typography", "title", "page"])
     Object.defineProperty(options, key, { get() { throw new Error("Unexpected resource access: " + key); } });
   const controls = {
@@ -56,12 +57,17 @@ function setup(parser, initialProfile) {
   return {
     view, jobs, elements,
     get reads() { return reads; },
+    get punctuationReads() { return punctuationReads; },
     get cancelled() { return cancelled; },
     changeProfile(value) {
       profile = value; revision++;
       for (const listener of listeners) listener();
     },
-    complete(job = jobs.at(-1)) {
+    changePunctuation(value) {
+      smartPunctuation = value; revision++;
+      for (const listener of listeners) listener();
+    },
+    complete(job = jobs.at(-1), acknowledge = true) {
       const chapters = job.chapters.map(file => parser
         ? { path: file.path, sourceBytes: new TextEncoder().encode(file.source).length, diagnostics: [] }
         : { path: file.path, checked: 0, external: 0, unchecked: 0, findings: [] });
@@ -70,6 +76,7 @@ function setup(parser, initialProfile) {
           summary: { chapters: chapters.length, diagnostics: 0 } }
         : { schema: "fmd-book-link-report-v1", scope: "expanded-html-navigation", chapters };
       job.resolve({ format: parser ? "book-diagnostics" : "book-links",
+        ...(acknowledge && job.input.smartPunctuation ? { smartPunctuation: true } : {}),
         bytes: new TextEncoder().encode(JSON.stringify(report)) });
     },
   };
@@ -111,6 +118,34 @@ for (const parser of [false, true]) {
       assert.equal(h.jobs[1].input.profile, "gfm-plus");
       h.complete();
       await next;
+    } finally { h.view.dispose(); }
+  });
+
+  test("workbench " + surface + " captures smart typography and retires reports after policy changes", async () => {
+    const h = setup(parser, "commonmark-gfm", true);
+    try {
+      const pending = h.view.run(), first = h.jobs[0], cancelled = h.cancelled;
+      assert.deepEqual(first.input, { profile: "commonmark-gfm", smartPunctuation: true,
+        includeSources: [{ path: "part.md", source: "# Part\r\n" }] });
+      assert.equal(h.punctuationReads, 1); assert.equal(h.reads, 1);
+      const rejected = assert.rejects(pending, {
+        code: parser ? "STALE_SOURCE_DIAGNOSTICS" : "STALE_LINK_CHECK",
+      });
+      h.changePunctuation(undefined); assert(h.cancelled > cancelled);
+      h.complete(first); await rejected;
+      const next = h.view.run();
+      assert.equal(Object.hasOwn(h.jobs[1].input, "smartPunctuation"), false);
+      h.complete(); await next;
+      assert.equal(first.input.smartPunctuation, true, "pending request remains an owned capture");
+    } finally { h.view.dispose(); }
+  });
+
+  test("workbench " + surface + " refuses a worker that drops the requested punctuation policy", async () => {
+    const h = setup(parser, "commonmark-gfm", true);
+    try {
+      const pending = h.view.run();
+      h.complete(h.jobs[0], false);
+      await assert.rejects(pending, { code: "UNSUPPORTED_BOOK_SMART_PUNCTUATION" });
     } finally { h.view.dispose(); }
   });
 }

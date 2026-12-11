@@ -37,6 +37,31 @@ and `outputs`. Each output has the existing native format identifier, MIME type,
 extension, source length, caller-owned bytes and a `blob()` method. The outputs
 are separate native files, not a new wrapper archive.
 
+## Smart punctuation in the book workbench
+
+Under **Typography and publishing profile**, select **Smart punctuation** and
+choose **Apply publishing profile**. The applied choice reaches previews, PDF
+proofs, PDF/EPUB/site exports, rendered-book search, link checks and parser
+diagnostics. Straight quotes and apostrophes, dashes and ellipses become
+typographic punctuation in rendered prose. Code, escaped punctuation and the
+original Markdown remain unchanged; chapter and note links keep their original
+targets when heading IDs change.
+
+The checkbox edits a draft. Discard reloads the applied value, and **Use native
+defaults in draft** stages a disabled policy until Apply. Applying a changed
+policy releases old previews, proofs and prepared downloads; it preserves
+chapter/include bytes, metadata, page geometry and authorized resources. Raw
+source inspection and source rename continue to work on the original text in
+the selected dialect.
+
+Save the book to retain the choice. Enabled smart punctuation uses source-project
+schema 9 in ordinary saves, the local library and portable backups. Disabled or
+omitted punctuation has no saved field and retains the earlier minimum schema
+required by the other settings. Older workbenches must reject a schema-9 book
+instead of silently reopening it with literal typography. Source-only restores
+still require separate image/font authorization; portable resources retain
+their existing explicit approval.
+
 ## One edition, one capture
 
 The public facade captures through `prepareBookInput`, the existing book Unicode,

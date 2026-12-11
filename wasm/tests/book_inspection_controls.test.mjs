@@ -409,7 +409,7 @@ function profiledControlsEngine(profile) {
 
 test("inspection panel captures the selected dialect without granting resources or include sources", async (t) => {
   for (const profile of ["commonmark-gfm", "gfm-plus", undefined]) {
-    const options = { profile };
+    const options = { profile, smartPunctuation: true };
     for (const key of ["images", "fontAssets", "includeSources", "expandIncludes", "page",
       "typography", "title", "customCss"])
       Object.defineProperty(options, key, { get() { throw new Error("Resource getter: " + key); } });
@@ -423,6 +423,18 @@ test("inspection panel captures the selected dialect without granting resources 
     assert.equal(report.chapters.length, 2);
     if (profile !== undefined) assert(Object.isFrozen(h.jobs[0].options));
   }
+});
+
+test("original-source inspection does not read publication typography or profile accessors", async t => {
+  const options = { profile: "commonmark-gfm" };
+  Object.defineProperty(options, "smartPunctuation", { get() { assert.fail("inspection read publication typography"); } });
+  const h = setup(t, options);
+  await complete(h, profiledControlsEngine("commonmark-gfm"));
+  assert.deepEqual(h.jobs[0].options, { profile: "commonmark-gfm" });
+  let reads = 0;
+  const malformed = setup(t, { get profile() { reads++; return "gfm-plus"; }, smartPunctuation: true });
+  await assert.rejects(malformed.view.run(), { code: "INVALID_OPTIONS" });
+  assert.equal(reads, 0); assert.equal(malformed.jobs.length, 0);
 });
 
 test("inspection panel captures source and profile before a pending worker reply", async (t) => {

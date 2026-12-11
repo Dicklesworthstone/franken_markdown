@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { File } from "node:buffer";
 import {
-  BOOK_PUBLICATION_FIELDS, createBookCollection, normalizeBookPublication,
+  BOOK_PUBLICATION_FIELDS, BOOK_SOURCE_PROJECT_VERSION, createBookCollection, normalizeBookPublication,
   normalizeBookProject, serializeBookProject, readBookProject, readPortableBookProject,
 } from "../demo/book_collection.mjs";
 import { prepareBookInput } from "../book_session.mjs";
@@ -142,7 +142,7 @@ test("publishing schemas reject downgrade, unknown version and concealed new opt
     for (const options of [{ tocDepth: 2 }, { running: {} }, { codeLineNumbers: false }])
       assert.throws(() => normalizeBookProject({ schemaVersion, files: [], options }), { code: "INVALID_PROJECT" });
   }
-  assert.throws(() => normalizeBookProject({ schemaVersion: 9, files: [], options: {} }), { code: "INVALID_PROJECT" });
+  assert.throws(() => normalizeBookProject({ schemaVersion: BOOK_SOURCE_PROJECT_VERSION + 1, files: [], options: {} }), { code: "INVALID_PROJECT" });
   assert.equal(normalizeBookProject({ schemaVersion: 4, files: [], options: {} }).schemaVersion, 4);
 });
 

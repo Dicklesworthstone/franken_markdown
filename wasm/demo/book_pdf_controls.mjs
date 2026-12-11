@@ -319,6 +319,7 @@ export function createBookPublicationPanel(root) {
     const label = make("label", null, undefined, parent);
     const node = make("input", id, undefined, label); node.type = "checkbox";
     make("span", null, ` ${text}`, label);
+    return node;
   };
   const select = (parent, id, label, choices) => {
     const node = field(parent, "select", id, label);
@@ -333,6 +334,9 @@ export function createBookPublicationPanel(root) {
     ["commonmark-gfm", "CommonMark + GFM"],
   ]);
   make("p", "profile-help", "GFM+ enables authoring extensions such as definition lists. CommonMark + GFM keeps their source text literal. The selected dialect applies to chapter previews and every book export.", layout);
+  const punctuation = check(layout, "smartPunctuation", "Smart punctuation");
+  punctuation.setAttribute("aria-describedby", `${publicationId("punctuation-help")} ${publicationId("status")}`);
+  make("p", "punctuation-help", "Use curly quotes, apostrophes, dashes and ellipses in book previews, PDF, EPUB and HTML exports. Chapter and note links keep their intended targets. Markdown source, code examples and escaped punctuation stay as written. Apply to use and save this choice.", layout);
   const appearance = select(layout, "appearance", "Publication appearance", [
     ["default", "Native default"], ["auto", "Automatic"], ["light", "Light"],
     ["dark", "Dark"], ["charcoal", "Charcoal"],
@@ -418,7 +422,7 @@ export function createBookPublicationControls({ root, controls, collection }) {
   if (typeof collection?.setPublication !== "function" || !controls)
     throw new TypeError("Publishing controls require a current book collection and source host.");
   const panel = createBookPublicationPanel(root);
-  const checkIds = ["codeLineNumbers", "skipFirstPage", ...PUBLICATION_FLAGS.map(([token]) => `type-${token}`),
+  const checkIds = ["smartPunctuation", "codeLineNumbers", "skipFirstPage", ...PUBLICATION_FLAGS.map(([token]) => `type-${token}`),
     ...PUBLICATION_BANDS.map(band => `${band}-rule`)];
   const valueIds = [...PUBLICATION_NUMBERS.map(([id]) => id), ...PUBLICATION_SPACING.map(([token]) => `type-${token}`),
     "profile", "appearance", "htmlFontFormat", "fontEmbedding", "pdfPolicy",
@@ -452,6 +456,7 @@ export function createBookPublicationControls({ root, controls, collection }) {
   function write(value) {
     for (const [id] of PUBLICATION_NUMBERS) el[id].value = value[id] === undefined ? "" : String(value[id]);
     el.profile.value = value.profile ?? "";
+    el.smartPunctuation.checked = value.smartPunctuation === true;
     el.appearance.value = value.appearance ?? "default";
     el.codeLineNumbers.checked = value.codeLineNumbers === true;
     el.htmlFontFormat.value = value.htmlFontFormat ?? "";
@@ -543,6 +548,7 @@ export function createBookPublicationControls({ root, controls, collection }) {
   function draft() {
     const value = Object.fromEntries(PUBLICATION_NUMBERS.map(([id]) => [id, number(id)]));
     value.profile = el.profile.value || undefined;
+    value.smartPunctuation = el.smartPunctuation.checked;
     const appearance = el.appearance.value;
     // A missing/invalid selection must not silently clear a saved palette.
     if (!["default", "auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"].includes(appearance))

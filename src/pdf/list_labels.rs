@@ -75,6 +75,8 @@ pub(super) fn complete_empty_bodies(nodes: &mut Vec<SNode>) {
             scope_column: false,
             table_column: None,
             table_col_span: 1,
+            table_row_span: 1,
+            table_row: None,
             table_headers: Vec::new(),
             note: None,
             list_numbering: None,

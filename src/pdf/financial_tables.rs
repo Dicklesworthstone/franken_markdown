@@ -334,6 +334,9 @@ mod tests {
                 Some(TableSourceRow {
                     col_spans: None,
                     col_span_fallback: false,
+                    row_owners: None,
+                    shade_ranges: None,
+                    repeat_header: true,
                     index: 1 | 3,
                     columns: 2,
                 })
@@ -354,6 +357,9 @@ mod tests {
             Some(TableSourceRow {
                 col_spans: None,
                 col_span_fallback: false,
+                row_owners: None,
+                shade_ranges: None,
+                repeat_header: true,
                 index: 1,
                 columns: 2
             })
@@ -363,6 +369,9 @@ mod tests {
             Some(TableSourceRow {
                 col_spans: None,
                 col_span_fallback: false,
+                row_owners: None,
+                shade_ranges: None,
+                repeat_header: true,
                 index: 3,
                 columns: 2
             })
@@ -408,6 +417,9 @@ mod tests {
                             Some(TableSourceRow {
                                 col_spans: None,
                                 col_span_fallback: false,
+                                row_owners: None,
+                                shade_ranges: None,
+                                repeat_header: true,
                                 index: 0,
                                 columns: 2
                             })
@@ -433,6 +445,9 @@ mod tests {
                     .map(|row| TableSourceRow {
                         col_spans: None,
                         col_span_fallback: false,
+                        row_owners: None,
+                        shade_ranges: None,
+                        repeat_header: true,
                         index: row * 2 + 1,
                         columns: 2,
                     })
@@ -455,6 +470,9 @@ mod tests {
                     Some(TableSourceRow {
                         col_spans: None,
                         col_span_fallback: false,
+                        row_owners: None,
+                        shade_ranges: None,
+                        repeat_header: true,
                         index: next_source_row,
                         columns: 2,
                     })

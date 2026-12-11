@@ -174,36 +174,69 @@ fn long_styled_owner_gets_combined_height_and_keeps_each_line_inside_its_cell() 
 #[test]
 fn resolved_inline_image_resizes_only_its_real_multirow_owner() {
     let source = "<table><tr><th>Image</th><th>Value</th></tr>\
-        <tr><td rowspan=2><img src='local.png' alt='Local image'></td><td>A</td></tr>\
+        <tr><td rowspan=2>Before<br><img src='local.png' alt='Local image'><br>After</td><td>A</td></tr>\
         <tr><td>B</td></tr></table>\n";
-    let mut engine = engine(source, 20);
-    let request = engine.unresolved_assets()[0].clone();
-    engine
-        .provide_asset(AssetResult {
-            request_id: request.id,
-            generation: request.generation,
-            width: 50,
-            height: 170,
-            bytes: None,
-        })
-        .unwrap();
-    for list in [engine.to_display_list(), shaped(&engine, 200.0)] {
-        let rows = rows(&list);
-        let owner = rows[1].children[0].bounds;
-        let images: Vec<_> = list
-            .items()
-            .iter()
-            .filter_map(|item| match item {
-                DisplayItem::Image(image) => Some(image),
-                _ => None,
+    let mut short_heights = [0.0; 2];
+    for natural_height in [8, 170] {
+        let mut engine = engine(source, 20);
+        let request = engine.unresolved_assets()[0].clone();
+        engine
+            .provide_asset(AssetResult {
+                request_id: request.id,
+                generation: request.generation,
+                width: 50,
+                height: natural_height,
+                bytes: None,
             })
-            .collect();
-        assert_eq!(images.len(), 1);
-        assert_eq!(images[0].request_id, request.id.0);
-        assert!(images[0].is_resolved);
-        assert!(images[0].bounds.height >= 150.0);
-        assert!(images[0].bounds.y >= owner.y && images[0].bounds.bottom() <= owner.bottom());
-        assert_eq!(rows[2].children.len(), 1);
+            .unwrap();
+        for (index, list) in [engine.to_display_list(), shaped(&engine, 200.0)]
+            .into_iter()
+            .enumerate()
+        {
+            let rows = rows(&list);
+            assert_eq!(rows[1].children.len(), 2);
+            assert_eq!(rows[2].children.len(), 1);
+            let owner = rows[1].children[0].bounds;
+            let upper = rows[1].children[1].bounds;
+            let lower = rows[2].children[0].bounds;
+            assert!((owner.height - upper.height - lower.height).abs() < 0.001);
+            assert!((owner.bottom() - lower.bottom()).abs() < 0.001);
+            let images: Vec<_> = list
+                .items()
+                .iter()
+                .filter_map(|item| match item {
+                    DisplayItem::Image(image) => Some(image),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(images.len(), 1);
+            let image = images[0];
+            assert_eq!(image.request_id, request.id.0);
+            assert!(image.is_resolved);
+            // Table images use the documented inline cap, not full-size figure
+            // sizing. Authored breaks make the capped height affect this span.
+            let expected_height =
+                (natural_height as f32).min(1.75 * FlowLayoutOptions::default().body_size);
+            assert!((image.bounds.height - expected_height).abs() < 0.001);
+            assert!(
+                (image.bounds.width / image.bounds.height - 50.0 / natural_height as f32).abs()
+                    < 0.001
+            );
+            assert!(image.bounds.x >= owner.x && image.bounds.right() <= owner.right());
+            assert!(image.bounds.y >= owner.y && image.bounds.bottom() <= owner.bottom());
+            assert_eq!(
+                rows.iter()
+                    .flat_map(|row| &row.children)
+                    .filter(|cell| cell.text.contains("Local image"))
+                    .count(),
+                1
+            );
+            if natural_height == 8 {
+                short_heights[index] = owner.height;
+            } else {
+                assert!(owner.height > short_heights[index]);
+            }
+        }
     }
 }
 

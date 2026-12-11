@@ -83,6 +83,7 @@ mod svg_geometry;
 mod svg_viewport;
 mod table_colspans;
 mod table_panels;
+mod table_rowspans;
 mod text_advance;
 mod text_composition;
 mod text_positioning;
@@ -514,6 +515,40 @@ struct TableSourceRow {
     col_spans: Option<std::sync::Arc<[u32]>>,
     /// This horizontal panel cuts a merged cell and keeps its rectangular grid.
     col_span_fallback: bool,
+    /// Complete logical owners on a vertically merged table's physical row.
+    row_owners: Option<std::sync::Arc<[crate::ast::TableCellSpan]>>,
+    /// Cell-owned stripe intervals, represented as exact f32 bit patterns.
+    shade_ranges: Option<std::sync::Arc<[(u32, u32)]>>,
+    /// A header crossing into body rows cannot repeat independently.
+    repeat_header: bool,
+}
+
+impl Default for TableSourceRow {
+    fn default() -> Self {
+        Self {
+            index: 0,
+            columns: 0,
+            col_spans: None,
+            col_span_fallback: false,
+            row_owners: None,
+            shade_ranges: None,
+            repeat_header: true,
+        }
+    }
+}
+
+impl TableSourceRow {
+    fn owner(&self, column: u32) -> crate::ast::TableCellSpan {
+        self.row_owners.as_ref().map_or_else(
+            || crate::ast::TableCellSpan {
+                row: self.index as usize,
+                column: column as usize,
+                row_span: 1,
+                column_span: table_colspans::span(self.col_spans.as_deref(), column as usize),
+            },
+            |owners| table_rowspans::owner(owners, self.index as usize, column as usize),
+        )
+    }
 }
 
 #[derive(Clone)]
@@ -19425,8 +19460,14 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
     let projected_spans = crate::table_columns::project_spans(spec.spans, spec.columns);
     let col_span_fallback = projected_spans.cut;
     let horizontal_spans = projected_spans.geometry().columns;
-    let head_spans = table_colspans::row(horizontal_spans, 0, ncol);
-    let row_spans: Vec<_> = if horizontal_spans.is_empty() {
+    let vertical = table_rowspans::Geometry::new(projected_spans.geometry(), row_count + 1, ncol);
+    let head_spans = vertical.as_ref().map_or_else(
+        || table_colspans::row(horizontal_spans, 0, ncol),
+        |geometry| geometry.widths[0].clone(),
+    );
+    let row_spans: Vec<_> = if let Some(geometry) = &vertical {
+        geometry.widths[1..].to_vec()
+    } else if horizontal_spans.is_empty() {
         Vec::new()
     } else {
         (0..row_count)
@@ -19452,7 +19493,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
     // keeping header bolding, links, and strikethrough behavior identical.
     let perf = wrap_perf_enabled();
     let t_tok = perf.then(std::time::Instant::now);
-    let head_toks: Vec<Vec<Tok>> = (0..ncol)
+    let mut head_toks: Vec<Vec<Tok>> = (0..ncol)
         .map(|column| {
             table
                 .head
@@ -19462,7 +19503,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                 })
         })
         .collect();
-    let row_toks: Vec<Vec<Vec<Tok>>> = (0..row_count)
+    let mut row_toks: Vec<Vec<Vec<Tok>>> = (0..row_count)
         .map(|index| {
             (0..ncol)
                 .map(|column| {
@@ -19842,6 +19883,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                     columns: ncol as u32,
                     col_spans: cell_spans.cloned(),
                     col_span_fallback,
+                    ..TableSourceRow::default()
                 }),
                 table_footing: Vec::new(),
                 heading_source: None,
@@ -19857,7 +19899,14 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
         }
 
         text_positioning::stamp_lines(&mut lines, faces);
-        lines
+        table_rowspans::RowLayout {
+            lines,
+            cell_depths: if vertical.is_some() {
+                wrapped.iter().map(Vec::len).collect()
+            } else {
+                Vec::new()
+            },
+        }
     };
 
     let rule = |gap_after: f32| Line {
@@ -19908,7 +19957,26 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
         + natural_line_leading(&rule(3.0))
         + 3.0
         + page.grid.map_or(0.0, |grid| 4.0 * grid.spacing());
-    out.extend(row_lines(
+    if let Some(geometry) = vertical.as_ref().filter(|geometry| !geometry.repeat_header) {
+        // A continuing header and later body cells can share a final baseline.
+        // Fit their combined envelope before wrapping: independently admitted
+        // tall ascents and deep descents must not overflow after redistribution.
+        inline_math_fit::fit_heights(
+            head_toks.iter_mut().flatten().chain(
+                row_toks[..geometry.coupled_rows[0].end - 1]
+                    .iter_mut()
+                    .flatten()
+                    .flatten(),
+            ),
+            size,
+            page.inline_math_height(
+                minimum_body + heading_keep_height + 2.0 * spacing.table_padding(size),
+            ),
+            faces,
+            spacing.leading(),
+        );
+    }
+    let header = row_lines(
         &head_toks,
         head_spans.as_ref(),
         3.0,
@@ -19916,7 +19984,83 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
         false,
         None,
         minimum_body,
-    ));
+    );
+    if let Some(geometry) = &vertical {
+        // Wrap at final widths first, then solve all source-row heights before
+        // any page break or tagged-cell ownership is assigned.
+        let header_height: f32 = header
+            .lines
+            .iter()
+            .map(|line| {
+                natural_line_leading(line)
+                    + line.gap_after
+                    + page.grid.map_or(0.0, |grid| 2.0 * grid.spacing())
+            })
+            .sum::<f32>()
+            + natural_line_leading(&rule(3.0))
+            + 3.0;
+        for range in geometry.coupled_rows.iter().filter(|range| range.start > 0) {
+            inline_math_fit::fit_heights(
+                row_toks[range.start - 1..range.end - 1]
+                    .iter_mut()
+                    .flatten()
+                    .flatten(),
+                size,
+                page.inline_math_height(
+                    if geometry.repeat_header {
+                        header_height
+                    } else {
+                        0.0
+                    } + heading_keep_height
+                        + 2.0 * spacing.table_padding(size),
+                ),
+                faces,
+                spacing.leading(),
+            );
+        }
+        let mut rows = Vec::with_capacity(row_toks.len() + 1);
+        rows.push(header);
+        for (index, cells) in row_toks.iter().enumerate() {
+            rows.push(row_lines(
+                cells,
+                row_spans.get(index).and_then(Option::as_ref),
+                if index + 1 == row_toks.len() {
+                    3.0
+                } else {
+                    2.5
+                },
+                FlowKind::TableRow,
+                index % 2 == 0,
+                Some(index),
+                if geometry.repeat_header {
+                    header_height
+                } else {
+                    0.0
+                },
+            ));
+        }
+        let rows = table_rowspans::distribute(
+            rows,
+            geometry,
+            table_rowspans::Layout {
+                spacing,
+                faces,
+                left,
+                column_widths: &colw,
+                gutter: pad,
+            },
+        );
+        for (index, row) in rows.into_iter().enumerate() {
+            out.extend(row);
+            if index == 0 && geometry.repeat_header {
+                out.push(rule(3.0));
+            }
+        }
+        out.push(rule(0.0));
+        gap(out, 8.0);
+        return;
+    }
+    out.extend(header.lines);
     out.push(rule(3.0));
     let header_height: f32 = out[header_start..]
         .iter()
@@ -19930,15 +20074,18 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
     for (i, row) in row_toks.iter().enumerate() {
         // Zebra striping: tint every other body row (0-based even rows) for a
         // modern look. Deterministic from the logical row index.
-        out.extend(row_lines(
-            row,
-            row_spans.get(i).and_then(Option::as_ref),
-            if i + 1 == nrows { 3.0 } else { 2.5 },
-            FlowKind::TableRow,
-            i % 2 == 0,
-            Some(i),
-            header_height,
-        ));
+        out.extend(
+            row_lines(
+                row,
+                row_spans.get(i).and_then(Option::as_ref),
+                if i + 1 == nrows { 3.0 } else { 2.5 },
+                FlowKind::TableRow,
+                i % 2 == 0,
+                Some(i),
+                header_height,
+            )
+            .lines,
+        );
         if let Some(rows) = financial_rows
             && let Some(last) = out.last_mut()
         {
@@ -25255,6 +25402,25 @@ fn generate_page_content(
         let (above, below) = spacing::table_bounds(p.line);
         let top_y = p.y + above;
         let bot_y = p.y - below;
+        if let Some(ranges) = p
+            .line
+            .table_source_row
+            .as_ref()
+            .and_then(|row| row.shade_ranges.as_ref())
+        {
+            for &(left, right) in ranges.iter() {
+                append_page_background_rounded_rect_fill(
+                    &mut bg,
+                    f32::from_bits(left),
+                    bot_y,
+                    f32::from_bits(right),
+                    top_y,
+                    0.0,
+                    palette.table_stripe,
+                );
+            }
+            continue;
+        }
         append_page_background_rounded_rect_fill(
             &mut bg,
             p.line.rule_x,
@@ -25485,6 +25651,17 @@ fn generate_page_content(
                     column as usize,
                 ) as u32
             };
+            let cell_owner = |column: u32| {
+                line.table_source_row.as_ref().map_or(
+                    crate::ast::TableCellSpan {
+                        row: tbl_row as usize,
+                        column: column as usize,
+                        row_span: 1,
+                        column_span: cell_span(column) as usize,
+                    },
+                    |row| row.owner(column),
+                )
+            };
             let mut next_column = 0;
             for (segment_index, (seg, &col)) in
                 line.segs.iter().zip(line.table_cols.iter()).enumerate()
@@ -25508,19 +25685,24 @@ fn generate_page_content(
                                 missing,
                                 header,
                                 cell_span(missing),
+                                cell_owner(missing).row_span as u32,
                             ),
                             cell_tag,
                         );
                     }
                     next_column = col.saturating_add(1);
                 }
+                let owner = cell_owner(col);
+                let header = table_rowspans::is_header(line, col);
+                let cell_tag = if header { "TH" } else { "TD" };
                 let mut path = table_cell_path(
                     &prefix,
                     line.flow.group,
-                    tbl_row,
-                    col,
+                    owner.row as u32,
+                    owner.column as u32,
                     header,
-                    cell_span(col),
+                    owner.column_span as u32,
+                    owner.row_span as u32,
                 );
                 let header_segment = (line.flow.group, line.flow.index, segment_index);
                 let link_key = if repeated_header {
@@ -25530,7 +25712,7 @@ fn generate_page_content(
                 } else {
                     let key = link_run_key(
                         &mut scratch.table_link_runs,
-                        (line.flow.group, tbl_row, col),
+                        (line.flow.group, owner.row as u32, owner.column as u32),
                         seg.link.as_ref(),
                     );
                     if header && let Some(key) = key {
@@ -25709,6 +25891,7 @@ fn generate_page_content(
                             missing,
                             header,
                             cell_span(missing),
+                            cell_owner(missing).row_span as u32,
                         ),
                         cell_tag,
                     );
@@ -26101,6 +26284,7 @@ fn table_cell_path(
     column: u32,
     header: bool,
     span: u32,
+    row_span: u32,
 ) -> SmallPath {
     let mut path = SmallPath::from_slice(prefix);
     path.push(SElem {
@@ -26112,7 +26296,9 @@ fn table_cell_path(
         tag: "TR",
     });
     path.push(SElem {
-        key: if span > 1 {
+        key: if row_span > 1 {
+            SKey::RowSpanningTableCell(table, row, column, span, row_span)
+        } else if span > 1 {
             SKey::SpanningTableCell(table, row, column, span)
         } else {
             SKey::TableCell(table, row, column)
@@ -26183,6 +26369,7 @@ enum SKey {
     TableRow(u32, u32),
     TableCell(u32, u32, u32),
     SpanningTableCell(u32, u32, u32, u32),
+    RowSpanningTableCell(u32, u32, u32, u32, u32),
     /// A contiguous link occurrence within its logical table-cell parent.
     TableLink(u64),
     Figure(u32),
@@ -26349,6 +26536,8 @@ struct SNode {
     /// cell's `/Headers` association. Page fragments share the same key.
     table_column: Option<(u32, u32)>,
     table_col_span: u32,
+    table_row_span: u32,
+    table_row: Option<u32>,
     table_headers: Vec<u32>,
     /// Stable prepared note identifier, shared by every page fragment.
     note: Option<u32>,
@@ -26402,6 +26591,8 @@ fn build_struct_tree_with_languages(
         scope_column: false,
         table_column: None,
         table_col_span: 1,
+        table_row_span: 1,
+        table_row: None,
         table_headers: Vec::new(),
         note: None,
         list_numbering: None,
@@ -26467,12 +26658,24 @@ fn build_struct_tree_with_languages(
                     scope_column: elem.tag == "TH",
                     table_column: match elem.key {
                         SKey::TableCell(table, _, column)
-                        | SKey::SpanningTableCell(table, _, column, _) => Some((table, column)),
+                        | SKey::SpanningTableCell(table, _, column, _)
+                        | SKey::RowSpanningTableCell(table, _, column, _, _) => {
+                            Some((table, column))
+                        }
                         _ => None,
                     },
                     table_col_span: match elem.key {
-                        SKey::SpanningTableCell(_, _, _, span) => span,
+                        SKey::SpanningTableCell(_, _, _, span)
+                        | SKey::RowSpanningTableCell(_, _, _, span, _) => span,
                         _ => 1,
+                    },
+                    table_row_span: match elem.key {
+                        SKey::RowSpanningTableCell(_, _, _, _, span) => span,
+                        _ => 1,
+                    },
+                    table_row: match elem.key {
+                        SKey::TableRow(_, row) => Some(row),
+                        _ => None,
                     },
                     table_headers: Vec::new(),
                     note: match elem.key {
@@ -26555,6 +26758,7 @@ fn build_struct_tree_with_languages(
     }
 
     list_labels::complete_empty_bodies(&mut nodes);
+    table_rowspans::complete_rows(&mut nodes);
     table_colspans::associate_headers(&mut nodes);
     StructTree {
         nodes,
@@ -32829,6 +33033,10 @@ fn pdf_split_is_hard_forbidden(lines: &[Line], candidate: usize) -> bool {
 
 fn pdf_table_continuation_prefix(lines: &[Line], start: usize, end: usize) -> LayoutUnit {
     if start >= end
+        || lines[start]
+            .table_source_row
+            .as_ref()
+            .is_some_and(|row| !row.repeat_header)
         || !matches!(
             lines[start].flow.kind,
             FlowKind::TableHeader | FlowKind::TableRule
@@ -34069,7 +34277,12 @@ fn table_header_prefix(lines: &[Line], start: usize) -> Vec<&Line> {
     let Some(first) = lines.get(start) else {
         return Vec::new();
     };
-    if first.flow.kind != FlowKind::TableRow {
+    if first.flow.kind != FlowKind::TableRow
+        || first
+            .table_source_row
+            .as_ref()
+            .is_some_and(|row| !row.repeat_header)
+    {
         return Vec::new();
     }
     let group = first.flow.group;
@@ -35178,6 +35391,10 @@ fn append_pdf_struct_element_object(
             out.extend_from_slice(b" /ColSpan ");
             append_decimal_usize(out, parts.node.table_col_span as usize);
         }
+        if parts.node.table_row_span > 1 {
+            out.extend_from_slice(b" /RowSpan ");
+            append_decimal_usize(out, parts.node.table_row_span as usize);
+        }
         out.extend_from_slice(b" >>");
     } else if let Some((table, column)) = parts.node.table_column {
         out.extend_from_slice(b" /A << /O /Table /Headers [ ");
@@ -35195,6 +35412,10 @@ fn append_pdf_struct_element_object(
         if parts.node.table_col_span > 1 {
             out.extend_from_slice(b" /ColSpan ");
             append_decimal_usize(out, parts.node.table_col_span as usize);
+        }
+        if parts.node.table_row_span > 1 {
+            out.extend_from_slice(b" /RowSpan ");
+            append_decimal_usize(out, parts.node.table_row_span as usize);
         }
         out.extend_from_slice(b" >>");
     } else if let Some(b) = parts.node.bbox {
@@ -42138,6 +42359,8 @@ mod pdf_writer_tests {
             scope_column: false,
             table_column: None,
             table_col_span: 1,
+            table_row_span: 1,
+            table_row: None,
             table_headers: Vec::new(),
             note: None,
             list_numbering: None,
@@ -42211,6 +42434,8 @@ mod pdf_writer_tests {
             scope_column: true,
             table_column: None,
             table_col_span: 1,
+            table_row_span: 1,
+            table_row: None,
             table_headers: Vec::new(),
             note: None,
             list_numbering: None,

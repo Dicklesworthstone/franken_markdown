@@ -1,8 +1,9 @@
 # HTML tables in EPUB publications
 
 Single-document and book EPUB exports preserve supported HTML tables as
-balanced XHTML. Spanning cells remain real spanning cells; they are not
-replaced by the native rectangular projection used for PDF, SVG and Flow.
+balanced XHTML. Spanning cells retain their authored row-group structure and
+header attributes. PDF, SVG and Flow use the shared native merged-cell
+geometry described in [HTML_TABLE_SPANS.md](HTML_TABLE_SPANS.md).
 
 This keeps captions, multiple header rows, row and column headers, explicit
 row groups, nested tables, and rich content inside cells. A financial value
@@ -65,13 +66,19 @@ not allocate the projected grid on the preserved-table path.
 Overlapping spans, spans crossing a row group or requiring unauthored rows,
 duplicate caption/header/footer groups, unsupported structural content, and
 over-budget tables retain the complete existing native representation. This
-may be a rectangular table or readable paragraphs. Structural table tags
+may be a table with admitted shared geometry or readable paragraphs. Structural table tags
 inside code or preformatted elements use that complete fallback; escape literal
 examples as &lt;table&gt; to keep them as code inside a preserved table.
 
 Ordinary Markdown tables and documents without HTML tables retain their
-existing preparation. PDF, SVG and Flow retain their current
-[rectangular projection](HTML_TABLE_SPANS.md).
+existing preparation. Caller-built and already lowered native tables also
+emit their admitted `colspan` and `rowspan` attributes in EPUB, omitting
+covered cell tags. They retain the native single-header-row contract and
+cannot reconstruct captions, row groups or scopes discarded by an earlier
+lowering. When a native header cell crosses into body rows, its rows share
+one `tbody` while the first row retains `th` cells. See the
+[shared geometry API](TABLE_SPANS.md) for construction and browser attribute
+limits on very large resolved native extents.
 
 ## Links, images and safe output
 
@@ -97,7 +104,8 @@ boundaries, unsafe markup, source ownership and bounded complete fallback.
 The publication cases in tests/epub/table_spans.rs exercise decoded
 single-document and book archive members: real table markup, XML balancing,
 heading rewrites, chapter links, explicitly supplied cell images, missing
-assets, note semantics, source immutability and deterministic output.
+assets, note semantics, source immutability, deterministic output, and native
+two-dimensional rectangles serialized without invented covered cells.
 
 These focused checks do not establish appearance or assistive behavior in
 every EPUB reading system.

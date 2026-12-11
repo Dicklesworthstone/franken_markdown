@@ -75,8 +75,45 @@ geometry is not silently clamped to browser attribute limits.
 
 Projection into narrow output panels preserves complete rectangles. A cut
 header labels each visible column group. A body cell's content stays only in
-the panel containing its source origin; its reduced horizontal shape is
+panels selecting its source origin, including deliberately repeated
+column-zero context; its reduced horizontal shape is
 reported by the renderer's existing table-span fallback warning. A cut body
 rectangle retains its vertical extent at that visible origin, and standalone
-vertical spans retain their full height. Source content is never copied into
-another body panel.
+vertical spans retain their full height. A panel selecting only covered
+columns does not receive a copy of the body cell's content.
+
+## PDF layout and structure
+
+PDF wraps each merged origin at its final combined column measure, then shares
+its required line capacity across the source rows it owns. Ordinary cells
+establish each row's minimum depth; spanning cells add the remaining demand.
+This layout is solved before page breaks. The content can continue alongside
+later source-row cells and onto later pages while retaining the same origin.
+
+The logical `/TH` or `/TD` records `/RowSpan` and/or `/ColSpan` for its merged
+dimensions. Covered slots do not create another cell. Entirely covered rows
+retain empty `/TR` elements, preserving the row count represented by
+`/RowSpan`. Header IDs, links, formulas and images stay attached to their
+original source cell even when their paint moves to another physical row or
+page. The PDF layout cache distinguishes both span dimensions.
+
+Retained owner metadata uses sparse intervals for active merged cells rather
+than one owner record for every covered grid position. Physical width maps,
+wrapped text, and measured inline objects still have their normal layout
+storage. Formula ascent and descent are fitted together within rows connected
+by a vertical span before wrapping, retaining the applicable repeated-header
+reservation. Final ink extents and padding are measured after redistribution.
+
+A native header cell spanning into body rows suppresses independent PDF header
+repetition and the separator through that continuing cell. Other eligible
+headers retain their established repeated-paint behavior. This does not add
+multiple native header tiers or authored row-header scopes; original safe HTML
+and EPUB table islands retain their richer header markup.
+
+PDF's `table_span_fallback` still reports a horizontal panel cutting a merged
+rectangle. The panel preserves complete rectangles and the vertical extent
+of each visible body origin as described above. Invalid public AST metadata
+selects the ordinary rectangular representation atomically, preserving every
+nonempty source cell. See [PDF accessibility](PDF_ACCESSIBILITY.md) for the
+structure contract and regression targets; no test execution or conformance
+certification is implied by this API description.

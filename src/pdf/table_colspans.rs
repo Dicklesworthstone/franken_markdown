@@ -1,6 +1,6 @@
 //! Measured horizontal table cells and their logical PDF ownership.
 //!
-//! Row spans and cut body cells keep their rectangular slots. Cut headers label
+//! Cut body cells keep their rectangular slots. Cut headers label
 //! their visible columns in each panel.
 //! A validated horizontal span wraps once at its actual combined cell measure.
 
@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 pub(super) fn has_spans(blocks: &[Block]) -> bool {
     blocks.iter().any(|block| match block {
-        Block::Table(table) => table.column_spans().is_some_and(|spans| !spans.is_empty()),
+        Block::Table(table) => table.spans().is_some_and(|spans| !spans.is_empty()),
         Block::BlockQuote(blocks) | Block::FootnoteDefinition { blocks, .. } => has_spans(blocks),
         Block::List(list) => list.items.iter().any(|item| has_spans(&item.blocks)),
         _ => false,
@@ -84,7 +84,7 @@ pub(super) fn measure(
 pub(super) fn associate_headers(nodes: &mut [SNode]) {
     let spanned: BTreeSet<_> = nodes
         .iter()
-        .filter(|node| node.table_col_span > 1)
+        .filter(|node| node.table_col_span > 1 || node.table_row_span > 1)
         .filter_map(|node| node.table_column.map(|(table, _)| table))
         .collect();
     if spanned.is_empty() {

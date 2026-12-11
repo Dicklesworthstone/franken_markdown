@@ -182,14 +182,14 @@ impl Poster {
                     _ => {}
                 }
             }
-            for column in 1..columns.len() {
+            for (column, &edge) in edges.iter().enumerate().take(columns.len()).skip(1) {
                 let before = cursor.cell(column - 1);
                 let after = cursor.cell(column);
                 if (before.row, before.column) != (after.row, after.column) {
                     self.ops.push(Op::Rule {
-                        x1: edges[column],
+                        x1: edge,
                         y1: tops[row_index],
-                        x2: edges[column],
+                        x2: edge,
                         y2: tops[row_index + 1],
                         ink: Ink::BorderMuted,
                         w: 0.5,

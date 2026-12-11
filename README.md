@@ -166,9 +166,10 @@ reproduction command, and independent geometry check.
 
 Flow previews lower supported README HTML into the same native headings, lists,
 tables, details summaries and styled text used by publication output. Original
-Markdown heading targets and source spans stay stable. HTML table spans retain
-their grid placement under the shared bounded projection; unsupported markup
-remains inert. See [safe HTML in Flow](docs/FLOW_SAFE_HTML.md).
+Markdown heading targets and source spans stay stable. HTML table `rowspan`
+and `colspan` share measured row heights and column widths, with one painted
+and accessible owner per merged cell. Unsupported markup remains inert. See
+[safe HTML in Flow](docs/FLOW_SAFE_HTML.md).
 
 Badges and other images now stay inside measured headings, table cells and
 paragraphs that mix text with images. Their real dimensions participate in
@@ -1326,23 +1327,27 @@ Honest about what the renderer does not do yet.
   Raw HTML lowering checks the same padding budget before allocating a grid.
   An over-budget HTML table retains every source row as a paragraph, with cell
   separators and an emphasized header; styles, links and images remain intact.
-- **Horizontal HTML table cells merge in native output.** PDF, SVG and Flow
-  measure and wrap `colspan` cells across their combined column width. PDF
-  retains one logical cell with `/ColSpan` and the actual intersecting header
-  associations; SVG omits interior borders and Flow exposes combined accessible
-  bounds. PDF and SVG panels preserve merged cells whose complete column range
-  fits; panels cutting a span and tables using vertical `rowspan` retain
-  the rectangular projection with empty covered slots. Panel fallback produces
-  an explicit diagnostic. Flow coalesces boundaries hidden by every row, so a
-  large merged-only grid can fit a narrow viewport while real columns retain
-  their constraints. Row groups and `rowspan="0"`
-  remain meaningful; overlapping, row-extending or over-budget spans preserve
-  the authored rows as readable paragraphs. HTML and EPUB retain spanning
-  cells. EPUB also preserves captions, row groups, header scopes and rich nested
-  cell content through balanced safe XHTML; see [EPUB HTML tables](docs/EPUB_HTML_TABLES.md)
-  and [native HTML table spans](docs/HTML_TABLE_SPANS.md) for supported geometry.
+- **HTML table cells span rows and columns in native output.** PDF, SVG and
+  Flow measure each `colspan` across its combined width and distribute
+  `rowspan` content through the rows it owns. PDF retains one logical cell
+  with `/RowSpan`, `/ColSpan`, and the actual intersecting header associations
+  across page breaks; wholly covered rows retain their empty `/TR` entries.
+  SVG omits interior borders, and Flow exposes combined paint and reading
+  bounds. PDF and SVG panels preserve complete rectangles. A cut body span
+  retains its vertical extent at the visible source origin and reports its
+  reduced horizontal shape through the existing fallback diagnostic. Flow
+  coalesces boundaries hidden by every row while retaining real column
+  constraints. Row groups and `rowspan="0"` remain meaningful; overlapping,
+  row-extending or over-budget spans preserve authored rows as readable
+  paragraphs. The native AST has one column-header row; a header cell spanning
+  into body rows suppresses independent PDF header repetition. HTML and EPUB
+  emit real spanning cells, and original EPUB HTML tables also preserve
+  captions, row groups, header scopes and rich nested content. See
+  [EPUB HTML tables](docs/EPUB_HTML_TABLES.md),
+  [native HTML table spans](docs/HTML_TABLE_SPANS.md), and the
+  [shared geometry API](docs/TABLE_SPANS.md).
 - **Wide PDF tables use successive column panels.** Each panel can continue
-  across pages with repeated headers. The first column repeats as row context
+  across pages with eligible repeated headers. The first column repeats as row context
   when at least two columns fit; very narrow pages use single-column panels in
   source order. Panel sizing preserves readable minimum column widths and can
   split a table that would otherwise fit only after tighter spacing. Inline

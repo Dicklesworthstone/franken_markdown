@@ -1,6 +1,6 @@
 # PDF Accessibility Ledger
 
-Date: 2026-11-09
+Date: 2026-12-11
 Scope: tagged-PDF structure semantics emitted by the clean-room PDF writer
 (`src/pdf.rs`). Beads: `qw1.9`, `6lcj`, `j36e`.
 
@@ -9,11 +9,14 @@ Scope: tagged-PDF structure semantics emitted by the clean-room PDF writer
 screen readers and other assistive technology, not merely visually plausible.
 This ledger records exactly which structure semantics are supported, how they
 are produced, the known limitations of the line-based writer, and the explicit
-non-goals. It depends on **no third-party PDF parser** in production; the
-guarantees below are pinned by byte-level structural tests in
+non-goals. It depends on **no third-party PDF parser** in production. Structural
+regression targets include
 `tests/pdf_test.rs`, `tests/pdf_accessibility_pages_test.rs`,
 `tests/pdf_table_accessibility_test.rs`, `tests/pdf_table_colspan_test.rs`,
+`tests/pdf_table_rowspan_test.rs`,
 `tests/pdf_language_test.rs`, and `tests/pdf_note_accessibility_test.rs`.
+This ledger describes implementation and test coverage; it is not an execution
+receipt for a particular revision or a formal conformance certificate.
 
 The catalog language follows `PdfOptions.lang`, including regional tags such
 as `fr-CA`. An absent or blank language retains the default `en-US`; supplied
@@ -39,6 +42,7 @@ The structure tree is a real hierarchy rooted at a single `/Document` element:
 | Pipe table | `/Table` → `/TR` → `/TH`\|`/TD` | Complete rectangular grid, including blank cells and entirely blank rows |
 | Table header cell | `/TH` with a stable `/ID` and `/A << /O /Table /Scope /Column >>` | Column scope; blank headers retain their column positions |
 | Table data cell | `/TD` with `/A << /O /Table /Headers [ (header-id) ] >>` | Explicit association to its column's header; `/IDTree` resolves every header ID |
+| Merged table cell | One `/TH` or `/TD` with `/RowSpan` and/or `/ColSpan` in its table attributes | One source owner across physical rows and page breaks; empty covered rows retain `/TR`, and covered slots add no duplicate cells |
 | Repeated table header | `/Artifact` with pagination/header attributes | Continued-page paint stays outside the reading order; empty marks reuse the original cell or its `/Link`, which owns each repeated clickable annotation |
 | Fenced code block | `/Code` | All lines of one block share a single `/Code` |
 | Image | `/Figure` with `/Alt` and `/A << /O /Layout /BBox [...] >>` | Alt text from the Markdown `![alt]`; bbox locates the image; linked images retain their `/Figure` inside a `/Link`, including inline and table images |
@@ -50,7 +54,7 @@ The structure tree is a real hierarchy rooted at a single `/Document` element:
 | Backgrounds, panels, zebra stripes, inline-code chips, rules, thematic breaks, blockquote gutter bars | `/Artifact` (BMC…EMC) | Decoration is kept out of the reading order |
 | Running header/footer and page numbers (`PdfOptions.running`, `page_numbers`) | `/Artifact <</Type /Pagination /Subtype /Header\|/Footer>> BDC … EMC` | One pagination artifact per band, text and rule together; never in the reading order and never given an `/MCID` |
 
-Cross-cutting guarantees, all asserted by tests:
+Cross-cutting structure rules:
 
 - **No unmarked content.** Every byte of page content is inside either a
   structure marked-content sequence (`/<Tag> <</MCID n>> BDC … EMC`) or an
@@ -78,7 +82,9 @@ Cross-cutting guarantees, all asserted by tests:
   merged cell do not create duplicate owners. Data cells explicitly name the
   actual header origins intersecting their columns, with unique IDs across
   separate or cached tables, horizontal panels, page continuations, and
-  footnotes. Empty origins add no glyphs or invented labels.
+  footnotes. Empty origins add no glyphs or invented labels. A vertical span
+  records its source-row extent; wholly covered rows remain empty `/TR`
+  elements in the table's ordered child list.
 - **Selectable text preserved.** `/ToUnicode` maps (including ligature glyphs)
   are unchanged, so copy/search still work over the tagged content.
 - **Logical elements span pages.** A source paragraph, link, code block, quote, list,
@@ -123,6 +129,43 @@ This follows the identifier and table-attribute requirements in
 The renderer's existing normalized grid width also supplies missing cells in
 ragged host-created tables. Financial footing strokes remain artifacts rather
 than invented data rows.
+
+## Cells spanning rows and columns
+
+Admitted `TableColumnSpan` and `TableRowSpan` entries share one source origin.
+The writer wraps that cell at its complete column measure, then distributes its
+required text lines across the physical rows it covers before pagination.
+Ordinary cells establish the minimum row depths, and spanning cells add the
+remaining demand. Owner metadata retains sparse active intervals instead of a
+separate owner record for every covered position.
+
+Moving a painted line into a later physical row does not move the cell's
+logical parent. Its marked content still belongs to the original `/TH` or
+`/TD`, and that cell retains its `/RowSpan`, `/ColSpan`, and intersecting header
+IDs across pages. Styled links, formulas and images keep their original cell
+ancestry and annotation ownership. Table stripes follow the source owner
+through its covered rows.
+
+Rows connected by vertical spans can place previously separate inline objects
+on one final baseline. Their combined math ascent/descent envelope is admitted
+before wrapping, with the applicable header reservation retained. Final ink
+extents and padding are stamped after redistribution and used by pagination.
+Rows outside that connected group keep their ordinary fitting path.
+
+The shared native AST retains one column-header row. A header cell that spans
+into body rows cannot repeat independently: its rendered header is not
+automatically repeated and no separator is drawn through that continuing
+rectangle. Other eligible headers keep the existing repeated-paint artifact
+policy. This does not infer additional header tiers or authored row-header
+scopes from the flattened native table.
+
+Horizontal panels preserve complete merged rectangles. A cut header labels its
+visible columns with the local span attributes and header associations. A cut
+body rectangle retains its vertical extent at the origin in a panel that
+selects that origin, while its reduced horizontal geometry produces
+`table_span_fallback`. Selecting only covered columns does not copy the body
+label. Deliberately repeated column-zero context retains its existing panel
+behavior. See [HTML table spans](HTML_TABLE_SPANS.md).
 
 ## Footnotes, citations and return links
 
@@ -203,22 +246,22 @@ independently cover their placement and pagination.
 These are deliberate consequences of a small, line-based, dependency-free writer.
 They are safe (they never corrupt the tree) and are candidates for future beads.
 
-- **Complex table headers and vertical spans** remain unsupported. Header
-  associations cover one column-header row; authored row headers, multiple
-  header tiers, and vertically merged cells retain the documented native
-  projection. [Horizontal spans](HTML_TABLE_SPANS.md) have one logical cell with
-  `/ColSpan` and associations to the actual intersecting header origins. A
-  horizontal panel that cuts a header repeats its label over the visible
-  columns and associates data with that local header. Cut body cells keep
-  rectangular slots. Other spans in that panel stay merged, and a cut
-  triggers `table_span_fallback`.
+- **Complex table header semantics** remain limited to one column-header row.
+  Authored row-header scopes and multiple header tiers are not reconstructed
+  by the native AST. Merged rectangles have `/RowSpan` and `/ColSpan`, with
+  associations to the actual intersecting origins in that one header row.
+  Preserved HTML/EPUB table islands can retain richer authored header markup.
+- **A horizontal panel can cut a merged cell.** Complete rectangles in the
+  panel stay merged. Cut body rectangles retain vertical ownership only where
+  the source origin is selected and use the documented horizontal fallback;
+  this produces `table_span_fallback`.
 
 ## Non-goals
 
 - Formal PDF/UA-1 or WCAG certification, or any dependency on a third-party PDF
   validator in the production build. External validators may be used as
   developer-only spot checks.
-- MathML / complex-table (multiple header tiers, vertical spans) structures, and
+- MathML and arbitrary complex-table header structures, and
   full artifact classification beyond keeping decoration out of the reading order.
 
 ## Verification
@@ -247,6 +290,15 @@ including when the first link wraps across pages and its header repeats.
 `tests/pdf_table_colspan_test.rs` checks merged and empty origins, intersecting
 header associations, continued rows, combined emitted text bounds, panel-local
 projection and fallback, repeated context columns, and parity between emitters.
+
+`tests/pdf_table_rowspan_test.rs` exercises the emitted PDF's font maps, painted
+glyphs, page references, marked-content owners and structure child lists. Its
+cases cover coupled row heights, one merged owner across page breaks, normal
+and suppressed header repetition, wholly covered rows, empty origins, mixed
+formula ink, linked images/formulas, complete and cut panels, invalid metadata,
+cache separation, deterministic output and parity between emitters. These are
+regression definitions; their presence does not establish a passing execution
+or external accessibility certification.
 
 Closing `qw1.9` cited:
 

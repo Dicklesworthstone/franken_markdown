@@ -152,8 +152,15 @@ revoked, including when a refresh transaction fails.
 
 Supported raw HTML uses the shared native lowering path. Headings, lists,
 blockquotes, details summaries, tables, emphasis, code, links, line breaks and
-images become ordinary Flow content. Table `rowspan` and `colspan` retain their
-grid origin through the bounded rectangular projection. Unsupported markup
+images become ordinary Flow content. Table `rowspan` and `colspan` retain one
+logical owner across their complete grid rectangle. The measured preview plans
+row heights from final cell wrapping, images and mathematics before painting;
+covered slots emit no duplicate text, border or accessibility cell. Prepared
+continuation rows participate even when only the first source batch has emitted.
+Reading cells carry optional `rowSpan` and `columnSpan` counts, and the reader
+uses native table span attributes. Native HTML's 65,534-row positive-`rowspan`
+limit still applies to the DOM reader for extremely large resolved row groups;
+the measured preview retains the complete admitted extent. Unsupported markup
 remains inert; this API does not execute HTML.
 
 Every lowered child retains its original enclosing Markdown source span.

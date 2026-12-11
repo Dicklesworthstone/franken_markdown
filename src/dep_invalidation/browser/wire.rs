@@ -429,7 +429,7 @@ fn reading_node(
     node: &AccessibleReadingNode,
     engine: &crate::flow_display::ResumableFlowDisplay,
     index: usize,
-    cell: Option<(usize, usize)>,
+    cell: Option<(usize, usize, usize)>,
 ) -> fmt::Result {
     w.write_str("{\"role\":")?;
     w.string(match node.role {
@@ -459,12 +459,17 @@ fn reading_node(
     w.rect(node.bounds)?;
     w.write_str(",\"enclosingSourceSpan\":")?;
     w.span(node.source_span)?;
-    if let Some((_, span)) = cell
+    if let Some((_, span, _)) = cell
         && span > 1
     {
         write!(w, ",\"columnSpan\":{span}")?;
     }
-    reading_inline::fields(w, node, engine, index, cell.map(|(column, _)| column))?;
+    if let Some((_, _, span)) = cell
+        && span > 1
+    {
+        write!(w, ",\"rowSpan\":{span}")?;
+    }
+    reading_inline::fields(w, node, engine, index, cell.map(|(column, _, _)| column))?;
     w.write_str(",\"children\":[")?;
     if cell.is_none()
         && let Some(mut origins) = engine.table_cell_origins(index)

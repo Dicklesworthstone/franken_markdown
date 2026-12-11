@@ -18,6 +18,7 @@ mod inline_math;
 mod long_content;
 pub(super) mod math;
 mod styled;
+mod table_rows;
 use crate::ast::Align;
 use crate::display::{
     AccessibleReadingNode, AccessibleReadingRole, DisplayImage, DisplayItem, DisplayList,
@@ -236,6 +237,8 @@ impl ResumableFlowDisplay {
         let mut y = 0.0;
         let mut table_edges = Vec::new();
         let mut table_decimals = Vec::new();
+        let mut table_heights = Vec::new();
+        let mut table_row = 0;
         for (block_index, (block, meta)) in self.blocks.iter().zip(&self.metadata).enumerate() {
             if meta.publication_only {
                 continue;
@@ -258,6 +261,8 @@ impl ResumableFlowDisplay {
             if !matches!(block, DisplayBlock::TableRow { .. }) {
                 table_edges.clear();
                 table_decimals.clear();
+                table_heights.clear();
+                table_row = 0;
             }
             let literal_hints = match block {
                 DisplayBlock::Heading { text, .. }
@@ -406,26 +411,21 @@ impl ResumableFlowDisplay {
                         // Preparation owns the complete parsed table even when
                         // step() has only published its header. Inspect references,
                         // not cloned cell text, and stop at the next table/header.
-                        let emitted = self.blocks[block_index..]
-                            .iter()
-                            .zip(&self.metadata[block_index..]);
-                        let waiting = self.prepared.iter().flat_map(|prepared| {
-                            prepared.iter().map(|item| (&item.block, &item.meta))
-                        });
-                        let rows = emitted
-                            .chain(waiting)
-                            .filter(|(_, row_meta)| !row_meta.publication_only)
-                            .enumerate()
-                            .take_while(|(offset, (row, row_meta))| {
-                                *offset == 0
-                                    || (matches!(row, DisplayBlock::TableRow { .. })
-                                        && row_meta.span == span
-                                        && row_meta.list_depth == meta.list_depth
-                                        && row_meta.quote_depth == meta.quote_depth)
-                            })
-                            .map(|(_, row)| row);
-                        (table_edges, table_decimals) =
-                            layout.table_columns(rows, width, styled, &image_sources)?;
+                        (table_edges, table_decimals) = layout.table_columns(
+                            self.table_rows(block_index),
+                            width,
+                            styled,
+                            &image_sources,
+                        )?;
+                        if meta.table_has_row_spans {
+                            table_heights = layout.table_row_heights(
+                                self.table_rows(block_index),
+                                &table_edges,
+                                x,
+                                styled,
+                                &image_sources,
+                            )?;
+                        }
                     }
                     let mut height = options.line_height;
                     let mut children = Vec::new();
@@ -497,7 +497,19 @@ impl ResumableFlowDisplay {
                             span,
                         )?;
                         layout.alignment = Align::None;
-                        height = height.max(used);
+                        let owner_height = if meta.table_has_row_spans {
+                            table_heights[table_row..table_row + meta.cell_row_span(column)]
+                                .iter()
+                                .sum::<f32>()
+                        } else {
+                            0.0
+                        };
+                        if meta.table_has_row_spans && used + 8.0 > owner_height + 0.001 {
+                            return Err(FlowLayoutError::InvalidShapedRun);
+                        }
+                        if meta.cell_row_span(column) == 1 {
+                            height = height.max(used);
+                        }
                         children.push(AccessibleReadingNode {
                             role: if header {
                                 AccessibleReadingRole::TableHeaderCell
@@ -506,11 +518,23 @@ impl ResumableFlowDisplay {
                             },
                             text: text.to_owned(),
                             source_span: span,
-                            bounds: DisplayRect::new(cx, y, cell_width, 0.0),
+                            bounds: DisplayRect::new(
+                                cx,
+                                y,
+                                cell_width,
+                                if meta.table_has_row_spans {
+                                    owner_height
+                                } else {
+                                    0.0
+                                },
+                            ),
                             children: Vec::new(),
                         });
                     }
-                    height += 8.0;
+                    height = table_heights
+                        .get(table_row)
+                        .copied()
+                        .unwrap_or(height + 8.0);
                     let footing_height = financial::footing_height(&meta.table_footing);
                     for (rule, edges) in meta.table_footing.iter().zip(table_edges.windows(2)) {
                         let strokes = financial::stroke_count(*rule);
@@ -530,7 +554,9 @@ impl ResumableFlowDisplay {
                     }
                     height += footing_height;
                     for child in &mut children {
-                        child.bounds.height = height;
+                        if !meta.table_has_row_spans {
+                            child.bounds.height = height;
+                        }
                         layout.vector(
                             child.bounds,
                             VectorShapeType::TableBorder,
@@ -538,6 +564,10 @@ impl ResumableFlowDisplay {
                             span,
                         )?;
                     }
+                    let reading_height = children
+                        .iter()
+                        .map(|child| child.bounds.height)
+                        .fold(height, f32::max);
                     layout.list.push_reading_node(AccessibleReadingNode {
                         role: if header {
                             AccessibleReadingRole::TableHeaderRow
@@ -546,10 +576,11 @@ impl ResumableFlowDisplay {
                         },
                         text: meta.table_reading_text(cells),
                         source_span: span,
-                        bounds: DisplayRect::new(x, y, width, height),
+                        bounds: DisplayRect::new(x, y, width, reading_height),
                         children,
                     });
                     y += height;
+                    table_row += 1;
                 }
                 DisplayBlock::UnresolvedAsset(asset) => {
                     let result = resolved.get(&asset.id);

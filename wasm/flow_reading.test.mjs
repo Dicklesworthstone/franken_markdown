@@ -66,6 +66,28 @@ test("reading snapshots retain merged table origins and reject invalid column sp
     code("INVALID_READING_DATA"));
 });
 
+test("reading snapshots preserve vertical owners without inventing covered cells", async () => {
+  const owner = node("table-cell", "Owner", { columnSpan: 2, rowSpan: 3 });
+  const document = await readFlowDocument(new ReadingSession([
+    node("table-row", "Owner | Upper", { children: [owner, node("table-cell", "Upper")] }),
+    node("table-row", "Middle", { children: [node("table-cell", "Middle")] }),
+    node("table-row", "Lower", { children: [node("table-cell", "Lower")] }),
+  ]));
+  owner.rowSpan = 7;
+  assert.equal(document.nodes[1].rowSpan, 3);
+  assert.equal(document.nodes[1].columnSpan, 2);
+  assert.equal(document.roots[1].children.length, 1);
+  assert.equal(document.roots[2].children.length, 1);
+  assert.equal(document.find("Owner").matches.length, 1);
+  assert.equal(document.nodes[2].rowSpan, undefined);
+  for (const rowSpan of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, "2", null]) {
+    const row = node("table-row", "", { children: [node("table-cell", "", { rowSpan })] });
+    await assert.rejects(readFlowDocument(new ReadingSession([row])), code("INVALID_READING_DATA"));
+  }
+  await assert.rejects(readFlowDocument(new ReadingSession([node("paragraph", "x", { rowSpan: 2 })])),
+    code("INVALID_READING_DATA"));
+});
+
 test("glossary ownership and reading offsets survive page boundaries", async () => {
   const definitionPart = { listId: "7", partIndex: 0, kind: "term" };
   const term = node("paragraph", "Café", { definitionPart });

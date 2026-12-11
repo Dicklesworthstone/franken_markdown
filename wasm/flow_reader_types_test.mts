@@ -19,6 +19,10 @@ for (const session of sessions) {
     token: { revision: 1n, layoutRevision: "1" },
     limits: { maxNodes: 200 },
   });
+  const rowSpan: number | undefined = document.nodes[0].rowSpan;
+  const columnSpan: number | undefined = document.nodes[0].columnSpan;
+  void rowSpan;
+  void columnSpan;
   const view = new FlowReaderView(element);
   view.render(document);
   const result = document.find("example", { asciiCaseInsensitive: true, maxMatches: 20 });

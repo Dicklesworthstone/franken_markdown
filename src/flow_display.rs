@@ -248,6 +248,10 @@ struct BlockMeta {
     // Empty means an ordinary rectangular row; zero marks a covered slot.
     // Origins retain their physical column count for both layout paths.
     table_col_spans: Vec<usize>,
+    // Full vertical extent at each origin; zero marks a covered source slot.
+    table_row_spans: Vec<usize>,
+    // Shared table policy is known even before its first vertical origin emits.
+    table_has_row_spans: bool,
     // Opt-in table presentation remains attached to real source rows.
     table_footing: Vec<crate::table_format::FootingRule>,
     // Numeric boundary resolved from the source AST before note projection.
@@ -585,19 +589,25 @@ impl ResumableFlowDisplay {
         let mut math_bytes = 0usize;
         let math_byte_limit = FlowLayoutOptions::default().max_total_shape_bytes;
         let mut y = 0.0;
+        let mut table_heights = Vec::new();
+        let mut table_row = 0;
         let resolved: HashMap<_, _> = self
             .resolved_assets
             .iter()
             .filter(|result| result.generation == self.generation)
             .map(|result| (result.request_id, result))
             .collect();
-        for (block, meta) in self.blocks.iter().zip(&self.metadata) {
+        for (block_index, (block, meta)) in self.blocks.iter().zip(&self.metadata).enumerate() {
             if meta.publication_only {
                 continue;
             }
             let x = f32::from(meta.list_depth) * 20.0 + f32::from(meta.quote_depth) * 16.0;
             let width = (800.0 - x).max(1.0);
             let span = meta.span;
+            if !matches!(block, DisplayBlock::TableRow { .. }) {
+                table_heights.clear();
+                table_row = 0;
+            }
             if block.is_empty_definition(meta) {
                 push_reading(
                     &mut list,
@@ -833,6 +843,13 @@ impl ResumableFlowDisplay {
                 }
                 DisplayBlock::TableHeader { cells } | DisplayBlock::TableRow { cells } => {
                     let header = matches!(block, DisplayBlock::TableHeader { .. });
+                    if meta.table_has_row_spans && table_heights.is_empty() {
+                        table_heights = table_spans::estimated_row_heights(
+                            self.table_rows(block_index),
+                            width,
+                            &images,
+                        );
+                    }
                     let cell_width = width / cells.len().max(1) as f32;
                     let role = if header { "heading" } else { "text" };
                     let estimated_cells: Vec<_> = cells
@@ -856,18 +873,22 @@ impl ResumableFlowDisplay {
                             )
                         })
                         .collect();
-                    let row_height = estimated_cells
-                        .iter()
-                        .filter_map(|content| content.as_ref().map(|content| content.height))
-                        .fold(20.0_f32, f32::max);
+                    let row_height = table_heights.get(table_row).copied().unwrap_or_else(|| {
+                        estimated_cells
+                            .iter()
+                            .filter_map(|content| content.as_ref().map(|content| content.height))
+                            .fold(20.0_f32, f32::max)
+                    });
                     let bounds = DisplayRect::new(x, y, width, row_height);
-                    push_vector(
-                        &mut list,
-                        bounds,
-                        VectorShapeType::TableBorder,
-                        "table-border",
-                        span,
-                    );
+                    if !meta.table_has_row_spans {
+                        push_vector(
+                            &mut list,
+                            bounds,
+                            VectorShapeType::TableBorder,
+                            "table-border",
+                            span,
+                        );
+                    }
                     let mut children = Vec::new();
                     for ((index, cell), estimated) in cells.iter().enumerate().zip(estimated_cells)
                     {
@@ -877,6 +898,23 @@ impl ResumableFlowDisplay {
                         }
                         let cell_x = x + index as f32 * cell_width;
                         let merged_width = cell_width * span_columns as f32;
+                        let cell_height = if meta.table_has_row_spans {
+                            table_heights[table_row..table_row + meta.cell_row_span(index)]
+                                .iter()
+                                .sum()
+                        } else {
+                            row_height
+                        };
+                        let cell_bounds = DisplayRect::new(cell_x, y, merged_width, cell_height);
+                        if meta.table_has_row_spans {
+                            push_vector(
+                                &mut list,
+                                cell_bounds,
+                                VectorShapeType::TableBorder,
+                                "table-border",
+                                span,
+                            );
+                        }
                         if let Some(content) = estimated {
                             content.paint(&mut list);
                         } else {
@@ -897,7 +935,7 @@ impl ResumableFlowDisplay {
                             },
                             text: cell.clone(),
                             source_span: span,
-                            bounds: DisplayRect::new(cell_x, y, merged_width, row_height),
+                            bounds: cell_bounds,
                             children: Vec::new(),
                         });
                     }
@@ -926,6 +964,10 @@ impl ResumableFlowDisplay {
                             );
                         }
                     }
+                    let reading_height = children
+                        .iter()
+                        .map(|child| child.bounds.height)
+                        .fold(row_height, f32::max);
                     list.push_reading_node(AccessibleReadingNode {
                         role: if header {
                             AccessibleReadingRole::TableHeaderRow
@@ -934,10 +976,13 @@ impl ResumableFlowDisplay {
                         },
                         text: meta.table_reading_text(cells),
                         source_span: span,
-                        bounds,
+                        bounds: DisplayRect::new(x, y, width, reading_height),
                         children,
                     });
-                    y += row_height + 4.0 + footing_height;
+                    y += row_height
+                        + if meta.table_has_row_spans { 0.0 } else { 4.0 }
+                        + footing_height;
+                    table_row += 1;
                 }
                 DisplayBlock::UnresolvedAsset(asset) => {
                     let result = resolved.get(&asset.id);
@@ -1247,8 +1292,9 @@ fn prepare_document(
                             FlowDisplayError::BudgetExceeded("table alignment bytes".to_owned())
                         })?;
                     let alignments: std::sync::Arc<[Align]> = table.align.as_slice().into();
-                    let column_spans = table.column_spans().unwrap_or(&[]);
-                    if table.align.contains(&Align::Decimal) && column_spans.is_empty() {
+                    let geometry = table.spans().unwrap_or_default();
+                    let mut span_cursor = geometry.cursor();
+                    if table.align.contains(&Align::Decimal) && geometry.is_empty() {
                         let columns = table
                             .rows
                             .iter()
@@ -1293,12 +1339,23 @@ fn prepare_document(
                                 .as_ref()
                                 .map_or(index, |rows| rows[index - 1].source_index + 1)
                         };
-                        row_meta.table_col_spans = table_spans::row_map(
-                            column_spans,
-                            source_row,
-                            row.len(),
-                            output.remaining_bytes(),
-                        )?;
+                        row_meta.table_has_row_spans = !geometry.rows.is_empty();
+                        if row_meta.table_has_row_spans {
+                            (row_meta.table_col_spans, row_meta.table_row_spans) =
+                                table_spans::row_maps(
+                                    &mut span_cursor,
+                                    source_row,
+                                    row.len(),
+                                    output.remaining_bytes(),
+                                )?;
+                        } else {
+                            row_meta.table_col_spans = table_spans::row_map(
+                                geometry.columns,
+                                source_row,
+                                row.len(),
+                                output.remaining_bytes(),
+                            )?;
+                        }
                         if let Some(financial) = &financial {
                             row_meta.table_source_row = Some(if index == 0 {
                                 0
@@ -1327,7 +1384,8 @@ fn prepare_document(
                             }
                         }
                         let mut remaining = output.remaining_bytes()
-                            - row_meta.table_col_spans.len() * std::mem::size_of::<usize>();
+                            - (row_meta.table_col_spans.len() + row_meta.table_row_spans.len())
+                                * std::mem::size_of::<usize>();
                         for cell in row {
                             let (text, runs, images, rest) = inline::collect(
                                 &notes.inlines(cell),

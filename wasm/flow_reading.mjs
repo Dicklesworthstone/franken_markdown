@@ -612,11 +612,13 @@ export async function readFlowDocument(session, options = {}) {
     if (depth > budget.maxDepth || nodes.length >= budget.maxNodes)
       fail("READING_LIMIT", "reading node/depth limit exceeded");
     seen.add(raw);
-    const { role, text, children: input, level, anchorId, anchorAlias, inlineRuns, imageLink, listPath, columnSpan } = raw;
+    const { role, text, children: input, level, anchorId, anchorAlias, inlineRuns, imageLink, listPath, columnSpan, rowSpan } = raw;
     if (!ROLES.has(role) || typeof text !== "string" || !Array.isArray(input))
       invalid("invalid reading node");
     if (columnSpan !== undefined && (!CELLS.has(role) || !integer(columnSpan, 1000) || columnSpan < 1))
       invalid("invalid table cell column span");
+    if (rowSpan !== undefined && (!CELLS.has(role) || !integer(rowSpan, Number.MAX_SAFE_INTEGER) || rowSpan < 1))
+      invalid("invalid table cell row span");
     textUnits += text.length;
     if (textUnits > budget.maxTextUnits || input.length > budget.maxNodes - nodes.length)
       fail("READING_LIMIT", "reading retention limit exceeded");
@@ -636,6 +638,7 @@ export async function readFlowDocument(session, options = {}) {
       index: nodes.length, role, text, bounds,
       ...(part === undefined ? {} : { definitionPart: part }),
       ...(columnSpan === undefined ? {} : { columnSpan }),
+      ...(rowSpan === undefined ? {} : { rowSpan }),
       anchorId: yield* anchorMetadata(anchorId, role, nodes.length),
       ...(anchorAlias == null ? {} : { anchorAlias: yield* anchorMetadata(anchorAlias, role, nodes.length) }),
       ...(yield* inlineMetadata(captured, budget, retained)),

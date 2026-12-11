@@ -205,12 +205,21 @@ mathematics and embedded images remain attached to their source cells; decimal
 alignment and financial footing rules follow the corresponding source columns
 across panels.
 
-Horizontal merged cells retain their combined width and omit interior borders
-when their complete source-column range fits in a panel. A header that
-crosses a panel boundary repeats its label, styles and links over the
-columns it covers in each panel. A cut body span keeps rectangular slots;
-complete spans elsewhere in the same panel stay merged. SVG reports
-`svg_table_span_fallback` once per affected authored table.
+Merged cells retain their combined width and height. Ordinary row heights are
+established from final-width rich-cell wrapping before vertical span demands
+are distributed over their participating rows. Each logical owner paints its
+content once; interior horizontal and vertical borders are omitted, and a
+vertically merged header keeps its fill over the complete cell. Only heights
+survive the measurement pass, so the poster does not retain a second complete
+shaped table.
+
+A cell keeps its complete geometry when its source-column range fits in a
+panel. A header that crosses a panel boundary repeats its label, styles and
+links over the columns it covers in each panel, retaining its vertical extent.
+A cut body span uses rectangular column slots and keeps a single-column
+vertical owner where its original source cell remains visible. Complete spans
+elsewhere in the same panel stay merged. SVG reports `svg_table_span_fallback`
+once per affected authored table.
 
 List items share a gutter measured from their actual font and largest marker;
 when a usable hanging layout cannot fit, the complete marker wraps above the

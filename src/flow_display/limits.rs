@@ -399,6 +399,11 @@ impl<'a> Projection<'a> {
             .saturating_mul(std::mem::size_of::<usize>()))?;
         add(item
             .meta
+            .table_row_spans
+            .len()
+            .saturating_mul(std::mem::size_of::<usize>()))?;
+        add(item
+            .meta
             .table_footing
             .len()
             .saturating_mul(std::mem::size_of::<crate::table_format::FootingRule>()))?;

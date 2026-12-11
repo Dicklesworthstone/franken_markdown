@@ -301,6 +301,7 @@ export class FlowReaderView {
           el = make("div");
       }
       if (node.columnSpan > 1) el.setAttribute("colspan", String(node.columnSpan));
+      if (node.rowSpan > 1) el.setAttribute("rowspan", String(node.rowSpan));
       // Programmatic focus only; do not put every paragraph in the Tab order.
       el.tabIndex = -1;
       el.setAttribute("data-flow-node", String(node.index));

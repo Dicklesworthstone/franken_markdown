@@ -55,13 +55,24 @@ Omitting `profile` preserves the existing default. `fmd.verify_book` accepts the
 same option; use it with the same source set when diagnosing a `strictLinks`
 failure. Unknown names and non-string values are rejected before expansion.
 
+Set `smartPunctuation: true` to use curly quotes and apostrophes, en/em dashes
+and ellipses throughout the edition. This is a source option shared by PDF,
+EPUB and site output, including included Markdown. The engine applies it before
+deriving chapter titles and heading IDs, then keeps links attached to their
+original heading or note even when transformed headings collide. Escaped and
+entity-authored punctuation stays literal; code, math, raw HTML prose, external
+URLs and image destinations retain their original content. Parser diagnostics
+and link locations retain their source coordinates. Use the same flag with
+`fmd.verify_book` and `strictLinks` to check the exact publication. Omission and
+`false` retain existing output; other JSON types, including `null`, are refused.
+
 Links and images inside an included source resolve from that source's directory,
 including nested includes, selected lines/anchors, reference definitions and
 supported HTML URL attributes. If `guide/intro.md` includes `parts/body.md`,
 `![Plot](plot.svg)` in that fragment uses the explicit image key
 `parts/plot.svg`; `[Next](next.md#setup)` targets `parts/next.md#setup`.
 Fragment-only links such as `#setup` still address the containing chapter.
-Code examples, labels and titles retain their original text. A destination
+Path rebasing preserves the text of code examples, labels and titles. A destination
 that escapes the defining source's logical root stays outside that root after
 expansion and cannot capture an unrelated chapter or image in the receiving
 directory. `fmd.verify_book` checks the same origin-aware expanded links.

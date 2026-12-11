@@ -6,15 +6,15 @@
 use std::collections::BTreeMap;
 
 use crate::book::validation::LinkReport;
-use crate::book::{BookInput, BookRenderer, render_book_site};
+use crate::book::{BookInput, BookParseOptions, BookRenderer, render_book_site};
 use crate::mcp::ERROR_INPUT_ERROR;
 use crate::{HtmlOptions, PdfASettings, PdfOptions};
 
 use super::{
     AUTHORING_PROFILE, ERROR_INPUT_TOO_LARGE, ERROR_RENDER_FAILED, Field, HTML_FIELDS,
-    JsonValue as Json, PDF_FIELDS, ToolError, authoring_profile, base64_encode, boolean,
-    engine_failure, epub_options, html_options, invalid_options, pdf_options, resources, string,
-    wrap_text_content,
+    JsonValue as Json, PDF_FIELDS, SMART_PUNCTUATION, ToolError, authoring_profile, base64_encode,
+    boolean, engine_failure, epub_options, html_options, invalid_options, pdf_options, resources,
+    string, wrap_text_content,
 };
 
 const MAX_SOURCES: usize = 4096;
@@ -41,6 +41,7 @@ const VERIFICATION_FIELDS: &[Field] = &[
 
 pub(super) const SOURCE_FIELDS: &[Field] = &[
     AUTHORING_PROFILE,
+    SMART_PUNCTUATION,
     (
         "chapters",
         "array",
@@ -93,9 +94,9 @@ pub(super) fn fields() -> Vec<Field> {
         .chain(HTML_FIELDS)
         .chain(PDF_FIELDS)
     {
-        // Both PDF modes now use the chapter-aware book pipeline. Books parse
-        // their chapters themselves and do not apply smart punctuation.
-        if !matches!(field.0, "markdown" | "interactiveHtml" | "smartPunctuation") {
+        // Source options are shared by every output; editable HTML is not a
+        // book publication format.
+        if !matches!(field.0, "markdown" | "interactiveHtml") {
             fields.entry(field.0).or_insert(field);
         }
     }
@@ -109,7 +110,7 @@ pub(super) fn verification_fields() -> Vec<Field> {
         .chain(VERIFICATION_FIELDS)
         .chain(PDF_FIELDS)
     {
-        if !matches!(field.0, "markdown" | "smartPunctuation") {
+        if field.0 != "markdown" {
             fields.entry(field.0).or_insert(field);
         }
     }
@@ -122,8 +123,7 @@ pub(super) fn verification_admission_schema() -> Json {
     let pdf_only = PDF_FIELDS
         .iter()
         .filter(|field| {
-            !matches!(field.0, "markdown" | "smartPunctuation")
-                && !SOURCE_FIELDS.iter().any(|source| source.0 == field.0)
+            field.0 != "markdown" && !SOURCE_FIELDS.iter().any(|source| source.0 == field.0)
         })
         .map(|field| (field.0.to_string(), Json::Bool(false)))
         .collect();
@@ -381,9 +381,12 @@ fn sources(args: &Json, limit: u64) -> Result<(Vec<BookInput>, Vec<BookInput>), 
 }
 
 fn renderer(args: &Json, limit: u64) -> Result<BookRenderer, ToolError> {
-    let profile = authoring_profile(args)?;
+    let options = BookParseOptions {
+        profile: authoring_profile(args)?,
+        smart_punctuation: boolean(args, "smartPunctuation"),
+    };
     let (chapters, includes) = sources(args, limit)?;
-    BookRenderer::from_sources_with_profile(&chapters, &includes, profile).map_err(input_error)
+    BookRenderer::from_sources_with_options(&chapters, &includes, options).map_err(input_error)
 }
 
 fn link_analysis_error(error: crate::RenderError) -> ToolError {

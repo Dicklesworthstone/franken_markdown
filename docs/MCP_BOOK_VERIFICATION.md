@@ -17,6 +17,16 @@ under the selected dialect. Strict publication checks that same parsed book.
 Omission preserves the existing extended grammar; invalid values are refused
 before source processing. This source option is independent of PDF/A's `pdfA`.
 
+Both verification targets also accept `smartPunctuation: true`, matching the
+source-aware punctuation policy of `fmd.render_book`. Supply the same value for
+verification and publication: heading and note links keep their original target
+identity when punctuation changes IDs or creates collisions, and PDF checks see
+the final typographic text. This policy applies to included Markdown and retains
+original link locations and parser-diagnostic byte coordinates. It is a source
+option, so navigation-only checks accept it without PDF options or resources.
+Omission and `false` retain the existing reports. Non-boolean values are argument
+errors before source processing.
+
 ## Check and repair
 
 Use this object as the `params` of `tools/call`:

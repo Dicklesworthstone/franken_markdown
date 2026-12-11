@@ -424,6 +424,11 @@ struct RenderStyleArgs {
     /// or high-contrast-dark. Overrides the configured appearance.
     #[arg(long, value_name = "APPEARANCE")]
     appearance: Option<SystemAppearance>,
+    /// Override one shared theme colour token as TOKEN=#HEX (e.g. accent=#0b5fff,
+    /// fg=#102030, bg=#fbfaf7, code-bg=#f0f4f8). Repeatable. Applies to HTML, PDF,
+    /// EPUB, and SVG from the same theme model.
+    #[arg(long = "theme-color", value_name = "TOKEN=#HEX")]
+    theme_colors: Vec<String>,
     /// Document title (defaults to the first heading).
     #[arg(long)]
     title: Option<String>,
@@ -1066,6 +1071,11 @@ fn run_watch(args: WatchArgs, global_json: bool, no_config: bool) -> ExitCode {
     }
     let profile = profile.or(config.render.profile);
     let mut page_theme = config.to_theme_with_appearance(args.style.appearance);
+    if let Err(message) =
+        page_theme.apply_color_overrides(args.style.theme_colors.iter().map(String::as_str))
+    {
+        return fail_json(64, "usage_error", &message, json);
+    }
     if let Err(code) = apply_pdf_page_style(&args.style, args.to, &config, &mut page_theme, json) {
         return code;
     }
@@ -1874,6 +1884,11 @@ fn run_render_with_preview(
     }
 
     let mut theme = config.to_theme_with_appearance(args.style.appearance);
+    if let Err(message) =
+        theme.apply_color_overrides(args.style.theme_colors.iter().map(String::as_str))
+    {
+        return fail_json(64, "usage_error", &message, json);
+    }
     if let Some(font) = args.font {
         theme = theme.with_font(font.into());
     }
@@ -3012,6 +3027,11 @@ fn run_batch(mut args: BatchArgs, global_json: bool, no_config: bool) -> ExitCod
     }
     apply_config_render_defaults(&mut args.style, &config.render);
     let mut theme = config.to_theme_with_appearance(args.style.appearance);
+    if let Err(message) =
+        theme.apply_color_overrides(args.style.theme_colors.iter().map(String::as_str))
+    {
+        return fail_json(64, "usage_error", &message, json);
+    }
     if let Some(font) = args.font {
         theme = theme.with_font(font.into());
     }

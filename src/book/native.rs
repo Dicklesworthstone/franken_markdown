@@ -77,7 +77,7 @@ pub(crate) struct BookArgs {
     #[arg(long, value_enum, default_value_t = BookTarget::Both)]
     to: BookTarget,
     /// Check expanded HTML navigation only; write no publications. Exit 65 for findings.
-    #[arg(long, conflicts_with_all = ["out", "out_dir", "to", "css", "font", "appearance", "title", "author", "lang", "max_pdf_image_bytes", "deny_broken_links", "robot_triage", "pdf_fonts", "pdf_font_faces", "pdf_font_weights", "font_scale", "page_size", "margin_top_pt", "margin_right_pt", "margin_bottom_pt", "margin_left_pt", "pdf_baseline_grid_pt", "pdf_line_numbers", "toc_depth", "book_publishing", "pdf_spacing"])]
+    #[arg(long, conflicts_with_all = ["out", "out_dir", "to", "css", "font", "appearance", "theme_colors", "title", "author", "lang", "max_pdf_image_bytes", "deny_broken_links", "robot_triage", "pdf_fonts", "pdf_font_faces", "pdf_font_weights", "font_scale", "page_size", "margin_top_pt", "margin_right_pt", "margin_bottom_pt", "margin_left_pt", "pdf_baseline_grid_pt", "pdf_line_numbers", "toc_depth", "book_publishing", "pdf_spacing"])]
     check_links: bool,
     /// Verify the configured assembled PDF without writing publications.
     /// Use --json for the complete report; exit 65 when findings are present.
@@ -118,6 +118,10 @@ pub(crate) struct BookArgs {
     /// or high-contrast-dark. Overrides native configuration for every format.
     #[arg(long, value_name = "APPEARANCE")]
     appearance: Option<SystemAppearance>,
+    /// Override one shared theme colour token as TOKEN=#HEX (e.g. accent=#0b5fff,
+    /// fg=#102030, bg=#fbfaf7). Repeatable. Applies to HTML, PDF, and EPUB.
+    #[arg(long = "theme-color", value_name = "TOKEN=#HEX")]
+    theme_colors: Vec<String>,
     /// Host TrueType or CFF1 font as SLOT=PATH, applied to HTML, PDF and EPUB. Repeatable.
     /// Slots: body-regular, body-bold, body-italic, body-bold-italic, mono-regular.
     #[arg(long = "pdf-font", value_name = "SLOT=PATH")]
@@ -354,6 +358,9 @@ fn run(mut args: BookArgs, no_config: bool) -> Result<Receipt, Failure> {
         smart_punctuation: args.smart_punctuation.unwrap_or(false),
     };
     let mut theme = config.to_theme_with_appearance(args.appearance);
+    theme
+        .apply_color_overrides(args.theme_colors.iter().map(String::as_str))
+        .map_err(|message| error(64, "usage_error", message))?;
     if let Some(font) = args.font.as_deref() {
         theme = theme.with_font(
             FontFamily::parse(font)

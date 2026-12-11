@@ -7,6 +7,7 @@ export interface BookWorkerCapture {
   readonly retainedInputRevision?: number;
 }
 export interface BookPreviewOutput extends BookWorkerCapture {
+  readonly smartPunctuation?: true;
   /** Explicit appearance preset acknowledged by the retained native renderer. */
   readonly appearance?: BookOptions["appearance"];
   /** Explicit authoring dialect acknowledged by the retained native renderer. */
@@ -121,14 +122,15 @@ export interface BookWorker {
   /** Source-only structural/accessibility inspection under the captured profile.
    * Other publication options, images, fonts and include sources are ignored
    * and are not transferred to the worker. Explicit profiles require matching
-   * native analysis and worker receipts; they never silently use a default. */
+   * native analysis and worker receipts; they never silently use a default.
+   * Original-source inspection explicitly rejects smartPunctuation: true. */
   render(
     files: readonly BookFile[],
     format: "inspection",
     options?: BookOptions,
     request?: { signal?: AbortSignal },
   ): Promise<BookInspectionOutput>;
-  /** Expanded local HTML navigation checks. Authoring profile and include policy
+  /** Expanded local HTML navigation checks. Authoring profile, punctuation and include policy
    * are captured; images, fonts and presentation settings are never transferred. */
   render(
     files: readonly BookFile[],
@@ -145,7 +147,7 @@ export interface BookWorker {
     options?: BookOptions,
     request?: { signal?: AbortSignal },
   ): Promise<BookSearchIndexWorkerOutput>;
-  /** Parser diagnostics use the captured authoring profile and include policy.
+  /** Parser diagnostics use the captured authoring profile, punctuation and include policy.
    * No image/font/presentation authority is read or transferred. One-shot only. */
   render(
     files: readonly BookFile[],

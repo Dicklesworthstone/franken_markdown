@@ -338,6 +338,9 @@ export interface FmdSvgRenderOutput extends FmdRenderOutput {
 
 /** Explicit source bundle shared by one-shot book publications. */
 export interface FmdBookSourceOptions {
+  /** Source-aware prose punctuation for every chapter and include. False or
+   * omission keeps legacy output; true requires matching additive WASM exports. */
+  smartPunctuation?: boolean;
   /** Expand selected sources in Rust (default true); never read external files.
    * Disabling expansion requires includeSources to be empty.
    */

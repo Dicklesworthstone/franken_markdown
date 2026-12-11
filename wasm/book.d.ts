@@ -48,6 +48,10 @@ export interface BookOptions {
    * Omitted preserves the extension-enabled default. Selected before includes and source parsing;
    * explicit values require matching FmdBook source-profile constructors. */
   profile?: FmdAuthoringProfile;
+  /** Parse prose punctuation from original chapter/include source. False or
+   * omission preserves literal punctuation. True requires matching source-aware
+   * constructors; escapes, code, URLs and diagnostic byte ranges are preserved. */
+  smartPunctuation?: boolean;
   /** Expand includes in Rust (default true). False preserves literal source. */
   expandIncludes?: boolean;
   /** Explicit include-only UTF-8 files; never chapters or EPUB spine items.
@@ -150,6 +154,8 @@ export interface BookOptions {
 }
 
 export interface BookOutput {
+  /** Present only after the native parsed book acknowledged this policy. */
+  readonly smartPunctuation?: true;
   /** Explicit appearance preset applied by the native renderer. */
   readonly appearance?: FmdAppearance;
   /** Present after the native renderer applied an explicit authoring dialect. */
@@ -216,6 +222,12 @@ export interface BookSourceSetOptions extends BookSourceUpdateOptions {
 
 /** Parsed WASM book. Dispose in a finally block when repeated exports finish. */
 export interface BookSession {
+  /** The active source parse policy, also retained by source replacements. */
+  readonly smartPunctuation: boolean;
+  /** Atomically reparse retained source with a different punctuation policy.
+   * Keeps sourceRevision unchanged; source bytes and supplied assets are retained.
+   * A rejected rebuild preserves the previous book. Requires matching WASM. */
+  setSmartPunctuation(enabled: boolean): BookSession;
   readonly chapterCount: number;
   /** Original chapter plus include-source UTF-8 bytes, counted once each. */
   readonly sourceLength: number;
@@ -336,6 +348,7 @@ export interface BookSourceDiagnosticsReport {
   readonly summary: Readonly<{ chapters: number; diagnostics: number }>;
 }
 export interface BookSourceDiagnosticsOutput {
+  readonly smartPunctuation?: true;
   readonly format: "book-diagnostics";
   readonly mimeType: "application/json";
   readonly extension: "json";
@@ -344,8 +357,8 @@ export interface BookSourceDiagnosticsOutput {
   blob(): Blob;
   filename(baseName?: string): string;
 }
-/** Source-only parsing check with guaranteed session disposal. Authoring profile
- * and include policy are captured; image/font/presentation properties are not read. Reports contain
+/** Source-only parsing check with guaranteed session disposal. Authoring profile,
+ * punctuation and include policy are captured; image/font/presentation properties are not read. Reports contain
  * complete diagnostics for at most 4096 chapters/diagnostics in 4 MiB, plus a
  * separate 2 MiB original-source metadata allowance (6 MiB total). */
 export function checkBookSourceDiagnostics(
@@ -412,6 +425,7 @@ export interface BookSearchIndex {
   }[];
 }
 export interface BookSearchIndexOutput {
+  readonly smartPunctuation?: true;
   readonly format: "book-search-index";
   readonly mimeType: "application/json";
   readonly extension: "json";
@@ -422,7 +436,7 @@ export interface BookSearchIndexOutput {
   blob(): Blob;
   filename(baseName?: string): string;
 }
-/** Expand selected sources and index with guaranteed disposal. Only profile,
+/** Expand selected sources and index with guaranteed disposal. Only profile, smartPunctuation,
  * includeSources and expandIncludes are read; assets/settings are not loaded.
  * An unsupported native package fails explicitly without rendering the site. */
 export function buildBookSearchIndex(
@@ -437,6 +451,7 @@ export function parseBookSearchIndex(
 ): BookSearchIndex;
 
 export interface BookLinksOutput {
+  readonly smartPunctuation?: true;
   readonly format: "book-links";
   readonly mimeType: "application/json";
   readonly extension: "json";
@@ -447,7 +462,7 @@ export interface BookLinksOutput {
   blob(): Blob;
   filename(baseName?: string): string;
 }
-/** Expand and check with guaranteed disposal. Only profile, includeSources and
+/** Expand and check with guaranteed disposal. Only profile, smartPunctuation, includeSources and
  * expandIncludes are used; fonts, images and presentation settings are ignored.
  * Use the worker "links" route for cancellation of synchronous Rust work. */
 export function checkBookLinks(
@@ -510,6 +525,7 @@ export interface BookPdfVerificationReport {
   }>;
 }
 export interface BookPdfVerificationOutput {
+  readonly smartPunctuation?: true;
   /** Explicit appearance preset used for the verified layout. */
   readonly appearance?: FmdAppearance;
   readonly format: "book-pdf-verification";
@@ -547,6 +563,7 @@ export interface BookChapterPreview {
   readonly html: string;
 }
 export interface BookChapterPreviewOutput {
+  readonly smartPunctuation?: true;
   /** Explicit appearance preset applied to the selected chapter. */
   readonly appearance?: FmdAppearance;
   /** Explicit authoring dialect applied to the selected chapter. */
@@ -600,6 +617,8 @@ export interface BookSourceRenameOutput {
   blob(): Blob;
 }
 export interface BookSourceRenameOptions extends Pick<BookOptions, "includeSources" | "profile" | "expandIncludes"> {
+  /** Rename works on literal source; true is explicitly unsupported. */
+  smartPunctuation?: false;
   /** Complete inventory of currently supplied image destination keys. Omission
    * means no supplied images. Keys are captured, trimmed and checked for
    * duplicates; image bytes are never requested. At most 4096 keys, 4096 UTF-8

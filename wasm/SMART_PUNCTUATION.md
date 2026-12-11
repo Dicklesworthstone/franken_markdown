@@ -60,24 +60,97 @@ validation and ownership rules. Both the worker and client check the completed
 output's punctuation receipt against the captured request. A publication is
 refused if any target silently dropped a requested policy.
 
+## Books and retained sources
+
+Book PDF, EPUB and offline-site exports accept the same option. The `./book`
+entry point retains the selected source policy across chapter/include updates,
+source-set replacements, chapter previews, rendered search indexes, link checks,
+parser diagnostics and assembled-PDF verification:
+
+```js
+import { createBook } from "@franken-suite/franken-markdown/book";
+
+const session = await createBook([
+  { path: "intro.md", source: '# "Introduction"\n\n{{#include shared.md}}' },
+], {
+  profile: "commonmark-gfm",
+  smartPunctuation: true,
+  includeSources: [{ path: "shared.md", source: '"Shared prose" -- ready...' }],
+});
+try {
+  const pdf = session.renderPdf();
+  const epub = session.renderEpub();
+  const site = session.renderSite();
+  const verified = session.verifyPdf();
+  console.assert([pdf, epub, site, verified].every(output => output.smartPunctuation === true));
+
+  session.setSmartPunctuation(false); // Reparse the retained original sources.
+  console.assert(session.smartPunctuation === false);
+} finally {
+  session.dispose();
+}
+```
+
+Policy changes rebuild source-derived documents atomically, retaining supplied
+assets, publication settings and the source revision. A failed rebuild keeps
+the previous book. Changing the option on a retained worker request rebuilds
+its book and invalidates cached outputs; source-only deltas retain the policy
+of their acknowledged capture. The `./book-worker` publication API uses one
+captured policy for PDF, EPUB, site, strict link preflight and final PDF/link
+verification. Workers check both capture and output acknowledgments, including
+cached results and selected-chapter previews. Source-only link, diagnostic and
+search operations do not inspect image, font or presentation resources.
+
+The root `renderBookPdf` and `renderBookSite` helpers also accept the option,
+including explicit include sources and disabled expansion. Root PDF/A and
+appearance selection remain available through the `./book` entry point.
+
 ## Compatibility and supported surfaces
 
 Omission, `undefined` and `false` retain the existing output and legacy binding
 calls. Other values, including `null`, strings and numbers, are rejected.
-Explicit `true` requires the matching `render*ConfiguredSource` exports in a
-rebuilt WASM package. An older or incomplete package fails with
+For static documents, explicit `true` requires the matching
+`render*ConfiguredSource` exports in a rebuilt WASM package. An older or incomplete package fails with
 `UNSUPPORTED_WASM_PACKAGE` before source coercion, asset copying or asynchronous
 initialization; the wrapper never falls back to literal output.
 
-This option is available for static single-document exports. Editable HTML
+Retained books require `FmdBook.newWithSourceOptions` or
+`FmdBook.fromSourcesWithOptions` and the native `smartPunctuation` getter.
+The wrapper verifies the active parsed policy before using a handle.
+An old or mismatched book package refuses with
+`UNSUPPORTED_BOOK_SMART_PUNCTUATION`; literal defaults keep the existing
+constructors. Root one-shot books use the additive
+`renderBookPdfConfiguredSourceOptions` (43 arguments) and
+`renderBookSitePublicationSource` (25 arguments) exports, and report
+`UNSUPPORTED_WASM_PACKAGE` if they are unavailable.
+
+Editable HTML
 refuses `true` because its saved edit runtime cannot yet retain this parsing
-policy. Browser book APIs, Flow sessions and PDF verification do not accept a
-smart-punctuation request. Native book builders and retained native workspaces
-have their own source-aware parsing options; the browser package does not
-claim those capabilities through an ignored extra option.
+policy. Flow sessions and single-document PDF verification do not accept this
+request. Original-source book inspection and source rename also explicitly
+refuse `true`; those operations work on the literal source. Book PDF verification
+supports the selected policy through its retained source-aware book.
 
 The added ABI exports preserve every existing positional binding signature.
 Each new `renderHtmlConfiguredSource`, `renderPdfConfiguredSource`,
 `renderSvgConfiguredSource` and `renderEpubConfiguredSource` accepts the
 corresponding `ConfiguredAppearance` arguments followed by a boolean. The
 previous appearance binding delegates with that boolean set to `false`.
+
+## Real-WASM integration check
+
+After building the matching `wasm-full` browser package on a configured DSR
+host, run the source-policy smoke against that assembled package:
+
+```sh
+node wasm/book_smart_punctuation_smoke.mjs /path/to/browser-package
+```
+
+The directory must contain the browser facade/support modules and generated
+`pkg/franken_markdown.js` / `pkg/franken_markdown_bg.wasm`. The runner uses the
+real generated bindings and native renderer. It checks constructor arities,
+source capture during initialization, included heading collisions and links,
+literal escapes/code, PDF/EPUB/site output, retained policy changes and source
+updates, diagnostic coordinates, search, PDF verification, determinism and the
+packaged worker entry in a Node worker thread. It uses no Markdown renderer or
+native-binding doubles and does not require a graphical browser.

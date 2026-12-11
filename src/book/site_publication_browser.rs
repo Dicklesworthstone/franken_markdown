@@ -107,6 +107,72 @@ pub fn render_book_site_publication_profiled(
     font_embedding: Option<String>,
     authoring_profile: Option<String>,
 ) -> std::result::Result<Vec<u8>, JsValue> {
+    render_book_site_publication_source(
+        paths,
+        sources,
+        include_paths,
+        include_sources,
+        expand_includes,
+        title,
+        font,
+        dark_mode,
+        font_scale,
+        lang,
+        custom_css,
+        toc,
+        toc_depth,
+        image_destinations,
+        image_bytes_flat,
+        image_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        font_embedding,
+        authoring_profile,
+        false,
+    )
+}
+
+/// Publish a site with an explicit source dialect and typography policy.
+/// The earlier publication signatures keep their exact default behavior. Smart
+/// punctuation precedes source-owned heading links, chapter titles and search;
+/// includes expand first and original source text remains untouched.
+///
+/// # Errors
+/// Uses the same source, asset, option and output admission as
+/// [`render_book_site_publication_profiled`].
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = renderBookSitePublicationSource)]
+pub fn render_book_site_publication_source(
+    paths: Vec<String>,
+    sources: Vec<String>,
+    include_paths: Vec<String>,
+    include_sources: Vec<String>,
+    expand_includes: bool,
+    title: Option<String>,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    font_scale: Option<f64>,
+    lang: Option<String>,
+    custom_css: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    font_embedding: Option<String>,
+    authoring_profile: Option<String>,
+    smart_punctuation: bool,
+) -> std::result::Result<Vec<u8>, JsValue> {
     let request = SiteRequest {
         paths,
         sources,
@@ -134,6 +200,7 @@ pub fn render_book_site_publication_profiled(
         font_weights,
         font_embedding,
         authoring_profile,
+        smart_punctuation,
     };
     build_renderer(request)
         .and_then(|renderer| renderer.render_site_publication())
@@ -162,6 +229,7 @@ struct SiteRequest {
     font_weights: Vec<u32>,
     font_embedding: Option<String>,
     authoring_profile: Option<String>,
+    smart_punctuation: bool,
 }
 
 fn invalid(message: &str) -> RenderError {
@@ -297,6 +365,7 @@ fn build_renderer(request: SiteRequest) -> Result<BookRenderer> {
     }
     let mut options = WasmRenderOptions {
         profile,
+        smart_punctuation: request.smart_punctuation,
         font_embedding: request
             .font_embedding
             .as_deref()
@@ -356,10 +425,14 @@ fn build_renderer(request: SiteRequest) -> Result<BookRenderer> {
     let mut total = 0usize;
     let chapters = source_inputs(request.paths, request.sources, &mut total)?;
     let resources = source_inputs(request.include_paths, request.include_sources, &mut total)?;
+    let parse_options = crate::book::BookParseOptions {
+        profile,
+        smart_punctuation: request.smart_punctuation,
+    };
     let mut renderer = if request.expand_includes {
-        BookRenderer::from_sources_with_profile(&chapters, &resources, profile)?
+        BookRenderer::from_sources_with_options(&chapters, &resources, parse_options)?
     } else {
-        BookRenderer::new_with_profile(&chapters, profile)?
+        BookRenderer::new_with_options(&chapters, parse_options)?
     };
     let mut offset = 0usize;
     for (destination, len) in request
@@ -402,6 +475,53 @@ mod tests {
             sources: vec!["# Start".into()],
             ..SiteRequest::default()
         }
+    }
+
+    #[test]
+    fn source_typography_site_publication_preserves_includes_and_collision_targets() {
+        let mut value = request();
+        value.paths = vec!["start.md".into(), "target.md".into()];
+        value.sources = vec![
+            "# Start--here\n\n{{#include part.txt}}\n\n[second](target.md#ab)\n".into(),
+            "# A--B\n\n# AB\n\nTerm\n: Definition.\n".into(),
+        ];
+        value.expand_includes = true;
+        value.include_paths = vec!["part.txt".into()];
+        value.include_sources =
+            vec!["He said \"yes\"... a\\-\\-b &quot;plain&quot; and `raw--code`.\n".into()];
+        value.authoring_profile = Some("commonmark-gfm".into());
+        value.smart_punctuation = true;
+        let renderer = build_renderer(value).unwrap();
+        assert!(renderer.parse_options().smart_punctuation);
+        assert_eq!(renderer.book().chapters.len(), 2);
+        assert_eq!(renderer.book().chapters[0].title, "Start–here");
+        let html = renderer.render_chapter_html(0).unwrap();
+        assert!(html.contains("“yes”… a--b \"plain\""), "{html}");
+        assert!(html.contains("<code>raw--code</code>"), "{html}");
+        assert!(html.contains("href=\"target.html#ab-2\">second"), "{html}");
+        assert!(!renderer.render_chapter_html(1).unwrap().contains("<dl>"));
+        assert_eq!(renderer.validate_links().unwrap().finding_count(), 0);
+        assert!(renderer.search_index_json().unwrap().contains("Start–here"));
+        let bytes = renderer.render_site_publication().unwrap();
+        assert!(bytes.starts_with(b"PK\x03\x04"));
+        assert_eq!(bytes, renderer.render_site_publication().unwrap());
+    }
+
+    #[test]
+    fn source_typography_site_export_preserves_the_legacy_false_signature() {
+        macro_rules! publish {
+            ($binding:ident $(, $smart:expr)?) => {
+                $binding(
+                    vec!["one.md".into()], vec!["# One--two\n\n\"Body\"...\n".into()],
+                    vec![], vec![], false, None, None, None, None, None, None,
+                    false, None, vec![], vec![], vec![], vec![], vec![], vec![], vec![],
+                    vec![], vec![], None, Some("commonmark-gfm".into()) $(, $smart)?,
+                ).unwrap()
+            };
+        }
+        let old = publish!(render_book_site_publication_profiled);
+        assert_eq!(old, publish!(render_book_site_publication_source, false));
+        assert_ne!(old, publish!(render_book_site_publication_source, true));
     }
 
     #[test]

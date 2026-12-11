@@ -7,7 +7,7 @@ export { parseBookSourceDiagnosticsReport } from "./book_source_diagnostics.mjs"
 // Pure adapter logic. Engine loading is injected so lifecycle and validation
 // can be tested without replacing the production renderer or its WASM binary.
 import { normalizePdfPage, pdfPageGeometry } from "./pdf_page.mjs";
-import { normalizeSmartPunctuation, appearanceReceipt, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
+import { normalizeSmartPunctuation, smartPunctuationReceipt, appearanceReceipt, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizePdfPaginationError, normalizePdfTypographyToken, validateBaselineGridFit } from "./render_typography.mjs";
 
 import { BOOK_SEARCH_INDEX_MAX_BYTES, parseBookSearchIndex } from "./book_search_index.mjs";
 const MAX_CHAPTERS = 4096;
@@ -146,9 +146,8 @@ function bookRunning(value) {
   return Object.freeze({ header, footer, skipFirstPage });
 }
 function bookRenderOptions(options) {
-  if (normalizeSmartPunctuation(options.smartPunctuation))
-    throw updateError("INVALID_OPTIONS", "Browser book exports do not yet support source-aware smart punctuation.");
   const result = {};
+  if (normalizeSmartPunctuation(options.smartPunctuation)) result.smartPunctuation = true;
   const appearance = normalizeAppearance(options.appearance);
   if (appearance !== undefined) result.appearance = appearance;
   const profile = normalizeAuthoringProfile(options.profile);
@@ -288,6 +287,24 @@ export function bookAuthoringProfileReceipt(result, expected) {
       "The book exporter did not acknowledge the captured authoring profile; rebuild matching renderer and worker packages.");
   }
   return profile === undefined ? {} : { profile };
+}
+
+/** Source punctuation is acknowledged by the native parsed book, including
+ * source-only operations. False/omitted defaults keep their legacy envelopes. */
+export function bookSmartPunctuationReceipt(result, expected) {
+  if (arguments.length < 2)
+    expected = Object.getOwnPropertyDescriptor(result ?? {}, "smartPunctuation")?.value === true;
+  return smartPunctuationReceipt(result, expected, "UNSUPPORTED_BOOK_SMART_PUNCTUATION");
+}
+
+function requireBookSourcePolicy(raw, smartPunctuation, acknowledged = false) {
+  const actual = raw.smartPunctuation;
+  if ((actual !== undefined && typeof actual !== "boolean")
+      || (smartPunctuation ? actual !== true : actual === true)
+      || (acknowledged && actual !== smartPunctuation)) {
+    throw updateError("UNSUPPORTED_BOOK_SMART_PUNCTUATION",
+      "The native book did not acknowledge source-aware smart punctuation; rebuild the matching WASM package.");
+  }
 }
 
 /** Validate and propagate the palette applied by the renderer. An omitted
@@ -436,8 +453,10 @@ export function prepareBookInput(files, options = {}) {
 export function bookLinkOptions(options = {}) {
   record(options, "options");
   const profile = normalizeAuthoringProfile(options.profile);
+  const smartPunctuation = normalizeSmartPunctuation(options.smartPunctuation);
   return {
     ...(profile === undefined ? {} : { profile }),
+    ...(smartPunctuation ? { smartPunctuation: true } : {}),
     includeSources: options.includeSources,
     expandIncludes: options.expandIncludes,
   };
@@ -624,6 +643,7 @@ export function createBookBindings(loadBookClass) {
       this.#raw = raw;
       this.#chapterPaths = [...paths];
       this.#renderReceipt = Object.freeze({ ...bookAuthoringProfileReceipt(settings),
+        ...bookSmartPunctuationReceipt(settings),
         ...bookAppearanceReceipt(settings) });
       this.#htmlReceipt = Object.freeze({ ...this.#renderReceipt,
         ...(settings.fontEmbedding === "full" ? { fontEmbedding: "full" } : {}) });
@@ -632,7 +652,39 @@ export function createBookBindings(loadBookClass) {
     }
     #live() {
       if (this.#raw === null) throw new Error("book session has been disposed");
+      requireBookSourcePolicy(this.#raw, this.#renderReceipt.smartPunctuation === true);
       return this.#raw;
+    }
+    get smartPunctuation() {
+      this.#live();
+      return this.#renderReceipt.smartPunctuation === true;
+    }
+    setSmartPunctuation(enabled) {
+      if (typeof enabled !== "boolean")
+        throw updateError("INVALID_OPTIONS", "smartPunctuation must be boolean");
+      const raw = this.#live();
+      if (this.#updating) throw updateError("BOOK_BUSY", "A book source update is already being admitted.");
+      if (enabled === (this.#renderReceipt.smartPunctuation === true)) return this;
+      if (typeof raw.setSmartPunctuation !== "function")
+        throw updateError("UNSUPPORTED_BOOK_SMART_PUNCTUATION",
+          "This WASM build lacks FmdBook.setSmartPunctuation; rebuild the matching package to reparse retained sources.");
+      this.#updating = true;
+      try {
+        try { raw.setSmartPunctuation(enabled); }
+        catch (error) {
+          if (typeof error === "string") throw new Error(error.slice(0, 2048));
+          throw error;
+        }
+        // A successful but mismatched mutation leaves no usable source-policy
+        // acknowledgment. Retire that native handle instead of relabeling output.
+        try { requireBookSourcePolicy(raw, enabled, true); }
+        catch (error) { this.dispose(); throw error; }
+        const { smartPunctuation: _previous, ...render } = this.#renderReceipt;
+        const { smartPunctuation: _previousHtml, ...html } = this.#htmlReceipt;
+        this.#renderReceipt = Object.freeze({ ...render, ...(enabled ? { smartPunctuation: true } : {}) });
+        this.#htmlReceipt = Object.freeze({ ...html, ...(enabled ? { smartPunctuation: true } : {}) });
+        return this;
+      } finally { this.#updating = false; }
     }
     get chapterCount() {
       return this.#live().chapterCount;
@@ -877,6 +929,7 @@ export function createBookBindings(loadBookClass) {
       return Object.freeze({ format: "book-search-index", mimeType: "application/json",
         extension: "json", bytes, sourceLength: raw.sourceLength,
         ...bookAuthoringProfileReceipt(this.#renderReceipt),
+        ...bookSmartPunctuationReceipt(this.#renderReceipt),
         blob: () => new Blob([bytes], { type: "application/json" }),
         filename: (baseName = "book-search-index") => `${String(baseName)}.json` });
     }
@@ -902,6 +955,7 @@ export function createBookBindings(loadBookClass) {
       }
       return Object.freeze({ format: "book-diagnostics", mimeType: "application/json",
         extension: "json", bytes, sourceLength: raw.sourceLength,
+        ...bookSmartPunctuationReceipt(this.#renderReceipt),
         blob: () => new Blob([bytes], { type: "application/json" }),
         filename: (baseName = "book-source-diagnostics") => `${String(baseName)}.json` });
     }
@@ -933,6 +987,7 @@ export function createBookBindings(loadBookClass) {
         extension: "json",
         bytes,
         sourceLength,
+        ...bookSmartPunctuationReceipt(this.#renderReceipt),
         blob: () => new Blob([bytes], { type: "application/json" }),
         filename: (baseName = "book-links") => `${String(baseName)}.json`,
       });
@@ -969,14 +1024,25 @@ export function createBookBindings(loadBookClass) {
       (typeof BookClass.prototype?.updateSources === "function" ||
         settings.includeSources.length > 0 ||
         normalized.sources.some((source) => source.includes("{{#include")));
+    const sourceConstructor = expand ? "fromSourcesWithOptions" : "newWithSourceOptions";
     const profiledConstructor = expand ? "fromSourcesProfiled" : "newWithProfile";
-    if (settings.profile !== undefined && typeof BookClass[profiledConstructor] !== "function") {
+    if (settings.smartPunctuation && typeof BookClass[sourceConstructor] !== "function") {
+      throw updateError("UNSUPPORTED_BOOK_SMART_PUNCTUATION",
+        `This WASM build lacks FmdBook.${sourceConstructor}; rebuild the matching package to select smart punctuation before source parsing`);
+    }
+    if (!settings.smartPunctuation && settings.profile !== undefined && typeof BookClass[profiledConstructor] !== "function") {
       throw updateError("UNSUPPORTED_BOOK_PROFILE",
         `this WASM build lacks FmdBook.${profiledConstructor}; rebuild the matching package to select the authoring dialect before source parsing`);
     }
     let raw;
     try {
-      if (expand) {
+      if (settings.smartPunctuation) {
+        raw = expand
+          ? BookClass.fromSourcesWithOptions(normalized.paths, normalized.sources,
+            settings.includeSources.map(file => file.path), settings.includeSources.map(file => file.source),
+            settings.profile, true)
+          : BookClass.newWithSourceOptions(normalized.paths, normalized.sources, settings.profile, true);
+      } else if (expand) {
         if (typeof BookClass.fromSources !== "function") {
           throw new Error(
             "this WASM build lacks FmdBook.fromSources; rebuild the matching package for book includes",
@@ -1003,6 +1069,7 @@ export function createBookBindings(loadBookClass) {
       throw error;
     }
     try {
+      requireBookSourcePolicy(raw, settings.smartPunctuation === true);
       requireBookOptions(raw, settings);
       if (settings.profile !== undefined) raw.setAuthoringProfile(settings.profile);
       const pdf = pdfOptionArgs(settings);
@@ -1021,6 +1088,7 @@ export function createBookBindings(loadBookClass) {
         raw.setFont(font.slot, font.bytes);
         if (font.weight !== undefined) raw.setFontWeight(font.slot, font.weight);
       }
+      requireBookSourcePolicy(raw, settings.smartPunctuation === true);
       return new BookSession(raw, settings, normalized.paths);
     } catch (error) {
       raw.free();

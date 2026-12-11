@@ -74,6 +74,108 @@ pub fn render_book_pdf_configured_sources(
     include_sources: Vec<String>,
     expand_includes: bool,
 ) -> Result<FmdRenderResult, JsValue> {
+    render_book_pdf_configured_source_options(
+        paths,
+        sources,
+        font,
+        dark_mode,
+        title,
+        author,
+        metadata_epoch_seconds,
+        allow_raw_html,
+        code_line_numbers,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        base_font_size,
+        heading_scale,
+        table_font_size,
+        page_numbers,
+        font_scale,
+        lang,
+        toc,
+        toc_depth,
+        fit_to_pages,
+        microtype_protrusion,
+        page_geometry,
+        running_slots,
+        header_rule,
+        footer_rule,
+        skip_first_page,
+        running_image_destinations,
+        running_image_positions,
+        running_image_heights,
+        typography,
+        baseline_grid_pt,
+        authoring_profile,
+        include_paths,
+        include_sources,
+        expand_includes,
+        false,
+    )
+}
+
+/// Render explicit chapters and include resources with source-aware typography.
+/// The first 42 arguments retain the existing source-bundle ABI; the final flag
+/// selects punctuation before title construction, source-owned link binding and
+/// PDF emission. Original source text and diagnostic byte offsets are preserved.
+///
+/// # Errors
+/// Uses the same source, asset, option and output admission as
+/// [`render_book_pdf_configured_sources`].
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "wasm-book", wasm_bindgen(js_name = renderBookPdfConfiguredSourceOptions))]
+pub fn render_book_pdf_configured_source_options(
+    paths: Vec<String>,
+    sources: Vec<String>,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    author: Option<String>,
+    metadata_epoch_seconds: Option<f64>,
+    allow_raw_html: bool,
+    code_line_numbers: bool,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    base_font_size: Option<f64>,
+    heading_scale: Option<f64>,
+    table_font_size: Option<f64>,
+    page_numbers: bool,
+    font_scale: Option<f64>,
+    lang: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    fit_to_pages: Option<u32>,
+    microtype_protrusion: bool,
+    page_geometry: Vec<f64>,
+    running_slots: Vec<String>,
+    header_rule: bool,
+    footer_rule: bool,
+    skip_first_page: bool,
+    running_image_destinations: Vec<String>,
+    running_image_positions: Vec<u32>,
+    running_image_heights: Vec<u32>,
+    typography: Option<String>,
+    baseline_grid_pt: f64,
+    authoring_profile: Option<String>,
+    include_paths: Vec<String>,
+    include_sources: Vec<String>,
+    expand_includes: bool,
+    smart_punctuation: bool,
+) -> Result<FmdRenderResult, JsValue> {
     let profile = super::super::parse_authoring_profile(authoring_profile.as_deref())
         .map_err(JsValue::from_str)?;
     let grid = admit_grid(baseline_grid_pt, fit_to_pages).map_err(render_error_to_js)?;
@@ -140,6 +242,7 @@ pub fn render_book_pdf_configured_sources(
     )?
     .with_running(running);
     options.profile = profile;
+    options.smart_punctuation = smart_punctuation;
     options.theme.page.baseline_grid = grid;
     // Admission already checked the bounded token list. Apply it after the
     // legacy settings so expansion-only can override conservative protrusion,
@@ -147,10 +250,14 @@ pub fn render_book_pdf_configured_sources(
     options
         .apply_typography_tokens(typography.as_deref())
         .map_err(|error| JsValue::from_str(&error))?;
+    let parse_options = crate::book::BookParseOptions {
+        profile,
+        smart_punctuation,
+    };
     let mut renderer = if expand_includes {
-        crate::book::BookRenderer::from_sources_with_profile(&chapters, &resources, profile)
+        crate::book::BookRenderer::from_sources_with_options(&chapters, &resources, parse_options)
     } else {
-        crate::book::BookRenderer::new_with_profile(&chapters, profile)
+        crate::book::BookRenderer::new_with_options(&chapters, parse_options)
     }
     .map_err(render_error_to_js)?;
     *renderer.options_mut() = options;

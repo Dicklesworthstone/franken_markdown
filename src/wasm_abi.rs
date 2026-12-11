@@ -25,9 +25,10 @@ mod pdf_page;
 pub use pdf_page::{
     render_book_pdf_configured_advanced, render_book_pdf_configured_grid,
     render_book_pdf_configured_page, render_book_pdf_configured_profiled,
-    render_book_pdf_configured_sources, render_pdf_configured_appearance,
-    render_pdf_configured_grid, render_pdf_configured_page, render_pdf_configured_profiled,
-    render_pdf_configured_source, verify_pdf_configured, verify_pdf_configured_appearance,
+    render_book_pdf_configured_source_options, render_book_pdf_configured_sources,
+    render_pdf_configured_appearance, render_pdf_configured_grid, render_pdf_configured_page,
+    render_pdf_configured_profiled, render_pdf_configured_source, verify_pdf_configured,
+    verify_pdf_configured_appearance,
 };
 
 mod epub;

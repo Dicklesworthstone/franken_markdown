@@ -1,7 +1,7 @@
 // Atomic multi-format publication over one private retained worker client.
 // Capture and transport are injected by book-worker.js; this module neither
 // parses Markdown nor serializes publication formats or creates object URLs.
-import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookTextBytes } from "./book_session.mjs";
+import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookSmartPunctuationReceipt, bookTextBytes } from "./book_session.mjs";
 import { bookRenderDiagnosticsReceipt } from "./book_render_diagnostics.mjs";
 import { BOOK_PDF_VERIFICATION_MAX_BYTES, parseBookPdfVerificationReport } from "./book_pdf_verification.mjs";
 const LIMIT = 128 * 1024 * 1024;
@@ -38,7 +38,7 @@ function checkArchive(value, archive) {
     throw error("WORKER_PROTOCOL_ERROR", "An edition output claims an unrequested PDF/A emission policy.");
 }
 
-function publicationOutput(value, format, remaining, previousRevision, sourceLength, archive, embedding, profile, appearance) {
+function publicationOutput(value, format, remaining, previousRevision, sourceLength, archive, embedding, profile, smartPunctuation, appearance) {
   const bytes = value?.bytes, revision = value?.retainedInputRevision;
   if (!Number.isSafeInteger(revision) || revision < 1)
     throw error("UNSUPPORTED_BOOK_PUBLICATION", "Rebuild the matching worker for captured multi-format publication.");
@@ -57,6 +57,7 @@ function publicationOutput(value, format, remaining, previousRevision, sourceLen
   const policy = format === "pdf" ? archive : null;
   checkArchive(value, policy);
   const profileReceipt = bookAuthoringProfileReceipt(value, profile);
+  const sourceReceipt = bookSmartPunctuationReceipt(value, smartPunctuation);
   const paletteReceipt = bookAppearanceReceipt(value, appearance);
   const fontReceipt = bookFontEmbeddingReceipt(value,
     format !== "pdf" && embedding === "full" ? "full" : "subset");
@@ -68,7 +69,7 @@ function publicationOutput(value, format, remaining, previousRevision, sourceLen
     revision,
     output: Object.freeze({
       format: `book-${format}`, bytes: owned, sourceLength: value.sourceLength,
-      mimeType, extension, ...(policy ?? {}), ...fontReceipt, ...profileReceipt, ...paletteReceipt, ...renderReceipt,
+      mimeType, extension, ...(policy ?? {}), ...fontReceipt, ...profileReceipt, ...sourceReceipt, ...paletteReceipt, ...renderReceipt,
       blob: () => new Blob([owned], { type: mimeType }),
     }),
   };
@@ -156,7 +157,7 @@ export function createBookPublicationClient({
       // Reserve before format proxies, option/source getters, signal adapters
       // or the worker factory can reenter this public operation.
       active = operation;
-      let selected, input, strictLinks, strictPdf, pdfCapture, archive, embedding, profile, appearance;
+      let selected, input, strictLinks, strictPdf, pdfCapture, archive, embedding, profile, smartPunctuation, appearance;
       try {
         selected = publicationFormats(formats);
         strictPdf = request?.strictPdf;
@@ -194,6 +195,7 @@ export function createBookPublicationClient({
           ? Object.freeze({ pdfA: "2b", pdfAStrict: input.options.pdfAStrict === true }) : null;
         embedding = input.options.fontEmbedding;
         profile = input.options.profile;
+        smartPunctuation = input.options.smartPunctuation;
         appearance = input.options.appearance;
         if (strictPdf) {
           pdfCapture = {
@@ -219,6 +221,7 @@ export function createBookPublicationClient({
               const sources = files => files.map(({ path, source }) => ({ path, source }));
               const checked = await checkLinks(sources(input.files), {
                 ...(profile === undefined ? {} : { profile }),
+                ...(smartPunctuation ? { smartPunctuation: true } : {}),
                 includeSources: sources(input.options.includeSources ?? []),
                 expandIncludes: input.options.expandIncludes,
               }, { signal: abort.signal });
@@ -259,7 +262,7 @@ export function createBookPublicationClient({
                 ? await client.render(input.files, format, input.options, { signal: abort.signal })
                 : await client.renderSourceUpdate([], format, { expectedRevision: revision }, { signal: abort.signal });
               if (stopped()) return;
-              const admitted = publicationOutput(result, format, maxOutputBytes - total, revision, sourceLength, archive, embedding, profile, appearance);
+              const admitted = publicationOutput(result, format, maxOutputBytes - total, revision, sourceLength, archive, embedding, profile, smartPunctuation, appearance);
               if (stopped()) return;
               revision = admitted.revision;
               sourceLength = admitted.output.sourceLength;
@@ -281,6 +284,7 @@ export function createBookPublicationClient({
                 throw error("INVALID_BOOK_PDF_VERIFICATION", "PDF verification does not match the retained publication.");
               checkArchive(verified, archive);
               bookAuthoringProfileReceipt(verified, profile);
+              bookSmartPunctuationReceipt(verified, smartPunctuation);
               bookAppearanceReceipt(verified, appearance);
               pdfReport = parseBookPdfVerificationReport(verified.bytes, pdfCapture.paths);
               if (!pdfReport.layout.page_count || (pdfReport.layout.profile !== undefined && pdfReport.layout.profile !== profile))
@@ -299,6 +303,7 @@ export function createBookPublicationClient({
               const retained = await checkRetainedLinks(client, {
                 paths: input.files.map(file => file.path), sourceLength,
                 expectedRevision: revision,
+                ...(smartPunctuation ? { smartPunctuation: true } : {}),
               }, { signal: abort.signal });
               if (stopped()) return;
               if (retained?.summary?.findings > 0) {
@@ -368,6 +373,7 @@ export function createBookPublicationLinkCheck({ createClient, parseReport, text
     throw error("INVALID_OPTIONS", "Native publication checks require a worker and the book report decoder.");
   return async (files, options, { signal }) => {
     const paths = files.map(file => file.path);
+    const smartPunctuation = options.smartPunctuation;
     const sourceLength = [...files, ...options.includeSources]
       .reduce((sum, file) => sum + textBytes(file.source), 0);
     let client = null;
@@ -390,6 +396,7 @@ export function createBookPublicationLinkCheck({ createClient, parseReport, text
       if (output?.format !== "book-links" || output.mimeType !== "application/json"
           || output.sourceLength !== sourceLength)
         throw error("INVALID_LINK_REPORT", "Navigation verification does not match the captured source.");
+      bookSmartPunctuationReceipt(output, smartPunctuation);
       const report = parseReport(output.bytes, paths);
       cancelled();
       return Object.freeze({ report, sourceLength });
@@ -427,7 +434,7 @@ function sameNavigationReport(before, after) {
 export function createBookPublicationRetainedLinkCheck({ parseReport }) {
   if (typeof parseReport !== "function")
     throw error("INVALID_OPTIONS", "Retained publication verification requires the book report decoder.");
-  return async (client, { paths, sourceLength, expectedRevision }, { signal }) => {
+  return async (client, { paths, sourceLength, expectedRevision, smartPunctuation }, { signal }) => {
     const cancelled = () => {
       if (signal.aborted) throw signal.reason ?? error("EXPORT_CANCELLED", "Publication verification cancelled.");
     };
@@ -442,6 +449,7 @@ export function createBookPublicationRetainedLinkCheck({ parseReport }) {
     if (output.format !== "book-links" || output.mimeType !== "application/json"
         || output.sourceLength !== sourceLength)
       throw error("INVALID_LINK_REPORT", "Retained navigation verification does not match the published capture.");
+    bookSmartPunctuationReceipt(output, smartPunctuation);
     const report = parseReport(output.bytes, paths);
     cancelled();
     return report;

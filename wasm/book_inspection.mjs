@@ -1,6 +1,6 @@
 // Report orchestration only: the existing Rust documentStats/accessibilityAudit
 // APIs own Markdown interpretation. No JS parser, network or asset resolver.
-import { analysisAuthoringProfileReceipt, normalizeAnalysisOptions } from "./render_typography.mjs";
+import { analysisAuthoringProfileReceipt, normalizeAnalysisOptions, normalizeSmartPunctuation } from "./render_typography.mjs";
 export const BOOK_INSPECTION_LIMITS = Object.freeze({
   chapters: 128,
   chapterBytes: 4 * 1024 * 1024,
@@ -52,6 +52,10 @@ export function bookInspectionOptions(options = {}) {
       || ![Object.prototype, null].includes(Object.getPrototypeOf(options)))
     throw fail("INVALID_OPTIONS", "Inspection options must be a plain data object.");
   const field = Object.getOwnPropertyDescriptor(options, "profile");
+  const punctuation = Object.getOwnPropertyDescriptor(options, "smartPunctuation");
+  if ((punctuation && !Object.hasOwn(punctuation, "value"))
+      || normalizeSmartPunctuation(punctuation?.value))
+    throw fail("INVALID_OPTIONS", "Original-source inspection does not support smartPunctuation; use the rendered book's search, links or PDF verification.");
   if (field && !Object.hasOwn(field, "value"))
     throw fail("INVALID_OPTIONS", "Inspection requires a data-valued authoring profile.");
   return normalizeAnalysisOptions(field ? { profile: field.value } : {});

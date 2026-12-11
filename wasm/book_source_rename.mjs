@@ -43,6 +43,8 @@ function imageKeys(value = []) {
 export function prepareBookSourceRename(files, oldPath, newPath, options = {}) {
   oldPath = path(oldPath); newPath = path(newPath);
   const settings = bookLinkOptions(options);
+  if (settings.smartPunctuation)
+    throw fail("UNSUPPORTED_BOOK_RENAME_POLICY", "Source rename does not support smartPunctuation; rename the literal source before selecting that publication policy.");
   if (settings.expandIncludes === false) {
     throw fail("UNSUPPORTED_BOOK_RENAME_POLICY", "Source rename requires include expansion; enable it before refactoring the book.");
   }

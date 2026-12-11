@@ -1,5 +1,5 @@
 // Worker transport only. The entrypoint injects the real Rust/WASM book API.
-import { BOOK_LINK_REPORT_MAX_BYTES, bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookLinkOptions, bookTextBytes, prepareBookInput, parseBookChapterPreview, validateBookLinkReportBytes } from "./book_session.mjs";
+import { BOOK_LINK_REPORT_MAX_BYTES, bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookSmartPunctuationReceipt, bookLinkOptions, bookTextBytes, prepareBookInput, parseBookChapterPreview, validateBookLinkReportBytes } from "./book_session.mjs";
 import { createRetainedBook } from "./book_retained.mjs";
 import { bookRenderDiagnosticsReceipt } from "./book_render_diagnostics.mjs";
 import { BOOK_SOURCE_DIAGNOSTICS_MAX_BYTES } from "./book_source_diagnostics.mjs";
@@ -368,9 +368,9 @@ export function createBookWorkerClient({
     return entry.worker;
   }
   function releaseIdle() { terminate(takeIdle()); }
-  function keepIdle(worker, format, inputRevision, sources, archive, fontEmbedding, authoringProfile, appearance) {
+  function keepIdle(worker, format, inputRevision, sources, archive, fontEmbedding, authoringProfile, smartPunctuation, appearance) {
     if (disposed || active || idle) { terminate(worker); return; }
-    const entry = { worker, format, inputRevision, sources, archive, fontEmbedding, authoringProfile, appearance, timer: null, failed: null };
+    const entry = { worker, format, inputRevision, sources, archive, fontEmbedding, authoringProfile, smartPunctuation, appearance, timer: null, failed: null };
     entry.failed = () => { if (idle === entry) releaseIdle(); };
     idle = entry;
     try {
@@ -428,6 +428,7 @@ export function createBookWorkerClient({
         archive = null,
         fontEmbedding,
         authoringProfile,
+        smartPunctuation,
         appearance,
         chapterCount = null,
         collectionIndex = null,
@@ -454,7 +455,7 @@ export function createBookWorkerClient({
             /* Attempt every detach even when a host adapter fails. */
           }
         }
-        if (keep && detached && !disposed) keepIdle(worker, format, inputRevision, sources, archive, fontEmbedding, authoringProfile, appearance);
+        if (keep && detached && !disposed) keepIdle(worker, format, inputRevision, sources, archive, fontEmbedding, authoringProfile, smartPunctuation, appearance);
         else terminate(worker);
       }
       function finish(error, result, failed = error !== null) {
@@ -529,6 +530,11 @@ export function createBookWorkerClient({
             throw bookError("UNSUPPORTED_BOOK_FONT_EMBEDDING", "The worker did not acknowledge the captured font embedding policy; rebuild the matching package.");
           if (data.bookAuthoringProfile !== authoringProfile)
             throw bookError("UNSUPPORTED_BOOK_PROFILE", "The worker did not acknowledge the captured authoring profile; rebuild the matching package.");
+          const sourceField = Object.getOwnPropertyDescriptor(data, "bookSmartPunctuation");
+          if ((sourceField && !Object.hasOwn(sourceField, "value"))
+              || sourceField?.value !== smartPunctuation
+              || (!sourceField && "bookSmartPunctuation" in data))
+            throw bookError("UNSUPPORTED_BOOK_SMART_PUNCTUATION", "The worker did not acknowledge the captured source punctuation; rebuild the matching package.");
           const appearanceField = Object.getOwnPropertyDescriptor(data, "bookAppearance");
           if ((appearanceField && !Object.hasOwn(appearanceField, "value"))
               || appearanceField?.value !== appearance)
@@ -537,6 +543,7 @@ export function createBookWorkerClient({
             retainedFormats.has(format) ? appearance : undefined);
           const profileReceipt = bookAuthoringProfileReceipt(data,
             retainedFormats.has(format) || format === "inspection" || format === "search-index" ? authoringProfile : undefined);
+          const sourceReceipt = bookSmartPunctuationReceipt(data, smartPunctuation);
           const fontReceipt = bookFontEmbeddingReceipt(data,
             fontFormats.has(format) && fontEmbedding === "full" ? "full" : "subset");
           checkedOutput(data.bytes, data.sourceLength, sourceOutputLimit(format, maxOutputBytes));
@@ -561,7 +568,7 @@ export function createBookWorkerClient({
               sourceLength: data.sourceLength,
               ...(searchIndex ? { index: searchIndex } : {}),
               ...(["pdf", "pdf-verification"].includes(format) && archive ? archive : {}),
-              ...fontReceipt, ...profileReceipt, ...paletteReceipt, ...renderReceipt,
+              ...fontReceipt, ...profileReceipt, ...sourceReceipt, ...paletteReceipt, ...renderReceipt,
               ...(renameReport ? { report: renameReport } : {}),
               ...(selected === undefined ? {} : { selectedChapter: selected, previewMode: data.previewMode }),
               ...(inputRevision === null ? {} : { retainedInputRevision: inputRevision }),
@@ -609,6 +616,7 @@ export function createBookWorkerClient({
           archive = idle.archive;
           fontEmbedding = idle.fontEmbedding;
           authoringProfile = idle.authoringProfile;
+          smartPunctuation = idle.smartPunctuation;
           appearance = idle.appearance;
           worker = takeIdle();
           if (!worker)
@@ -647,6 +655,7 @@ export function createBookWorkerClient({
         if (!sourceOnly && !extractingFont) archive = archivalPolicy(input.options);
         if (!sourceOnly && !extractingFont) fontEmbedding = input.options.fontEmbedding;
         if (!sourceOnly && !extractingFont) authoringProfile = input.options.profile;
+        if (!sourceOnly && !extractingFont) smartPunctuation = input.options.smartPunctuation;
         if (!sourceOnly && !extractingFont) appearance = input.options.appearance;
         if (!sourceOnly && retaining) sources = captureSources(input);
         if (format === "search-index")
@@ -841,6 +850,7 @@ export function installBookWorker(scope, engine) {
       const archive = archivalPolicy(input.options);
       const fontEmbedding = input.options.fontEmbedding;
       const authoringProfile = input.options.profile;
+      const smartPunctuation = input.options.smartPunctuation;
       const appearance = input.options.appearance;
       const args = rename ? [input.files, input.oldPath, input.newPath, input.options] : [input.files, input.options];
       if (data.retainBook) args.push(data.format);
@@ -860,6 +870,7 @@ export function installBookWorker(scope, engine) {
         retainedFormats.has(data.format) ? appearance : undefined);
       const profileReceipt = bookAuthoringProfileReceipt(result,
         retainedFormats.has(data.format) || data.format === "inspection" || data.format === "search-index" ? authoringProfile : undefined);
+      const sourceReceipt = bookSmartPunctuationReceipt(result, smartPunctuation);
       const fontReceipt = bookFontEmbeddingReceipt(result,
         fontFormats.has(data.format) && fontEmbedding === "full" ? "full" : "subset");
       checkedOutput(result.bytes, result.sourceLength, sourceOutputLimit(data.format, data.maxOutputBytes));
@@ -882,6 +893,7 @@ export function installBookWorker(scope, engine) {
       }
       if (fontEmbedding === "full") envelope.bookFontEmbedding = "full";
       if (authoringProfile !== undefined) envelope.bookAuthoringProfile = authoringProfile;
+      if (smartPunctuation === true) envelope.bookSmartPunctuation = true;
       if (appearance !== undefined) envelope.bookAppearance = appearance;
       if (selected !== undefined) {
         checkedChapterPreview(result, selected, input.files.length);
@@ -897,7 +909,7 @@ export function installBookWorker(scope, engine) {
         envelope.retainedInputRevision = data.id;
         if (sourceSet) envelope.sourceSetApplied = true;
       }
-      scope.postMessage({ ...envelope, ...fontReceipt, ...profileReceipt, ...paletteReceipt, ...renderReceipt, bytes, sourceLength: result.sourceLength }, [bytes.buffer]);
+      scope.postMessage({ ...envelope, ...fontReceipt, ...profileReceipt, ...sourceReceipt, ...paletteReceipt, ...renderReceipt, bytes, sourceLength: result.sourceLength }, [bytes.buffer]);
     } catch (error) {
       const previousMode = owned ? capture?.mode : null;
       if (owned) {

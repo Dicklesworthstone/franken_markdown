@@ -1194,25 +1194,30 @@ export async function renderSemanticDiff(oldMarkdown, newMarkdown, options = {})
 
 export async function renderBookSite(files, options = {}) {
   rejectUnsupportedAppearance(options, "Book appearance presets require renderBookSite from the ./book entry point");
+  const smartPunctuation = normalizeSmartPunctuation(options?.smartPunctuation);
   // A render-only package must refuse this feature before inspecting caller
   // source or options, including the font-policy getter. Either supported site
   // ABI admits ordinary requests; full font embedding still requires the new one.
   const ordinaryRender = wasmBindings.renderBookSitePublication;
   const legacyRender = typeof ordinaryRender === "function"
-      || typeof wasmBindings.renderBookSitePublicationProfiled === "function" ? null
+      || typeof wasmBindings.renderBookSitePublicationProfiled === "function"
+      || typeof wasmBindings.renderBookSitePublicationSource === "function" ? null
     : requireBrowserBinding("renderBookSite", "wasm-book");
   const profile = normalizeAuthoringProfile(options?.profile);
-  const render = profile === undefined ? ordinaryRender
+  const render = smartPunctuation
+    ? requireBrowserBinding("renderBookSitePublicationSource", "source-aware book smart punctuation")
+    : profile === undefined ? ordinaryRender
     : requireBrowserBinding("renderBookSitePublicationProfiled", "book-site authoring profiles");
-  if (profile !== undefined) requireBindingArguments(render, 24, "Book-site authoring profiles");
+  if (smartPunctuation) requireBindingArguments(render, 25, "Source-aware book smart punctuation");
+  else if (profile !== undefined) requireBindingArguments(render, 24, "Book-site authoring profiles");
   const requestedEmbedding = options?.fontEmbedding;
   const fontEmbedding = requestedEmbedding === undefined ? undefined : normalizeFontEmbedding(requestedEmbedding);
   if (fontEmbedding === "full") {
-    if (profile === undefined) requireBrowserBinding("renderBookSitePublication", "full book-site font embedding");
-    requireBindingArguments(render, profile === undefined ? 23 : 24, "Full book-site font embedding");
+    if (!smartPunctuation && profile === undefined) requireBrowserBinding("renderBookSitePublication", "full book-site font embedding");
+    requireBindingArguments(render, smartPunctuation ? 25 : profile === undefined ? 23 : 24, "Full book-site font embedding");
   }
   // Capture the complete publication before initialization can yield to edits.
-  const prepared = bookSiteArguments(files, options, fontEmbedding, profile);
+  const prepared = bookSiteArguments(files, options, fontEmbedding, profile, smartPunctuation);
   if (typeof render !== "function" && prepared.requiresPublication) {
     throw Object.assign(new Error(
       "Book site assets, includes, CSS, language and navigation require a WASM package rebuilt from matching source",
@@ -1244,7 +1249,7 @@ export async function renderBookSite(files, options = {}) {
     const output = normalizeResult({
       bytes, format: "book-site", mimeType: "application/zip", extension: "zip",
       sourceLength: prepared.sourceLength, diagnosticsJson: () => "[]",
-    });
+    }, undefined, undefined, smartPunctuation);
     return fontEmbedding === "full" || profile !== undefined ? Object.freeze({ ...output,
       ...(fontEmbedding === "full" ? { fontEmbedding: "full" } : {}),
       ...(profile === undefined ? {} : { profile }),
@@ -1255,13 +1260,13 @@ export async function renderBookSite(files, options = {}) {
   }
 }
 
-function bookSiteArguments(files, options, fontEmbedding, profile) {
+function bookSiteArguments(files, options, fontEmbedding, profile, smartPunctuation) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("book site options must be an object");
   }
   const allowed = ["font", "darkMode", "title", "customCss", "fontScale", "typeSize",
     "lang", "toc", "tocDepth", "pdfImages", "fontAssets", "includeSources", "expandIncludes",
-    "allowRawHtml", "fontEmbedding", "profile"];
+    "allowRawHtml", "fontEmbedding", "profile", "smartPunctuation"];
   for (const key of Reflect.ownKeys(options)) {
     if (!allowed.includes(key)) {
       const field = Object.getOwnPropertyDescriptor(options, key);
@@ -1350,24 +1355,27 @@ function bookSiteArguments(files, options, fontEmbedding, profile) {
       fontBytesForSlot(ownedFonts, "body-regular"), fontBytesForSlot(ownedFonts, "body-bold"),
       fontBytesForSlot(ownedFonts, "body-italic"), fontBytesForSlot(ownedFonts, "body-bold-italic"),
       fontBytesForSlot(ownedFonts, "mono-regular"), fontWeightsForSlots(ownedFonts),
-      ...(profile !== undefined ? [fontEmbedding, profile] : fontEmbedding === "full" ? [fontEmbedding] : [])],
+      ...(smartPunctuation ? [fontEmbedding, profile, true]
+        : profile !== undefined ? [fontEmbedding, profile] : fontEmbedding === "full" ? [fontEmbedding] : [])],
   };
 }
 
 export async function renderBookPdf(files, options = {}) {
-  if (normalizeSmartPunctuation(options.smartPunctuation))
-    throw Object.assign(new TypeError("Browser book PDF does not yet support source-aware smart punctuation"), { code: "INVALID_OPTIONS" });
+  const smartPunctuation = normalizeSmartPunctuation(options?.smartPunctuation);
   rejectUnsupportedAppearance(options, "Book appearance presets require renderBookPdf from the ./book entry point");
   if (typeof wasmBindings.renderBookPdfConfiguredPage !== "function"
       && typeof wasmBindings.renderBookPdfConfiguredAdvanced !== "function"
       && typeof wasmBindings.renderBookPdfConfiguredGrid !== "function"
       && typeof wasmBindings.renderBookPdfConfiguredProfiled !== "function"
-      && typeof wasmBindings.renderBookPdfConfiguredSources !== "function") {
+      && typeof wasmBindings.renderBookPdfConfiguredSources !== "function"
+      && typeof wasmBindings.renderBookPdfConfiguredSourceOptions !== "function") {
     requireBrowserBinding("renderBookPdf", "wasm-book");
   }
   // Capture source, primitive settings, geometry and owned assets before init.
-  const prepared = bookPdfArguments(files, options);
-  const render = prepared.sourceBundle
+  const prepared = bookPdfArguments(files, options, smartPunctuation);
+  const render = smartPunctuation
+    ? requireBrowserBinding("renderBookPdfConfiguredSourceOptions", "source-aware book smart punctuation")
+    : prepared.sourceBundle
     ? requireBrowserBinding("renderBookPdfConfiguredSources", "book PDF include sources")
     : prepared.profile !== undefined
     ? requireBrowserBinding("renderBookPdfConfiguredProfiled", "book PDF authoring profiles")
@@ -1383,13 +1391,13 @@ export async function renderBookPdf(files, options = {}) {
     throw error;
   }
   if (prepared.strictPagination || prepared.footnoteBacklinks || prepared.splitFootnotes) {
-    requireBindingArguments(render, prepared.sourceBundle ? 42 : prepared.profile !== undefined ? 39 : prepared.grid > 0 ? 38 : 37,
+    requireBindingArguments(render, smartPunctuation ? 43 : prepared.sourceBundle ? 42 : prepared.profile !== undefined ? 39 : prepared.grid > 0 ? 38 : 37,
       prepared.splitFootnotes ? "PDF footnote continuation"
         : prepared.footnoteBacklinks ? "PDF footnote backlinks" : "Strict PDF pagination");
   }
   await init();
   try {
-    const output = normalizeResult(render(...prepared.args));
+    const output = normalizeResult(render(...prepared.args), undefined, undefined, smartPunctuation);
     return prepared.profile === undefined ? output : Object.freeze({ ...output, profile: prepared.profile });
   } catch (error) {
     throw normalizePdfPaginationError(error);
@@ -1399,7 +1407,7 @@ export async function renderBookPdf(files, options = {}) {
 // Keep the old root entry point's coercions, scale presets, result envelope,
 // TOC/page-number defaults and narrow ABI. Only configured requests need the
 // additive ABI; neither images nor newer options may silently disappear.
-function bookPdfArguments(files, options) {
+function bookPdfArguments(files, options, smartPunctuation) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("book PDF options must be an object");
   }
@@ -1414,10 +1422,11 @@ function bookPdfArguments(files, options) {
   }
   if (typeof expandIncludes !== "boolean") throw new TypeError("expandIncludes must be a boolean");
   if (!expandIncludes && includeCount) throw new TypeError("includeSources requires expandIncludes");
-  const sourceBundle = includeCount > 0 || !expandIncludes;
+  const sourceBundle = smartPunctuation || includeCount > 0 || !expandIncludes;
   if (sourceBundle) {
-    const render = requireBrowserBinding("renderBookPdfConfiguredSources", "book PDF include sources");
-    requireBindingArguments(render, 42, "Book PDF include sources");
+    const render = requireBrowserBinding(smartPunctuation ? "renderBookPdfConfiguredSourceOptions"
+      : "renderBookPdfConfiguredSources", "book PDF source policy");
+    requireBindingArguments(render, smartPunctuation ? 43 : 42, "Book PDF source policy");
   }
   // Other option getters may mutate the caller's array. Preserve membership
   // from the same capture that selected the binding, using a private array
@@ -1540,7 +1549,8 @@ function bookPdfArguments(files, options) {
         bands?.skipFirstPage ?? false, bands?.imageDestinations ?? [],
         bands?.imagePositions ?? new Uint32Array(), bands?.imageHeights ?? new Uint32Array(),
         typesetting] : []), ...(sourceBundle || profile !== undefined ? [grid ?? 0, profile] : grid > 0 ? [grid] : []),
-      ...(sourceBundle ? [resources.map(file => file.path), resources.map(file => file.source), expandIncludes] : [])],
+      ...(sourceBundle ? [resources.map(file => file.path), resources.map(file => file.source), expandIncludes] : []),
+      ...(smartPunctuation ? [true] : [])],
   };
 }
 

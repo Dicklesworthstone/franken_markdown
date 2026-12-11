@@ -19,7 +19,7 @@ pub use source_rename::rename_book_source;
 #[path = "browser_pdf_report.rs"]
 mod pdf_report;
 
-use super::{BookInput, BookRenderer, BookWorkspace};
+use super::{BookInput, BookParseOptions, BookRenderer, BookWorkspace};
 use crate::{DarkModePolicy, FontAssetSlot, FontFamily, RenderError};
 
 /// A parsed book and bounded source capture retained across browser exports.
@@ -58,10 +58,34 @@ impl FmdBook {
         sources: Vec<String>,
         authoring_profile: Option<String>,
     ) -> Result<FmdBook, JsValue> {
+        Self::new_with_source_options(paths, sources, authoring_profile, false)
+    }
+
+    /// Parse already-expanded chapters with source-aware typography. Smart
+    /// punctuation runs before title/navigation construction, preserving literal
+    /// escapes, code, character references and the identity of linked headings.
+    /// Source bytes remain unchanged and include directives remain literal.
+    ///
+    /// # Errors
+    /// Rejects invalid profiles before parsing and the same inputs as `new`.
+    #[wasm_bindgen(js_name = newWithSourceOptions)]
+    pub fn new_with_source_options(
+        paths: Vec<String>,
+        sources: Vec<String>,
+        authoring_profile: Option<String>,
+        smart_punctuation: bool,
+    ) -> Result<FmdBook, JsValue> {
         let profile = crate::wasm_abi::parse_authoring_profile(authoring_profile.as_deref())
             .map_err(JsValue::from_str)?;
         let inputs = book_inputs(paths, sources).map_err(JsValue::from_str)?;
-        let renderer = BookWorkspace::new_with_profile(&inputs, profile).map_err(to_js)?;
+        let renderer = BookWorkspace::new_with_options(
+            &inputs,
+            BookParseOptions {
+                profile,
+                smart_punctuation,
+            },
+        )
+        .map_err(to_js)?;
         Ok(Self { renderer })
     }
 
@@ -98,6 +122,33 @@ impl FmdBook {
         include_sources: Vec<String>,
         authoring_profile: Option<String>,
     ) -> Result<FmdBook, JsValue> {
+        Self::from_sources_with_options(
+            paths,
+            sources,
+            include_paths,
+            include_sources,
+            authoring_profile,
+            false,
+        )
+    }
+
+    /// Expand authorized sources in the selected dialect, then parse the
+    /// complete book with source-aware typography. Include-only resources stay
+    /// separate from chapters; diagnostics retain expanded-source UTF-8 offsets.
+    /// Every export, search index and verification uses this same parsed book.
+    ///
+    /// # Errors
+    /// Rejects the same profile, source, include and budget failures as
+    /// `fromSourcesProfiled`, without exposing a partially captured book.
+    #[wasm_bindgen(js_name = fromSourcesWithOptions)]
+    pub fn from_sources_with_options(
+        paths: Vec<String>,
+        sources: Vec<String>,
+        include_paths: Vec<String>,
+        include_sources: Vec<String>,
+        authoring_profile: Option<String>,
+        smart_punctuation: bool,
+    ) -> Result<FmdBook, JsValue> {
         let profile = crate::wasm_abi::parse_authoring_profile(authoring_profile.as_deref())
             .map_err(JsValue::from_str)?;
         let chapters = book_inputs(paths, sources).map_err(JsValue::from_str)?;
@@ -106,8 +157,15 @@ impl FmdBook {
         } else {
             book_inputs(include_paths, include_sources).map_err(JsValue::from_str)?
         };
-        let renderer = BookWorkspace::from_sources_with_profile(&chapters, &resources, profile)
-            .map_err(to_js)?;
+        let renderer = BookWorkspace::from_sources_with_options(
+            &chapters,
+            &resources,
+            BookParseOptions {
+                profile,
+                smart_punctuation,
+            },
+        )
+        .map_err(to_js)?;
         Ok(Self { renderer })
     }
 
@@ -133,6 +191,13 @@ impl FmdBook {
         self.renderer.source_revision()
     }
 
+    /// The typography policy of the currently parsed source capture.
+    #[wasm_bindgen(getter, js_name = smartPunctuation)]
+    #[must_use]
+    pub fn smart_punctuation(&self) -> bool {
+        self.renderer.parse_options().smart_punctuation
+    }
+
     /// Complete parser findings for the currently captured chapter revision,
     /// without reparsing or rendering. Returns fmd-book-source-diagnostics-v1
     /// JSON with explicit expanded_chapter UTF-8 coordinates. Original include
@@ -144,7 +209,8 @@ impl FmdBook {
     }
 
     /// Atomically replace selected chapter/include sources at an expected
-    /// revision, without recreating the renderer or reparsing unchanged chapters.
+    /// revision, without recreating the renderer. Ordinary captures reuse
+    /// unchanged chapters; smart typography rebuilds all source-owned bindings.
     /// Source membership, reading order and expansion mode remain fixed.
     /// Returns bounded fmd-book-source-update-v1 JSON; an unchanged batch keeps
     /// its revision. Existing render settings and image/font assets survive.
@@ -225,6 +291,19 @@ impl FmdBook {
     #[wasm_bindgen(js_name = setAuthoringProfile)]
     pub fn set_authoring_profile(&mut self, profile: Option<String>) -> Result<(), JsValue> {
         authoring_profile(&mut self.renderer, profile.as_deref()).map_err(to_js)
+    }
+
+    /// Atomically enable or disable source-aware punctuation for the retained
+    /// book. Rebuilds titles, heading bindings, search and diagnostics together;
+    /// unchanged policy reuses the parsed capture. Original source bytes,
+    /// source revision, metadata and host assets survive both transitions.
+    ///
+    /// # Errors
+    /// A failed source/include or diagnostic admission leaves the previous
+    /// usable book and its typography policy unchanged.
+    #[wasm_bindgen(js_name = setSmartPunctuation)]
+    pub fn set_smart_punctuation(&mut self, enabled: bool) -> Result<(), JsValue> {
+        self.renderer.set_smart_punctuation(enabled).map_err(to_js)
     }
 
     /// Replace HTML/EPUB CSS. `undefined` restores the built-in stylesheet;
@@ -634,6 +713,10 @@ fn authoring_profile(workspace: &mut BookWorkspace, value: Option<&str>) -> crat
         .map_err(|message| RenderError::InvalidInput(message.into()))?;
     workspace.set_authoring_profile(profile)
 }
+
+#[cfg(test)]
+#[path = "browser_source_options_tests.rs"]
+mod source_options_tests;
 
 #[cfg(test)]
 mod tests {

@@ -761,6 +761,16 @@ collisions. The persistent `smart_punctuation` setting also applies to books;
 `--smart-punctuation=false` overrides it and `--no-config` disables inheritance.
 Both `--check-links` and `--check-pdf` inspect the selected punctuation policy.
 
+Browser [book publishing](wasm/BOOK.md) and the MCP tools
+[`fmd.render_book`](docs/MCP_BOOK_PUBLISHING.md) and
+[`fmd.verify_book`](docs/MCP_BOOK_VERIFICATION.md) accept `smartPunctuation: true`
+for the same source-aware book pipeline. Browser chapter previews, search,
+link checks, PDF verification and retained source edits share that policy.
+`BookSession.setSmartPunctuation(true)` reparses the captured source atomically;
+disabling it restores literal punctuation without changing source bytes or
+the source revision. Browser workers and publication caches check the policy
+on their output receipts and refuse a package that cannot apply it.
+
 Check a configured PDF edition before writing its publications:
 
 ```bash

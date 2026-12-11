@@ -69,6 +69,50 @@ of discarding its interpretation. Clearing the selection restores the lowest
 schema required by the remaining settings. Changing the applied dialect retires
 prepared downloads and cached previews; source edits retain the selected dialect.
 
+## Source-aware punctuation API
+
+Set `BookOptions.smartPunctuation: true` to parse typographic quotes,
+apostrophes, dashes and ellipses from original chapter and include text.
+The source-aware parser preserves escaped punctuation, character references,
+code and destinations. It leaves source text and diagnostic byte coordinates
+unchanged. The option composes with either authoring dialect and every supported
+book publication setting.
+
+```js
+const session = await createBook(chapters, {
+  smartPunctuation: true,
+  includeSources,
+});
+try {
+  const pdf = session.renderPdf();
+  const preview = session.renderChapterPreview(0);
+  const search = session.searchIndex();
+  console.assert([pdf, preview, search].every(output => output.smartPunctuation === true));
+  session.setSmartPunctuation(false);
+} finally {
+  session.dispose();
+}
+```
+
+`setSmartPunctuation` reparses the retained original sources atomically. It
+preserves source revision, assets and publication settings; rejection preserves
+the previous usable book. Source edits and replacements retain the selected
+policy. Workers capture it before initialization, keep it through source deltas,
+and rebuild retained sessions and output caches when it changes. Multi-format
+publication, strict navigation checks and assembled-PDF verification use the
+same captured value. Successful outputs carry `smartPunctuation: true` only
+when the native parsed book acknowledged it.
+
+False and omission preserve literal punctuation and existing binding calls.
+True requires the matching `newWithSourceOptions` / `fromSourcesWithOptions`
+constructors and the active-policy getter; older binaries refuse with
+`UNSUPPORTED_BOOK_SMART_PUNCTUATION`. The root one-shot PDF/site helpers also
+support the option through their additive source-policy exports. Original-source
+inspection and source renaming explicitly refuse true; rendered link checks,
+diagnostics, search and PDF verification support it. See
+[SMART_PUNCTUATION.md](SMART_PUNCTUATION.md) for the full API and compatibility
+boundaries.
+
 ## Publication appearance
 
 Choose **Publication appearance** under **Typography and publishing profile**,

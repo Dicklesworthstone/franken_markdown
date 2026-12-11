@@ -1,6 +1,6 @@
 // Worker-private session reuse. Inputs are owned, normalized snapshots from the
 // transport; only the native BookSession parses Markdown or resolves includes.
-import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt } from "./book_session.mjs";
+import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookSmartPunctuationReceipt } from "./book_session.mjs";
 import { bookRenderDiagnosticsByteLength, bookRenderDiagnosticsReceipt } from "./book_render_diagnostics.mjs";
 import { BOOK_PDF_VERIFICATION_MAX_BYTES, parseBookPdfVerificationReport } from "./book_pdf_verification.mjs";
 const error = (code, message) => Object.assign(new Error(message), { code });
@@ -16,7 +16,7 @@ function sameOptions(a, b) {
   for (const key of ["title", "author", "lang", "customCss", "toc", "pageNumbers", "font",
     "darkMode", "fontScale", "expandIncludes", "typography", "baseFontSize", "headingScale",
     "tableFontSize", "tocDepth", "fitToPages", "baselineGridPt", "codeLineNumbers", "metadataEpochSeconds",
-    "htmlFontFormat", "fontEmbedding", "profile", "appearance", "pdfA", "pdfAStrict"]) {
+    "htmlFontFormat", "fontEmbedding", "profile", "smartPunctuation", "appearance", "pdfA", "pdfAStrict"]) {
     if (a[key] !== b[key]) return false;
   }
   if (JSON.stringify(a.page) !== JSON.stringify(b.page)
@@ -128,6 +128,7 @@ export function createRetainedBook(engine, renderPreview, renderChapterPreview) 
       bookFontEmbeddingReceipt(result,
         fontFormats.has(format) && options.fontEmbedding === "full" ? "full" : "subset");
       bookAuthoringProfileReceipt(result, format === "links" ? undefined : options.profile);
+      bookSmartPunctuationReceipt(result, options.smartPunctuation);
       bookAppearanceReceipt(result, format === "links" ? undefined : options.appearance);
       cached.input = input;
       return result;
@@ -154,7 +155,7 @@ const optionKeys = new Set([
   "title", "author", "lang", "customCss", "toc", "pageNumbers", "font", "darkMode",
   "fontScale", "expandIncludes", "typography", "baseFontSize", "headingScale",
   "tableFontSize", "tocDepth", "fitToPages", "baselineGridPt", "codeLineNumbers", "metadataEpochSeconds",
-  "htmlFontFormat", "fontEmbedding", "profile", "appearance", "page", "running", "images", "fontAssets", "includeSources",
+  "htmlFontFormat", "fontEmbedding", "profile", "smartPunctuation", "appearance", "page", "running", "images", "fontAssets", "includeSources",
   "pdfA", "pdfAStrict",
 ]);
 const sameSources = (a, b) => samePaths(a, b) && a.every((file, i) => file.source === b[i].source);
@@ -178,7 +179,7 @@ function outputCacheLimits(value) {
   }
   return limits;
 }
-function workerOutput(result, format, embedding, profile, appearance, paths) {
+function workerOutput(result, format, embedding, profile, smartPunctuation, appearance, paths) {
   const bytes = result?.bytes, sourceLength = result?.sourceLength;
   if (!(bytes instanceof Uint8Array)
       || Object.prototype.toString.call(bytes.buffer) !== "[object ArrayBuffer]"
@@ -203,9 +204,10 @@ function workerOutput(result, format, embedding, profile, appearance, paths) {
   const fontReceipt = bookFontEmbeddingReceipt(result,
     fontFormats.has(format) && embedding === "full" ? "full" : "subset");
   const profileReceipt = bookAuthoringProfileReceipt(result, format === "links" ? undefined : profile);
+  const sourceReceipt = bookSmartPunctuationReceipt(result, smartPunctuation);
   const paletteReceipt = bookAppearanceReceipt(result, format === "links" ? undefined : appearance);
   const renderReceipt = bookRenderDiagnosticsReceipt(result, format);
-  return Object.freeze({ bytes, sourceLength, ...archive, ...fontReceipt, ...profileReceipt, ...paletteReceipt, ...renderReceipt,
+  return Object.freeze({ bytes, sourceLength, ...archive, ...fontReceipt, ...profileReceipt, ...sourceReceipt, ...paletteReceipt, ...renderReceipt,
     ...(previewMode === undefined ? {} : { previewMode }) });
 }
 
@@ -299,7 +301,7 @@ export function createCachedBookRenderer(renderer, renderPreview, requestedLimit
           }
         }
         misses++;
-        const output = workerOutput(await produce(), kind, options.fontEmbedding, options.profile, options.appearance,
+        const output = workerOutput(await produce(), kind, options.fontEmbedding, options.profile, options.smartPunctuation, options.appearance,
           kind === "pdf-verification" ? files.map(file => file.path) : undefined);
         fence();
         const size = output.bytes.byteLength + bookRenderDiagnosticsByteLength(output.diagnostics);

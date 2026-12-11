@@ -20,7 +20,9 @@ mod book_sources;
 mod grid;
 mod verify;
 pub use book_advanced::render_book_pdf_configured_advanced;
-pub use book_sources::render_book_pdf_configured_sources;
+pub use book_sources::{
+    render_book_pdf_configured_source_options, render_book_pdf_configured_sources,
+};
 pub use grid::{
     render_book_pdf_configured_grid, render_book_pdf_configured_profiled,
     render_pdf_configured_grid,

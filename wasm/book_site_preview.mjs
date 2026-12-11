@@ -1,6 +1,7 @@
 // Read the Rust book engine's classic ZIP subset, not arbitrary user archives.
 // Markdown parsing, chapter addressing, transclusion and HTML remain Rust-owned.
-import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, parseBookChapterPreview } from "./book_session.mjs";
+import { bookAppearanceReceipt, bookAuthoringProfileReceipt, bookFontEmbeddingReceipt, bookSmartPunctuationReceipt, parseBookChapterPreview } from "./book_session.mjs";
+import { normalizeSmartPunctuation } from "./render_typography.mjs";
 
 export const BOOK_PREVIEW_LIMITS = Object.freeze({
   archiveBytes: 64 * 1024 * 1024,
@@ -283,11 +284,13 @@ function checkedPreview(value) {
  * second JS renderer. Export PDFs/EPUBs/site ZIPs remain unchanged.
  */
 export async function renderBookPreview(engine, files, options) {
+  const smartPunctuation = normalizeSmartPunctuation(options?.smartPunctuation);
   const embedding = options?.fontEmbedding === "full" ? "full" : "subset";
   const profile = options?.profile;
   const appearance = options?.appearance;
   const site = await engine.renderBookSite(files, options);
   const receipt = { ...bookFontEmbeddingReceipt(site, embedding),
+    ...bookSmartPunctuationReceipt(site, smartPunctuation),
     ...bookAuthoringProfileReceipt(site, profile), ...bookAppearanceReceipt(site, appearance) };
   const preview = await decodeBookSiteArchive(site.bytes);
   const parts = ['{"schema":"fmd-book-preview-v1","pages":['];
@@ -349,12 +352,12 @@ export async function renderBookSessionChapterPreview(session, selected = 0) {
     throw error("INVALID_CHAPTER_INDEX", "Choose a chapter in the current book.");
   if (session.supportsChapterPreview === true) {
     const result = await session.renderChapterPreview(selected);
-    const receipt = { ...bookFontEmbeddingReceipt(result), ...bookAuthoringProfileReceipt(result), ...bookAppearanceReceipt(result) };
+    const receipt = { ...bookFontEmbeddingReceipt(result), ...bookAuthoringProfileReceipt(result), ...bookSmartPunctuationReceipt(result), ...bookAppearanceReceipt(result) };
     parseBookChapterPreview(result.bytes, selected, count);
     return { bytes: result.bytes, sourceLength: result.sourceLength, previewMode: "native-chapter", ...receipt };
   }
   const site = await session.renderSite();
-  const receipt = { ...bookFontEmbeddingReceipt(site), ...bookAuthoringProfileReceipt(site), ...bookAppearanceReceipt(site) };
+  const receipt = { ...bookFontEmbeddingReceipt(site), ...bookAuthoringProfileReceipt(site), ...bookSmartPunctuationReceipt(site), ...bookAppearanceReceipt(site) };
   const preview = await decodeBookSiteArchive(site.bytes);
   if (preview.pages.length !== count) throw invalid();
   const value = { schema: "fmd-book-chapter-preview-v1", selected,
@@ -370,6 +373,7 @@ export async function renderBookSessionChapterPreview(session, selected = 0) {
 }
 
 export async function renderBookSelectedPreview(engine, files, options, selected = 0) {
+  const smartPunctuation = normalizeSmartPunctuation(options?.smartPunctuation);
   const embedding = options?.fontEmbedding === "full" ? "full" : "subset";
   const profile = options?.profile;
   const appearance = options?.appearance;
@@ -378,6 +382,7 @@ export async function renderBookSelectedPreview(engine, files, options, selected
     const result = await renderBookSessionChapterPreview(session, selected);
     bookFontEmbeddingReceipt(result, embedding);
     bookAuthoringProfileReceipt(result, profile);
+    bookSmartPunctuationReceipt(result, smartPunctuation);
     bookAppearanceReceipt(result, appearance);
     return result;
   }

@@ -9,8 +9,6 @@ use crate::ast::{Block, TableColumnSpan};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-pub(super) use crate::table_columns::project;
-
 pub(super) fn has_spans(blocks: &[Block]) -> bool {
     blocks.iter().any(|block| match block {
         Block::Table(table) => table.column_spans().is_some_and(|spans| !spans.is_empty()),

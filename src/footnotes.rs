@@ -948,6 +948,7 @@ mod tests {
             }),
             Block::Table(Table {
                 col_spans: Vec::new(),
+                row_spans: Vec::new(),
                 align: vec![Align::Right],
                 head: vec![vec![text("Measure")]],
                 rows: vec![vec![vec![text("42")]]],
@@ -991,6 +992,7 @@ mod tests {
         let doc = document(vec![
             Block::Table(Table {
                 col_spans: Vec::new(),
+                row_spans: Vec::new(),
                 align: vec![Align::Left],
                 head: vec![vec![reference("b")]],
                 rows: vec![vec![vec![Inline::Strong(vec![reference("a")])]]],
@@ -1011,6 +1013,7 @@ mod tests {
             result.blocks[0],
             Block::Table(Table {
                 col_spans: Vec::new(),
+                row_spans: Vec::new(),
                 align: vec![Align::Left],
                 head: vec![vec![text("¹")]],
                 rows: vec![vec![vec![Inline::Strong(vec![text("²")])]]]

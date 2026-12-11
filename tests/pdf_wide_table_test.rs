@@ -260,6 +260,7 @@ fn repeated_wide_tables_keep_distinct_tables_and_header_ids() {
 #[test]
 fn forty_point_body_keeps_single_column_panels_and_sparse_cells() {
     let table = Table {
+        row_spans: Vec::new(),
         col_spans: Vec::new(),
         align: vec![Align::Left; 4],
         head: vec![vec![Inline::Text("A".into())]],
@@ -300,6 +301,7 @@ fn forty_point_body_keeps_single_column_panels_and_sparse_cells() {
 fn alignment_declares_trailing_empty_columns_with_sparse_header_and_rows() {
     for (columns, widths) in [(3, vec![3]), (20, vec![14, 7])] {
         let table = Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left; columns],
             head: vec![vec![Inline::Text("ID".into())]],
@@ -321,6 +323,7 @@ fn alignment_declares_trailing_empty_columns_with_sparse_header_and_rows() {
 fn projected_financial_rows_keep_literal_markers_and_late_decimal_columns() {
     let text = |value: String| vec![Inline::Text(value)];
     let mut table = Table {
+        row_spans: Vec::new(),
         col_spans: Vec::new(),
         align: vec![Align::Left; 20],
         head: (0..20)

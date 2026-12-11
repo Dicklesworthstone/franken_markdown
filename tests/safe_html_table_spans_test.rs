@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use franken_markdown::svg::{SvgOptions, render_svg_with_diagnostics};
 use franken_markdown::{
     Align, Block, Document, HtmlOptions, Inline, PdfEmitOptions, PdfOptions, PdfPageEmission,
-    Table, TableColumnSpan, parse_markdown, render_html_document, render_pdf_document,
-    render_pdf_emitted, safe_html,
+    Table, TableColumnSpan, TableRowSpan, parse_markdown, render_html_document,
+    render_pdf_document, render_pdf_emitted, safe_html,
 };
 
 const RESULTS: &str = "<table><thead>\
@@ -32,6 +32,7 @@ fn grid(rows: &[&[&str]]) -> Document {
     Document {
         blocks: vec![Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::None; rows[0].len()],
             head: rows[0].iter().map(|value| text(value)).collect(),
             rows: rows[1..]
@@ -42,13 +43,36 @@ fn grid(rows: &[&[&str]]) -> Document {
     }
 }
 
+fn with_spans(
+    mut document: Document,
+    columns: &[(usize, usize, usize)],
+    rows: &[(usize, usize, usize)],
+) -> Document {
+    let Block::Table(table) = &mut document.blocks[0] else {
+        unreachable!()
+    };
+    table.col_spans = columns
+        .iter()
+        .map(|&(row, column, span)| TableColumnSpan { row, column, span })
+        .collect();
+    table.row_spans = rows
+        .iter()
+        .map(|&(row, column, span)| TableRowSpan { row, column, span })
+        .collect();
+    document
+}
+
 fn results_grid() -> Document {
-    let mut expected = grid(&[
-        &["Region", "2026", ""],
-        &["", "Sales", "Profit"],
-        &["East", "$100", "$20"],
-        &["", "$150", "$30"],
-    ]);
+    let mut expected = with_spans(
+        grid(&[
+            &["Region", "2026", ""],
+            &["", "Sales", "Profit"],
+            &["East", "$100", "$20"],
+            &["", "$150", "$30"],
+        ]),
+        &[(0, 1, 2)],
+        &[(0, 0, 2), (2, 0, 2)],
+    );
     let Block::Table(table) = &mut expected.blocks[0] else {
         unreachable!()
     };
@@ -91,17 +115,21 @@ fn zero_rowspan_ends_at_each_explicit_or_implicit_row_group() {
          <tr><td>A2</td></tr></tbody><tbody><tr><td rowspan='0'>B</td><td>B1</td></tr>\
          <tr><td>B2</td></tr></tbody><tfoot><tr><td>T</td><td>T1</td></tr></tfoot>\
          <tr><td rowspan='0'>Direct</td><td>D1</td></tr><tr><td>D2</td></tr></table>",
-        grid(&[
-            &["Head", "H1"],
-            &["", "H2"],
-            &["A", "A1"],
-            &["", "A2"],
-            &["B", "B1"],
-            &["", "B2"],
-            &["Direct", "D1"],
-            &["", "D2"],
-            &["T", "T1"],
-        ]),
+        with_spans(
+            grid(&[
+                &["Head", "H1"],
+                &["", "H2"],
+                &["A", "A1"],
+                &["", "A2"],
+                &["B", "B1"],
+                &["", "B2"],
+                &["Direct", "D1"],
+                &["", "D2"],
+                &["T", "T1"],
+            ]),
+            &[],
+            &[(0, 0, 2), (2, 0, 2), (4, 0, 2), (6, 0, 2)],
+        ),
     );
 }
 
@@ -111,13 +139,17 @@ fn omitted_cell_row_and_group_closes_preserve_span_ownership() {
         "<table><thead><tr><th rowspan=2>Group<th colspan=2>Year\
          <tr><th>Left<th>Right<tbody><tr><td rowspan=0>A<td>1<td>2\
          <tr><td>3<td>4<tbody><tr><td>B<td>5<td>6</table>",
-        grid(&[
-            &["Group", "Year", ""],
-            &["", "Left", "Right"],
-            &["A", "1", "2"],
-            &["", "3", "4"],
-            &["B", "5", "6"],
-        ]),
+        with_spans(
+            grid(&[
+                &["Group", "Year", ""],
+                &["", "Left", "Right"],
+                &["A", "1", "2"],
+                &["", "3", "4"],
+                &["B", "5", "6"],
+            ]),
+            &[(0, 1, 2)],
+            &[(0, 0, 2), (2, 0, 2)],
+        ),
     );
 }
 
@@ -126,7 +158,7 @@ fn unmatched_section_closes_do_not_end_the_active_zero_rowspan() {
     assert_grid(
         "<table><thead><tr><th rowspan=0>Head</th><th>One</th></tr>\
          </tbody><tr><th>Two</th></tr></thead></table>",
-        grid(&[&["Head", "One"], &["", "Two"]]),
+        with_spans(grid(&[&["Head", "One"], &["", "Two"]]), &[], &[(0, 0, 2)]),
     );
 }
 
@@ -136,13 +168,17 @@ fn empty_rows_covered_by_a_rowspan_are_not_removed() {
         "<table><tr><th>A</th><th>B</th></tr>\
          <tr><td rowspan=3 colspan=2>Whole</td></tr><tr></tr><tr></tr>\
          <tr><td>Last</td><td>Tail</td></tr></table>",
-        grid(&[
-            &["A", "B"],
-            &["Whole", ""],
-            &["", ""],
-            &["", ""],
-            &["Last", "Tail"],
-        ]),
+        with_spans(
+            grid(&[
+                &["A", "B"],
+                &["Whole", ""],
+                &["", ""],
+                &["", ""],
+                &["Last", "Tail"],
+            ]),
+            &[(1, 0, 2)],
+            &[(1, 0, 3)],
+        ),
     );
 }
 
@@ -151,7 +187,11 @@ fn nested_tables_do_not_change_the_outer_span_occupation() {
     let source = "<table><tr><th>A</th><th>B</th></tr><tr><td rowspan=2>Outer</td>\
         <td><table><tr><td colspan=2>Nested</td></tr><tr><td>X</td><td>Y</td></tr>\
         </table></td></tr><tr><td>Tail</td></tr></table>";
-    let mut expected = grid(&[&["A", "B"], &["Outer", ""], &["", "Tail"]]);
+    let mut expected = with_spans(
+        grid(&[&["A", "B"], &["Outer", ""], &["", "Tail"]]),
+        &[],
+        &[(1, 0, 2)],
+    );
     let Block::Table(table) = &mut expected.blocks[0] else {
         unreachable!()
     };
@@ -282,12 +322,16 @@ fn duplicate_attributes_use_the_first_span_retained_by_the_sanitizer() {
         "<table><tr><th colspan=bogus colspan=2 colspan=3>Header</th></tr>\
          <tr><td rowspan=-1 rowspan=0>A</td><td>First</td></tr>\
          <tr><td>Second</td></tr></table>",
-        grid(&[&["Header", ""], &["A", "First"], &["", "Second"]]),
+        with_spans(
+            grid(&[&["Header", ""], &["A", "First"], &["", "Second"]]),
+            &[(0, 0, 2)],
+            &[(1, 0, 2)],
+        ),
     );
 }
 
 #[test]
-fn sanitized_html_retains_real_spans_and_native_projection_has_empty_covered_cells() {
+fn sanitized_html_and_shared_projection_retain_real_spans_without_extra_cells() {
     let source = parse_markdown(RESULTS);
     let html = render_html_document(&source, &HtmlOptions::default()).unwrap();
     assert!(html.contains("rowspan=\"2\""));
@@ -295,7 +339,10 @@ fn sanitized_html_retains_real_spans_and_native_projection_has_empty_covered_cel
     assert_eq!(html.matches("$150").count(), 1);
     let projected =
         render_html_document(&safe_html::lower(&source), &HtmlOptions::default()).unwrap();
-    assert!(projected.contains("<td></td><td>$150</td><td><a href=\"https://example.com/profit\""));
+    assert!(projected.contains("<tr><td>$150</td><td><a href=\"https://example.com/profit\""));
+    assert_eq!(projected.matches("rowspan=\"2\"").count(), 2);
+    assert!(projected.contains("colspan=\"2\""));
+    assert!(!projected.contains("<td></td>"));
 }
 
 fn number(dictionary: &str, marker: &str) -> usize {

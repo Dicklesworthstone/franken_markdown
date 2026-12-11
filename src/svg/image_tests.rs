@@ -272,6 +272,7 @@ fn table_image_height_is_preserved_and_failures_warn_only_at_paint() {
     let top = p.y;
     p.table(
         &Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left],
             head: vec![vec![Inline::Text("H".into())]],

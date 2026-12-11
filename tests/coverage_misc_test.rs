@@ -90,6 +90,7 @@ fn table_cells_beyond_the_alignment_row_render_without_style_attributes() {
     let doc = Document {
         blocks: vec![Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::Center],
             head: vec![vec![text("H")]],
             rows: vec![vec![vec![text("A")], vec![text("B")]]],

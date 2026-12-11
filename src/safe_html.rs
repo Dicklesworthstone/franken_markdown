@@ -311,18 +311,22 @@ fn lower_blocks_with_tables(
                     })
                     .collect(),
             })),
-            Block::Table(table) => out.push(Block::Table(Table {
+            Block::Table(table) => {
                 // Admit before lowering: removing an empty HTML wrapper must
                 // not reactivate invalid metadata that covered source content.
-                col_spans: table.column_spans().unwrap_or(&[]).to_vec(),
-                align: table.align.clone(),
-                head: table.head.iter().map(|cell| lower_inlines(cell)).collect(),
-                rows: table
-                    .rows
-                    .iter()
-                    .map(|row| row.iter().map(|cell| lower_inlines(cell)).collect())
-                    .collect(),
-            })),
+                let spans = table.spans().unwrap_or_default();
+                out.push(Block::Table(Table {
+                    col_spans: spans.columns.to_vec(),
+                    row_spans: spans.rows.to_vec(),
+                    align: table.align.clone(),
+                    head: table.head.iter().map(|cell| lower_inlines(cell)).collect(),
+                    rows: table
+                        .rows
+                        .iter()
+                        .map(|row| row.iter().map(|cell| lower_inlines(cell)).collect())
+                        .collect(),
+                }));
+            }
             Block::DefinitionList(items) => out.push(Block::DefinitionList(
                 items
                     .iter()
@@ -1679,7 +1683,7 @@ fn table_blocks_from_spanned_rows(
         return table_blocks_from_rows(table_spans::source_rows(rows), budget);
     }
     match table_spans::plan(&rows, MAX_TABLE_PADDING_CELLS) {
-        Some(plan) if plan.columns > 0 => {
+        Some(mut plan) if plan.columns > 0 => {
             // Planning has already checked both sums, but retain checked
             // arithmetic at this allocation boundary for native and wasm32.
             let padding = rows
@@ -1693,9 +1697,11 @@ fn table_blocks_from_spanned_rows(
             if padding.is_some_and(|padding| claim_table_padding(budget, padding)) {
                 // The grid is already rectangular; do not charge it twice.
                 let spans = plan.column_spans(&rows);
+                let row_spans = std::mem::take(&mut plan.row_spans);
                 let mut blocks = table_blocks_from_rows(plan.into_grid(rows), None);
                 if let [Block::Table(table)] = blocks.as_mut_slice() {
                     table.col_spans = spans;
+                    table.row_spans = row_spans;
                 }
                 blocks
             } else {
@@ -1758,6 +1764,7 @@ fn table_blocks_from_rows(
     };
     vec![Block::Table(Table {
         col_spans: Vec::new(),
+        row_spans: Vec::new(),
         align: vec![Align::None; columns],
         head,
         rows: rows.collect(),
@@ -2888,6 +2895,7 @@ mod tests {
                 Block::BlockQuote(vec![Block::Paragraph(vec![text("quoted")])]),
                 Block::Table(Table {
                     col_spans: Vec::new(),
+                    row_spans: Vec::new(),
                     align: vec![Align::None, Align::None],
                     head: vec![vec![text("A")], vec![text("B")]],
                     rows: vec![vec![

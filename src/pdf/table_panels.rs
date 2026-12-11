@@ -73,6 +73,7 @@ mod tests {
 
     fn table(columns: usize, rows: usize) -> Table {
         Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left; columns],
             head: (0..columns)

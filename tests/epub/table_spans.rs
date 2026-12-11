@@ -63,7 +63,7 @@ fn single_document_and_book_epubs_preserve_spanning_table_structure() {
     assert_table(&entry_text(&book, "OEBPS/chapter-1.xhtml"));
     assert_eq!(book, renderer.render_epub().unwrap());
 
-    // Native consumers still receive the same rectangular projection.
+    // Native consumers retain physical source slots and both span dimensions.
     let native = safe_html::lower(&doc);
     let Block::Table(table) = &native.blocks[1] else {
         panic!("caption plus native table expected: {native:?}");
@@ -72,9 +72,36 @@ fn single_document_and_book_epubs_preserve_spanning_table_structure() {
     assert_eq!(table.rows.len(), 3);
     assert!(table.head[2].is_empty());
     assert!(table.rows[2][0].is_empty());
+    assert_eq!(table.column_spans().unwrap().len(), 1);
+    assert_eq!(table.row_spans().unwrap().len(), 2);
     let html = render_html_document(&doc, &options).unwrap();
     assert!(html.contains("rowspan=\"2\""));
     assert!(html.contains("colspan=\"2\""));
+}
+
+#[test]
+fn caller_supplied_native_rectangles_survive_epub_serialization() {
+    let source = parse_markdown(RESULTS);
+    let native = safe_html::lower(&source);
+    let archive = epub::render_epub(&native, &HtmlOptions::default()).unwrap();
+    let body = entry_text(&archive, "OEBPS/chapter-1.xhtml");
+    assert_well_formed_xml(&body);
+    assert_eq!(body.matches("rowspan=\"2\"").count(), 2);
+    assert_eq!(body.matches("colspan=\"2\"").count(), 1);
+    assert!(body.contains("<th rowspan=\"2\">Region</th>"), "{body}");
+    assert!(body.contains("<td rowspan=\"2\">East</td>"), "{body}");
+    assert!(
+        body.contains(
+            "<tr><td>$150</td><td><a href=\"https://example.com/profit\">$30</a></td></tr>"
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("<td></td>"));
+    assert!(!body.contains("<thead>"));
+    assert_eq!(
+        archive,
+        epub::render_epub(&native, &HtmlOptions::default()).unwrap()
+    );
 }
 
 #[test]

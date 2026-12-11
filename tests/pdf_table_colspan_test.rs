@@ -213,6 +213,7 @@ fn numbered_table(columns: usize) -> Table {
                 .map(|column| vec![Inline::Text(format!("B{column}"))])
                 .collect(),
         ],
+        row_spans: Vec::new(),
         col_spans: Vec::new(),
     }
 }
@@ -428,6 +429,7 @@ fn crossing_spans_and_invalid_metadata_keep_the_rectangular_output() {
                 })
                 .collect(),
         ],
+        row_spans: Vec::new(),
         col_spans: vec![TableColumnSpan {
             row: 1,
             column: 6,

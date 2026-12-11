@@ -181,6 +181,7 @@ fn literal_whitespace_survives_nested_inline_and_cell_containers() {
             (
                 Block::Table(Table {
                     col_spans: Vec::new(),
+                    row_spans: Vec::new(),
                     align: vec![Align::Left],
                     head: vec![text("Header")],
                     rows: vec![vec![literal.clone()]],
@@ -397,6 +398,7 @@ fn table_rows_and_empty_cells_remain_distinct() {
     let table = |rows| {
         document(Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::None; 3],
             head: vec![text("A"), text("B"), text("C")],
             rows,

@@ -134,7 +134,8 @@ pub mod batch;
 pub mod mcp;
 
 pub use ast::{
-    Align, Block, DefinitionItem, Document, Inline, List, ListItem, Table, TableColumnSpan,
+    Align, Block, DefinitionItem, Document, Inline, List, ListItem, Table, TableCellSpan,
+    TableColumnSpan, TableRowSpan, TableSpanCursor, TableSpans,
 };
 pub use block_flow::{
     BlockFlowEngine, BlockFlowError, BlockHeightIndex, FIXED_POINT_SCALE, FlowBlockItem,

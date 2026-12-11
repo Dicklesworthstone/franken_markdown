@@ -5177,6 +5177,7 @@ fn parse_table_profiled(
             head,
             rows,
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
         },
         TableExtent {
             lines: i,

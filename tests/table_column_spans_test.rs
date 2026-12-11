@@ -3,8 +3,8 @@
 
 use franken_markdown::diff::{ChangeKind, diff_documents};
 use franken_markdown::{
-    Align, Block, Document, HtmlOptions, Inline, Table, TableColumnSpan, parse_markdown,
-    render_html_document, render_html_document_to_writer, safe_html,
+    Align, Block, Document, HtmlOptions, Inline, Table, TableColumnSpan, TableRowSpan,
+    parse_markdown, render_html_document, render_html_document_to_writer, safe_html,
 };
 
 fn text(value: &str) -> Vec<Inline> {
@@ -20,6 +20,7 @@ fn sample() -> Table {
         align: vec![Align::Center, Align::Left, Align::Right],
         head: vec![text("Combined"), Vec::new(), text("ID")],
         rows: vec![vec![text("A"), text("Body"), Vec::new()]],
+        row_spans: Vec::new(),
         col_spans: vec![
             TableColumnSpan {
                 row: 0,
@@ -116,7 +117,7 @@ fn omitted_closes_and_sanitized_span_values_preserve_horizontal_geometry() {
 }
 
 #[test]
-fn any_vertical_span_keeps_the_complete_rectangular_projection() {
+fn vertical_spans_retain_horizontal_geometry_and_share_one_header_row_group() {
     for vertical in ["2", "0"] {
         let source = parse_markdown(&format!(
             "<table><tr><th rowspan={vertical}>Group</th><th colspan=2>Year</th></tr>\
@@ -124,10 +125,29 @@ fn any_vertical_span_keeps_the_complete_rectangular_projection() {
         ));
         let lowered = safe_html::lower(&source);
         let actual = table(&lowered);
-        assert!(actual.col_spans.is_empty());
+        assert_eq!(
+            actual.col_spans,
+            [TableColumnSpan {
+                row: 0,
+                column: 1,
+                span: 2
+            }]
+        );
+        assert_eq!(
+            actual.row_spans,
+            [TableRowSpan {
+                row: 0,
+                column: 0,
+                span: 2
+            }]
+        );
         assert_eq!(actual.head, vec![text("Group"), text("Year"), vec![]]);
         assert_eq!(actual.rows, vec![vec![vec![], text("Left"), text("Right")]]);
-        assert!(!html(&lowered).contains("colspan="));
+        let rendered = html(&lowered);
+        assert!(rendered.contains("<th rowspan=\"2\">Group</th>"));
+        assert!(rendered.contains("<th colspan=\"2\" scope=\"colgroup\">Year</th>"));
+        assert!(!rendered.contains("<thead>"));
+        assert!(!rendered.contains("<td></td>"));
     }
 }
 

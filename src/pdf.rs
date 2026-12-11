@@ -5134,6 +5134,7 @@ struct TableLayoutKey {
     body_wrap_weight_bits: u32,
     align: Vec<u8>,
     col_spans: Vec<crate::ast::TableColumnSpan>,
+    row_spans: Vec<crate::ast::TableRowSpan>,
     head: Vec<Vec<TableLayoutInlineKey>>,
     rows: Vec<Vec<Vec<TableLayoutInlineKey>>>,
 }
@@ -5141,7 +5142,7 @@ struct TableLayoutKey {
 impl TableLayoutKey {
     fn new(
         table: &Table,
-        col_spans: &[crate::ast::TableColumnSpan],
+        spans: crate::ast::TableSpans<'_>,
         indent: f32,
         page: PageGeom,
         font_size: f32,
@@ -5195,7 +5196,8 @@ impl TableLayoutKey {
                 .iter()
                 .map(|&align| align_cache_code(align))
                 .collect(),
-            col_spans: col_spans.to_vec(),
+            col_spans: spans.columns.to_vec(),
+            row_spans: spans.rows.to_vec(),
             head,
             rows,
         })
@@ -19086,7 +19088,7 @@ struct TableLayoutSpec<'a> {
     /// table's financial-row semantics. `None` keeps the ordinary cached path.
     columns: Option<&'a [usize]>,
     /// Complete table geometry admitted before splitting into horizontal panels.
-    col_spans: &'a [crate::ast::TableColumnSpan],
+    spans: crate::ast::TableSpans<'a>,
     /// Normalize financial rows on the complete table, before selecting columns.
     financial_rows: Option<&'a [crate::table_format::FinancialRow<'a>]>,
     faces: &'a Faces,
@@ -19233,7 +19235,7 @@ fn layout_table(
     let page = cx.page;
     let nominal_size = cx.type_scale.table;
     let spacing = spacing::Policy::new(cx.opts);
-    let col_spans = table.column_spans().unwrap_or(&[]);
+    let spans = table.spans().unwrap_or_default();
     let financial_rows = crate::table_format::financial_rows(table);
     let ncol = table
         .head
@@ -19263,7 +19265,7 @@ fn layout_table(
                 nominal_size,
                 spacing,
                 columns: Some(&columns),
-                col_spans,
+                spans,
                 financial_rows: financial_rows.as_deref(),
                 faces: cx.faces,
                 width_cache: &cx.width_cache,
@@ -19280,7 +19282,7 @@ fn layout_table(
         nominal_size,
         spacing,
         columns: None,
-        col_spans,
+        spans,
         financial_rows: financial_rows.as_deref(),
         faces: cx.faces,
         width_cache: &cx.width_cache,
@@ -19292,7 +19294,7 @@ fn layout_table(
     // heading or unnecessarily shrink the later table's formula.
     let Some(mut key) = TableLayoutKey::new(
         table,
-        col_spans,
+        spans,
         indent,
         page,
         nominal_size,
@@ -19420,9 +19422,9 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
     if ncol == 0 {
         return;
     }
-    let projected_spans = table_colspans::project(spec.col_spans, spec.columns);
+    let projected_spans = crate::table_columns::project_spans(spec.spans, spec.columns);
     let col_span_fallback = projected_spans.cut;
-    let horizontal_spans = projected_spans.spans.as_ref();
+    let horizontal_spans = projected_spans.geometry().columns;
     let head_spans = table_colspans::row(horizontal_spans, 0, ncol);
     let row_spans: Vec<_> = if horizontal_spans.is_empty() {
         Vec::new()
@@ -38462,6 +38464,7 @@ mod pdf_writer_tests {
 
     fn table_for_cache_tests() -> Table {
         Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left, Align::Right, Align::Center],
             head: vec![
@@ -38520,7 +38523,7 @@ mod pdf_writer_tests {
             nominal_size: cx.type_scale.table,
             spacing: super::spacing::Policy::new(cx.opts),
             columns: None,
-            col_spans: table.column_spans().unwrap_or(&[]),
+            spans: table.spans().unwrap_or_default(),
             financial_rows: financial_rows.as_deref(),
             faces: cx.faces,
             width_cache: &cx.width_cache,
@@ -38862,6 +38865,7 @@ mod pdf_writer_tests {
     #[test]
     fn table_layout_cache_key_rejects_zero_byte_inline_node_bombs() {
         let table = Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left],
             head: vec![vec![
@@ -38874,7 +38878,7 @@ mod pdf_writer_tests {
         assert!(
             TableLayoutKey::new(
                 &table,
-                &[],
+                crate::ast::TableSpans::default(),
                 0.0,
                 test_page_geom(),
                 10.0,

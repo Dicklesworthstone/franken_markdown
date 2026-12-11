@@ -119,6 +119,7 @@ fn ordinary_ragged_html_tables_retain_the_existing_grid_and_inline_content() {
     let expected = Document {
         blocks: vec![Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::None; 3],
             head: vec![vec![plain("Heading")], vec![], vec![]],
             rows: vec![
@@ -222,6 +223,7 @@ fn sparse_fallback_preserves_styles_empty_cells_images_links_and_nested_rows() {
     let expected = Document {
         blocks: vec![Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::None],
             head: vec![vec![plain("Outer")]],
             rows: vec![vec![inlines]],

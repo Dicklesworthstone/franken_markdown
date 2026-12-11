@@ -600,6 +600,7 @@ mod full_index_tests {
                 },
                 Block::Table(Table {
                     col_spans: Vec::new(),
+                    row_spans: Vec::new(),
                     head: vec![
                         vec![Inline::Text("Name".into())],
                         vec![Inline::Text("Value".into())],
@@ -722,6 +723,7 @@ mod full_index_tests {
             blocks: vec![
                 Block::Table(Table {
                     col_spans: Vec::new(),
+                    row_spans: Vec::new(),
                     head: vec![vec![Inline::Strong(vec![reference("table")])]],
                     rows: vec![],
                     align: vec![Align::Left],

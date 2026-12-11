@@ -5,6 +5,9 @@
 //! produces this; the renderers consume it. Keeping the AST renderer-agnostic is
 //! what lets the HTML and PDF outputs share one structural source of truth.
 
+mod table_spans;
+pub use table_spans::{TableCellSpan, TableSpanCursor, TableSpans};
+
 /// A parsed Markdown document: a sequence of block-level elements.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Document {
@@ -129,10 +132,23 @@ pub struct TableColumnSpan {
     pub span: usize,
 }
 
+/// A vertical merged cell in a table's physical row and column grid.
+///
+/// Row zero is the header; subsequent rows are indexed from one. A matching
+/// [`TableColumnSpan`] at this origin supplies the rectangle's width. Every
+/// covered slot except the origin must be empty. Entries in [`Table::row_spans`]
+/// must be sorted by `(row, column)`; both span lists are validated together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TableRowSpan {
+    pub row: usize,
+    pub column: usize,
+    pub span: usize,
+}
+
 /// A table: a header row, per-column alignment, and body rows.
 ///
-/// Ordinary GFM pipe tables have no column spans. Safe HTML lowering also
-/// preserves supported horizontal merged cells in this shared representation.
+/// Ordinary GFM pipe tables have no spans. Safe HTML lowering preserves bounded
+/// horizontal and vertical merged cells in this shared representation.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Table {
     /// Per-column alignment. Missing entries use unspecified alignment.
@@ -145,6 +161,9 @@ pub struct Table {
     /// in the rectangular grid. Invalid metadata is ignored as a whole, so a
     /// caller cannot hide nonempty cells or make renderers index outside a row.
     pub col_spans: Vec<TableColumnSpan>,
+    /// Sparse vertical merged-cell geometry. A matching horizontal span forms
+    /// one rectangle; covered slots retain their empty physical source cells.
+    pub row_spans: Vec<TableRowSpan>,
 }
 
 impl Table {
@@ -160,34 +179,25 @@ impl Table {
     /// Admit all merged-cell geometry once before laying out or emitting cells.
     ///
     /// `None` selects the ordinary rectangular representation for the complete
-    /// table. Validation is linear in the metadata and its disjoint covered
-    /// slots, and allocates no additional grid. Consumers can walk the returned
-    /// sorted slice alongside their rows without validating each cell again.
+    /// table. Both lists are checked together for sorted origins, bounds,
+    /// overlap, and empty covered cells. Validation retains only active spans,
+    /// never another rectangular grid, and visits each covered source slot at
+    /// most once. The ordinary horizontal-only path remains allocation-free.
+    #[must_use]
+    pub fn spans(&self) -> Option<TableSpans<'_>> {
+        table_spans::validate(self)
+    }
+
+    /// Validated horizontal geometry; invalid vertical geometry also rejects it.
     #[must_use]
     pub fn column_spans(&self) -> Option<&[TableColumnSpan]> {
-        let mut previous: Option<(usize, usize)> = None;
-        for span in &self.col_spans {
-            let row = if span.row == 0 {
-                &self.head
-            } else {
-                self.rows.get(span.row - 1)?
-            };
-            let end = span.column.checked_add(span.span)?;
-            if span.span < 2
-                || end > row.len()
-                || previous.is_some_and(|(prev_row, prev_end)| {
-                    span.row < prev_row || (span.row == prev_row && span.column < prev_end)
-                })
-                || row
-                    .get(span.column + 1..end)?
-                    .iter()
-                    .any(|cell| !cell.is_empty())
-            {
-                return None;
-            }
-            previous = Some((span.row, end));
-        }
-        Some(&self.col_spans)
+        self.spans().map(|spans| spans.columns)
+    }
+
+    /// Validated vertical geometry; invalid horizontal geometry also rejects it.
+    #[must_use]
+    pub fn row_spans(&self) -> Option<&[TableRowSpan]> {
+        self.spans().map(|spans| spans.rows)
     }
 }
 

@@ -200,6 +200,7 @@ fn indexed_pairing_retains_first_compatible_kind_order_and_unpaired_containers()
     let table = |text: &str| {
         Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::None],
             head: vec![vec![Inline::Text(text.into())]],
             rows: Vec::new(),

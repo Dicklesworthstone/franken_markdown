@@ -855,6 +855,7 @@ mod tests {
             })]),
             Block::Table(Table {
                 col_spans: Vec::new(),
+                row_spans: Vec::new(),
                 align: vec![Align::Left],
                 head: vec![vec![linked_image.clone()]],
                 rows: vec![vec![vec![linked_image.clone()]]],

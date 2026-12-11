@@ -432,6 +432,7 @@ fn nonparagraph_first_children_and_empty_items_keep_labels_outside_their_bodies(
                     code: "code_body\nsecond_line".into(),
                 }]),
                 item(vec![Block::Table(Table {
+                    row_spans: Vec::new(),
                     col_spans: Vec::new(),
                     align: vec![Align::None],
                     head: vec![vec![Inline::Text("Header".into())]],

@@ -1,11 +1,10 @@
 //! Bounded rectangular projection of HTML table spans.
 //!
-//! Preserve each authored cell at its HTML grid origin. Horizontal-only tables
-//! additionally retain merged-cell geometry; tables with vertical spans keep
-//! the established rectangular projection. Overlapping spans and spans
-//! requiring additional implied rows keep the original text fallback.
+//! Preserve each authored cell at its HTML grid origin and retain its full
+//! horizontal and vertical extent. Overlapping spans and spans requiring
+//! additional implied rows keep the original text fallback.
 
-use crate::ast::{Inline, TableColumnSpan};
+use crate::ast::{Inline, TableColumnSpan, TableRowSpan};
 
 pub(super) struct Cell {
     pub inlines: Vec<Inline>,
@@ -58,22 +57,16 @@ fn span_value(attributes: &[(String, String)], name: &str, limit: usize) -> Opti
 
 pub(super) struct Plan {
     pub columns: usize,
+    pub row_spans: Vec<TableRowSpan>,
     origins: Vec<Vec<usize>>,
     targets: Vec<usize>,
 }
 
 impl Plan {
     /// Keep geometry in final row order, including deferred footer groups.
-    /// Vertical spans require coupled row heights and retain the complete
-    /// rectangular projection, rather than partially merging the table.
+    /// Vertical extents are resolved during occupation planning, so the same
+    /// origin can retain both dimensions of its merged rectangle.
     pub fn column_spans(&self, rows: &[Row]) -> Vec<TableColumnSpan> {
-        if rows
-            .iter()
-            .flat_map(|row| &row.cells)
-            .any(|cell| cell.rows != 1)
-        {
-            return Vec::new();
-        }
         let mut spans = Vec::new();
         for ((row, origins), &target) in rows.iter().zip(&self.origins).zip(&self.targets) {
             for (cell, &column) in row.cells.iter().zip(origins) {
@@ -112,6 +105,7 @@ pub(super) fn plan(rows: &[Row], padding_budget: usize) -> Option<Plan> {
     let mut occupied_until: Vec<usize> = Vec::new();
     let mut origins = vec![Vec::new(); rows.len()];
     let mut targets = vec![0; rows.len()];
+    let mut row_spans = Vec::new();
     // The HTML table algorithm defers tfoot groups until after every ordinary
     // row group, even when the footer occurred first in source order.
     let order: Vec<usize> = [false, true]
@@ -169,6 +163,13 @@ pub(super) fn plan(rows: &[Row], padding_budget: usize) -> Option<Plan> {
                 return None;
             }
             slots.fill(until);
+            if until > index + 1 {
+                row_spans.push(TableRowSpan {
+                    row: index,
+                    column,
+                    span: until - index,
+                });
+            }
             row_origins.push(column);
             columns = next_columns;
             column = end;
@@ -178,6 +179,7 @@ pub(super) fn plan(rows: &[Row], padding_budget: usize) -> Option<Plan> {
     }
     Some(Plan {
         columns,
+        row_spans,
         origins,
         targets,
     })

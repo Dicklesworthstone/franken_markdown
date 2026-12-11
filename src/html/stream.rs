@@ -6,7 +6,7 @@
 use std::io::{self, Write};
 
 use super::{HtmlOptions, RenderState, Span, financial_tables};
-use crate::ast::{Align, Block, Document, Inline, List, Table, TableColumnSpan};
+use crate::ast::{Align, Block, Document, Inline, List, Table, TableSpanCursor};
 use crate::table_format::FootingRule;
 
 const BUFFER_BYTES: usize = 64 * 1024;
@@ -455,29 +455,25 @@ fn table<W: Write + ?Sized>(
             out.text("</tr>\n")?;
         }
     } else {
-        let spans = table.column_spans().unwrap_or(&[]);
-        out.text("<table>\n<thead>\n<tr>")?;
-        table_cells(
-            &table.head,
-            &table.align,
-            super::table_row_spans(spans, 0),
-            true,
-            out,
-            opts,
-            state,
-        )?;
-        out.text("</tr>\n</thead>\n<tbody>\n")?;
+        let spans = table.spans().unwrap_or_default();
+        let header_crosses = spans.rows.first().is_some_and(|span| span.row == 0);
+        out.text(if header_crosses {
+            "<table>\n<tbody>\n<tr>"
+        } else {
+            "<table>\n<thead>\n<tr>"
+        })?;
+        let mut cursor = spans.cursor();
+        cursor.advance_to(0);
+        table_cells(&table.head, &table.align, &cursor, true, out, opts, state)?;
+        out.text(if header_crosses {
+            "</tr>\n"
+        } else {
+            "</tr>\n</thead>\n<tbody>\n"
+        })?;
         for (index, row) in table.rows.iter().enumerate() {
+            cursor.advance_to(index + 1);
             out.text("<tr>")?;
-            table_cells(
-                row,
-                &table.align,
-                super::table_row_spans(spans, index + 1),
-                false,
-                out,
-                opts,
-                state,
-            )?;
+            table_cells(row, &table.align, &cursor, false, out, opts, state)?;
             out.text("</tr>\n")?;
         }
     }
@@ -487,28 +483,30 @@ fn table<W: Write + ?Sized>(
 fn table_cells<W: Write + ?Sized>(
     cells: &[Vec<Inline>],
     align: &[Align],
-    spans: &[TableColumnSpan],
+    spans: &TableSpanCursor<'_>,
     header: bool,
     out: &mut Output<'_, W>,
     opts: &HtmlOptions,
     state: &mut RenderState<'_>,
 ) -> io::Result<()> {
-    let mut spans = spans.iter().peekable();
-    let mut covered_until = 0;
     for (column, cell) in cells.iter().enumerate() {
-        if column < covered_until {
+        let span = spans.cell(column);
+        if span.row != spans.row() || span.column != column {
             continue;
         }
         out.text(if header { "<th" } else { "<td" })?;
-        if let Some(span) = spans.peek().filter(|span| span.column == column) {
+        if span.column_span > 1 {
             out.text(" colspan=\"")?;
-            out.number(span.span as u64)?;
+            out.number(span.column_span as u64)?;
             out.text("\"")?;
             if header {
                 out.text(" scope=\"colgroup\"")?;
             }
-            covered_until = column + span.span;
-            spans.next();
+        }
+        if span.row_span > 1 {
+            out.text(" rowspan=\"")?;
+            out.number(span.row_span as u64)?;
+            out.text("\"")?;
         }
         out.text(super::align_attr(
             align.get(column).copied().unwrap_or(Align::None),

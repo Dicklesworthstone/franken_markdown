@@ -121,6 +121,7 @@ fn body_headings_code_and_table_paint_the_resolved_sizes() {
     p.ops.clear();
     p.table(
         &Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left],
             head: vec![vec![Inline::Text("A".into())]],
@@ -256,6 +257,7 @@ fn table_padding_is_measured_in_actual_table_ems() {
     close(p.table_pad_y, size * 1.25);
     p.table(
         &Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left],
             head: vec![vec![Inline::Text("Header".into())]],

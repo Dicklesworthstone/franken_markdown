@@ -13,6 +13,7 @@ fn sample() -> Table {
         align: vec![Align::Center, Align::Left, Align::Right],
         head: vec![text("Merged heading"), Vec::new(), text("ID")],
         rows: vec![vec![text("A"), text("B"), text("C")]],
+        row_spans: Vec::new(),
         col_spans: vec![TableColumnSpan {
             row: 0,
             column: 0,
@@ -53,6 +54,7 @@ fn numbered_table(columns: usize) -> Table {
                 .map(|column| text(&format!("B{column:02}")))
                 .collect(),
         ],
+        row_spans: Vec::new(),
         col_spans: Vec::new(),
     }
 }

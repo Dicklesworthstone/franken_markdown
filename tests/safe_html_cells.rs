@@ -20,6 +20,7 @@ fn cell_document(inlines: Vec<Inline>) -> Document {
     Document {
         blocks: vec![Block::Table(Table {
             col_spans: Vec::new(),
+            row_spans: Vec::new(),
             align: vec![Align::None],
             head: vec![vec![text("Outer")]],
             rows: vec![vec![inlines]],

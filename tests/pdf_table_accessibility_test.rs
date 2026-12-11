@@ -348,6 +348,7 @@ fn wholly_blank_table_is_still_a_tagged_rectangular_grid() {
 fn ragged_host_tables_backfill_missing_cells_to_the_rendered_grid_width() {
     let doc = Document {
         blocks: vec![Block::Table(Table {
+            row_spans: Vec::new(),
             col_spans: Vec::new(),
             align: vec![Align::Left; 3],
             head: vec![vec![Inline::Text("Only supplied header".into())]],
@@ -532,6 +533,7 @@ fn separate_same_target_cell_links_preserve_reading_order_through_wrapping_and_r
 #[test]
 fn blank_tables_keep_list_and_footnote_container_ownership() {
     let table = Block::Table(Table {
+        row_spans: Vec::new(),
         col_spans: Vec::new(),
         align: vec![Align::Left; 2],
         head: vec![vec![], vec![]],

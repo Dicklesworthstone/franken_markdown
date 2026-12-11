@@ -1,7 +1,10 @@
 //! Readable column layout and complete rich cells for SVG publication tables.
 
 use super::{Align, Ink, Inline, Op, Poster, RStyle, Table, Word, financial_tables};
-use franken_markdown::ast::TableColumnSpan;
+use franken_markdown::ast::{TableColumnSpan, TableSpans};
+
+#[path = "table_row_spans.rs"]
+mod row_spans;
 
 impl Poster {
     pub(super) fn table(&mut self, table: &Table, l: f64, r: f64) {
@@ -50,15 +53,21 @@ impl Poster {
 
         // Validate once before painting. Empty covered cells stay in the AST,
         // while each supported span owns one measured and painted cell.
-        let spans = table.column_spans().unwrap_or(&[]);
-        let measure = |poster: &Self, spans: &[TableColumnSpan]| {
+        let geometry = table.spans().unwrap_or(TableSpans {
+            columns: &[],
+            rows: &[],
+        });
+        let measure = |poster: &Self, geometry: TableSpans<'_>| {
             let mut natural = vec![size; ncols];
             let mut spanning = Vec::new();
+            let mut cursor = geometry.cursor();
             let mut consider = |row: usize, col: usize, cells: &[Inline], bold: bool| {
-                let span = span_at(spans, row, col);
-                if span == 0 {
+                cursor.advance_to(row);
+                let owner = cursor.cell(col);
+                if owner.row != row || owner.column != col {
                     return;
                 }
+                let span = owner.column_span;
                 let mut pieces = Vec::new();
                 poster.flatten(
                     cells,
@@ -114,7 +123,7 @@ impl Poster {
             }
             natural
         };
-        let natural = measure(self, spans);
+        let natural = measure(self, geometry);
         let total: f64 = natural.iter().sum();
         // A normal fitting grid retains its historical placement. Once it
         // needs compression, reserve two table ems plus the requested padding
@@ -129,14 +138,24 @@ impl Poster {
         let mut rectangular = None;
         let mut span_fallback_reported = false;
         for columns in Panels::new(ncols, capacity) {
-            let projected =
-                crate::table_columns::project(spans, panelled.then_some(columns.as_slice()));
+            let projected = crate::table_columns::project_spans(
+                geometry,
+                panelled.then_some(columns.as_slice()),
+            );
             let panel_spans = projected.spans.as_ref();
             let panel_natural: &[f64] = if projected.cut {
                 // Use the unmerged source-column widths as the starting
                 // point when a span is cut. Cache that measurement across
                 // panels; the visible spans still own wrapping and borders.
-                rectangular.get_or_insert_with(|| measure(self, &[]))
+                rectangular.get_or_insert_with(|| {
+                    measure(
+                        self,
+                        TableSpans {
+                            columns: &[],
+                            rows: &[],
+                        },
+                    )
+                })
             } else {
                 &natural
             };
@@ -159,6 +178,11 @@ impl Poster {
                 })
                 .collect();
             let widths = column_widths(preferred, avail, floor);
+
+            if !projected.row_spans.is_empty() {
+                self.rowspanned_table(table, &columns, &aligns, &widths, &projected, l, r);
+                continue;
+            }
 
             let draw_row = |poster: &mut Self,
                             cells: &[Vec<Inline>],
@@ -475,3 +499,7 @@ fn span_at(spans: &[TableColumnSpan], row: usize, column: usize) -> usize {
 #[cfg(test)]
 #[path = "table_span_tests.rs"]
 mod span_tests;
+
+#[cfg(test)]
+#[path = "table_row_span_tests.rs"]
+mod row_span_tests;

@@ -63,6 +63,17 @@ impl WorkQueue {
         drop(state);
         self.ready.notify_all();
     }
+
+    // Successful completion closes admission but drains existing work. Failure
+    // or cancellation must instead discard queued streams: otherwise dropping
+    // a render can block while workers compress pages whose output is unused.
+    fn abort(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.closed = true;
+        state.pending.clear();
+        drop(state);
+        self.ready.notify_all();
+    }
 }
 
 fn worker(queue: &WorkQueue, results: &mpsc::Sender<WorkerResult>) {
@@ -83,7 +94,7 @@ fn report_worker_failure(
     // Without this result, a panicked worker could lose one page while other
     // workers keep the channel open indefinitely.
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
-        queue.close();
+        queue.abort();
         let _ = sender.send(Err(RenderError::PdfGeneration(
             "native PDF compression worker panicked",
         )));
@@ -221,7 +232,7 @@ impl Pipeline {
 
 impl Drop for Pipeline {
     fn drop(&mut self) {
-        self.queue.close();
+        self.queue.abort();
         let _ = self.join_workers();
     }
 }
@@ -312,6 +323,55 @@ mod tests {
             assert_eq!(actual.decoded_len, expected.decoded_len);
             assert_eq!(actual.flate_decode, expected.flate_decode);
         }
+    }
+
+    #[test]
+    fn normal_close_drains_work_but_abort_discards_queued_pages() {
+        let queue = WorkQueue::new();
+        queue.push((0, "first".into()));
+        queue.push((1, "second".into()));
+        queue.close();
+        assert_eq!(queue.pop(), Some((0, "first".into())));
+        assert_eq!(queue.pop(), Some((1, "second".into())));
+        assert_eq!(queue.pop(), None);
+
+        let queue = WorkQueue::new();
+        queue.push((0, "discard first".into()));
+        queue.push((1, "discard second".into()));
+        queue.abort();
+        assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn cancelled_pipeline_discards_pending_pages_before_joining_workers() {
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let started = Arc::new(std::sync::Barrier::new(2));
+        let completed = Arc::new(AtomicUsize::new(0));
+        let mut pool = Pipeline::spawn_with(1, 0, |task| {
+            let gate = Arc::clone(&gate);
+            let started = Arc::clone(&started);
+            let completed = Arc::clone(&completed);
+            thread::Builder::new().spawn(move || {
+                // Hold the worker before it can dequeue any work.
+                started.wait();
+                gate.wait();
+                task();
+                completed.fetch_add(1, Ordering::SeqCst);
+            })
+        })
+        .unwrap();
+        started.wait();
+        let mut output = Vec::new();
+        pool.submit(0, "unused first page".repeat(1024), &mut output)
+            .unwrap();
+        assert_eq!(pool.queue.state.lock().unwrap().pending.len(), 1);
+        // Simulate cancellation before the worker is released. The queue must
+        // discard the unstarted job rather than make the worker compress it.
+        pool.queue.abort();
+        gate.wait();
+        drop(pool);
+        assert_eq!(completed.load(Ordering::SeqCst), 1);
+        assert!(output.is_empty());
     }
 
     #[test]

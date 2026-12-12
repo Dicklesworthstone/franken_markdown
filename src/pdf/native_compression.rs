@@ -34,11 +34,15 @@ impl WorkQueue {
         }
     }
 
-    fn push(&self, work: Work) {
+    fn push(&self, work: Work) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.closed {
+            return false;
+        }
         state.pending.push_back(work);
         drop(state);
         self.ready.notify_one();
+        true
     }
 
     fn pop(&self) -> Option<Work> {
@@ -170,7 +174,11 @@ impl Pipeline {
         if self.submitted.saturating_sub(self.drained) >= self.workers.len() {
             self.drain_next(out)?;
         }
-        self.queue.push((index, stream));
+        if !self.queue.push((index, stream)) {
+            return Err(RenderError::PdfGeneration(
+                "native PDF compression pipeline closed before page submission",
+            ));
+        }
         self.submitted += 1;
         Ok(())
     }
@@ -340,6 +348,29 @@ mod tests {
         queue.push((1, "discard second".into()));
         queue.abort();
         assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn aborted_queue_rejects_late_work_without_reopening_or_retaining_it() {
+        let queue = WorkQueue::new();
+        assert!(queue.push((0, "admitted".into())));
+        queue.abort();
+        assert!(!queue.push((1, "late".into())));
+        assert!(queue.state.lock().unwrap().pending.is_empty());
+        assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn pipeline_submission_after_abort_fails_without_advancing_sequence() {
+        let mut pool = Pipeline::spawn_with(1, 0, |task| thread::Builder::new().spawn(task))
+            .unwrap();
+        pool.queue.abort();
+        let mut output = Vec::new();
+        let error = pool.submit(0, "late page".into(), &mut output).unwrap_err();
+        assert!(error.to_string().contains("closed before page submission"));
+        assert_eq!(pool.submitted, 0);
+        assert_eq!(pool.drained, 0);
+        assert!(output.is_empty());
     }
 
     #[test]

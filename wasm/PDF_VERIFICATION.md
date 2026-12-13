@@ -2,7 +2,7 @@
 
 `verifyPdf` exposes the complete native PDF verification pipeline through the
 browser facade and document worker. It accepts the same page, typography,
-authoring-profile, running-content, image, and font settings used for PDF export.
+source punctuation, authoring-profile, running-content, image, and font settings used for PDF export.
 The report includes the resulting pages and text runs, internal-anchor checks,
 parser findings, render warnings, overflow findings, and a deterministic digest.
 
@@ -12,6 +12,7 @@ import { createRenderer } from "@franken-suite/franken-markdown";
 const renderer = await createRenderer(wasmBytes);
 const options = {
   profile: "commonmark-gfm",
+  smartPunctuation: true,
   font: "serif",
   baseFontSize: 12,
   page: { size: "a4", margins: { leftPt: 64, rightPt: 64 } },
@@ -34,6 +35,16 @@ and publication are separate native passes. Each call owns its captured source,
 settings, and exact image/font byte ranges before asynchronous initialization
 yields. Keep the source and resources unchanged between calls when comparing
 their results; there is no shared parse cache or combined audit/export operation.
+
+`smartPunctuation: true` applies the same source-aware parsing policy as PDF
+publication. The measured text and internal destinations reflect typographic
+quotes, apostrophes, dashes and ellipses; Markdown escapes, character references,
+code and literal destinations keep their source meaning. Parser findings still
+refer to the original UTF-8 bytes, including BOMs and CRLF line endings. The
+native verifier acknowledges its policy with `smartPunctuation: true` in the
+returned report. The facade requires that acknowledgment; a matching export name
+and arity without a receipt cannot silently fall back to literal verification.
+Omission and `false` retain the existing literal parsing and legacy binding calls.
 
 In the main browser demo, open **EPUB, SVG and PDF layout** and choose
 **Verify PDF layout**. The check uses the same source, dialect, images and
@@ -70,7 +81,10 @@ Queued requests can be cancelled independently. Cancelling a request already
 running in WASM terminates the owned worker and closes that renderer; create a
 new renderer for later work. Host buffers are copied, never transferred away.
 The report crosses the worker boundary as an exact owned UTF-8 JSON buffer and
-is checked again against its source length and selected profile before delivery.
+is checked again against its source length, selected profile and source punctuation
+policy before delivery. Both the worker envelope and complete report must
+acknowledge a requested punctuation policy; mixed older packages cannot silently
+return a literal-text audit of a smart-punctuation publication.
 
 ## Verify a persistent Flow session
 
@@ -184,8 +198,10 @@ The native report retains schema version `"1"` and target `"pdf"`:
 - `findings` retains native codes and details, including parser degradation with
   original source byte offsets.
 - `digest` is the native FNV-1a change detector for the canonical report. It is
-  not a cryptographic signature. Explicit `profile` and `appearance` selections
-  are acknowledged as additional properties without changing that digest.
+  not a cryptographic signature. Explicit `profile` and `appearance` selections,
+  and enabled `smartPunctuation`, are acknowledged as additional properties
+  without changing that digest. The underlying transformed text and navigation
+  already participate in the native report.
 
 `appearance` uses the same six native publication palettes as PDF export:
 `"auto"`, `"light"`, `"dark"`, `"charcoal"`, `"high-contrast-light"` and
@@ -234,16 +250,25 @@ An explicit appearance, including `"auto"`, requires the additive 39-argument
 binding. Mixed older renderer/worker packages must acknowledge the selected
 palette or fail with `UNSUPPORTED_WASM_PACKAGE`.
 
+Enabled source punctuation requires the additive 40-argument
+`verifyPdfConfiguredSource` binding: the existing appearance arguments followed
+by the boolean source policy. Older binding signatures remain unchanged.
+Missing or truncated source-aware bindings fail before source coercion, resource
+copying or initialization. An explicit `false` does not require the new export.
+
 ## Regression coverage
 
 Rust tests under `src/wasm_abi/pdf_page/verify/tests.rs` compare the complete
 report with the native verifier using configured resources, profiles, page
-fitting, grids, running bands, parser diagnostics, and strict failures.
+fitting, grids, running bands, parser diagnostics, and strict failures. The
+source-aware cases also cover literal escapes and entities, heading collisions,
+original diagnostic offsets, unchanged disabled output and publication parity.
 
 `pdf_verification_api.test.mjs` compares verification's option conversion with
 the production PDF export route using generated-binding doubles.
 `pdf_verification_worker.test.mjs` uses real worker threads and an explicit
-renderer double to check ownership, protocol, cancellation, and budgets.
+renderer double to check ownership, protocol, cancellation, and budgets,
+including missing or forged punctuation receipts on each side of transport.
 
 `flow_pdf_verification.test.mjs` and `flow_pdf_verification_worker.test.mjs`
 cover persistent-session capture, revisions, complete assets, report ownership,

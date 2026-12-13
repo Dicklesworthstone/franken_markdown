@@ -180,7 +180,7 @@ export const analysisAuthoringProfileReceipt = authoringProfileReceipt;
 /** Full layout verification accepts the PDF export controls, without granting
  * archival certification or accepting settings for another output format. */
 const PDF_VERIFICATION_KEYS = [
-  "profile", "appearance", "font", "darkMode", "fontScale", "typeSize", "title", "author",
+  "smartPunctuation", "profile", "appearance", "font", "darkMode", "fontScale", "typeSize", "title", "author",
   "metadataEpochSeconds", "allowRawHtml", "codeLineNumbers", "pageNumbers",
   "baseFontSize", "headingScale", "tableFontSize", "lang", "toc", "tocDepth",
   "fitToPages", "microtype", "microtypeProtrusion", "typography",
@@ -207,7 +207,7 @@ export function normalizePdfVerificationOptions(value = {}) {
   if (out.profile !== undefined) out.profile = normalizeAuthoringProfile(out.profile);
   if (out.appearance !== undefined) out.appearance = normalizeAppearance(out.appearance);
   for (const [key, value] of Object.entries(out)) {
-    if (["allowRawHtml", "codeLineNumbers", "pageNumbers", "toc", "microtypeProtrusion",
+    if (["smartPunctuation", "allowRawHtml", "codeLineNumbers", "pageNumbers", "toc", "microtypeProtrusion",
       "optimalPagination", "strictPagination", "footnoteBacklinks", "splitFootnotes"].includes(key)) {
       if (typeof value !== "boolean") invalid(`${key} must be boolean`);
     } else if (["baseFontSize", "headingScale", "tableFontSize"].includes(key)) {
@@ -289,6 +289,8 @@ export function validatePdfVerificationReport(report, code = "INVALID_WASM_RESPO
   const profile = Object.getOwnPropertyDescriptor(report, "profile");
   if (profile && (!Object.hasOwn(profile, "value")
       || !["commonmark-gfm", "gfm-plus"].includes(profile.value))) fail();
+  const punctuation = Object.getOwnPropertyDescriptor(report, "smartPunctuation");
+  if (punctuation && (!Object.hasOwn(punctuation, "value") || punctuation.value !== true)) fail();
   return report;
 }
 

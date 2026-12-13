@@ -270,11 +270,12 @@ function verificationEnvelope(value, max, expected) {
   return value;
 }
 
-function verificationReport(report, profile, code, appearance) {
+function verificationReport(report, profile, code, appearance, smartPunctuation) {
   try {
     validatePdfVerificationReport(report, code);
     authoringProfileReceipt(report, profile, code);
     appearanceReceipt(report, appearance, code);
+    smartPunctuationReceipt(report, smartPunctuation, code);
   } catch (error) { fail(error.code ?? code, error.message); }
   return report;
 }
@@ -284,7 +285,8 @@ function verificationHelpers(value, max, expected) {
   let report;
   try { report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(value.json)); }
   catch { fail("WORKER_PROTOCOL_ERROR", "invalid PDF verification JSON"); }
-  return Object.freeze(verificationReport(report, expected.profile, "WORKER_PROTOCOL_ERROR", expected.appearance));
+  return Object.freeze(verificationReport(report, expected.profile, "WORKER_PROTOCOL_ERROR", expected.appearance,
+    expected.smartPunctuation));
 }
 function renderProfile(value, expected, code = "WORKER_PROTOCOL_ERROR") {
   // Without a captured request, validate the receipt's shape only. Every native
@@ -566,14 +568,16 @@ async function verifyInWorker(engine, input, max) {
   if (typeof engine?.verifyPdf !== "function")
     fail("UNSUPPORTED_WASM_PACKAGE", "Configured PDF verification requires matching renderer and WASM bindings");
   const report = verificationReport(await engine.verifyPdf(input.source, input.options),
-    input.options.profile, "UNSUPPORTED_WASM_PACKAGE", input.options.appearance);
+    input.options.profile, "UNSUPPORTED_WASM_PACKAGE", input.options.appearance, input.options.smartPunctuation);
   const jsonText = JSON.stringify(report);
   text(jsonText, Math.min(PDF_VERIFICATION_REPORT_LIMIT, max), "PDF verification report");
   const json = new TextEncoder().encode(jsonText);
   const value = { format: "pdf-verification", sourceLength: input.sourceLength,
     ...(input.options.profile === undefined ? {} : { profile: input.options.profile }),
-    ...appearanceReceipt(report, input.options.appearance), json };
-  verificationEnvelope(value, max, { sourceLength: input.sourceLength, profile: input.options.profile, appearance: input.options.appearance });
+    ...appearanceReceipt(report, input.options.appearance),
+    ...smartPunctuationReceipt(report, input.options.smartPunctuation), json };
+  verificationEnvelope(value, max, { sourceLength: input.sourceLength, profile: input.options.profile,
+    appearance: input.options.appearance, smartPunctuation: input.options.smartPunctuation });
   return { state: null, value, transfer: [json.buffer] };
 }
 
@@ -657,7 +661,8 @@ export function createWorkerRenderer(options = {}) {
       const expected = format === "compare"
         ? { oldSourceLength: input.oldSourceLength, newSourceLength: input.newSourceLength, profile: input.options.profile }
         : format === "search" ? { sourceLength: input.sourceLength, ...input.options }
-        : format === "verify" ? { sourceLength: input.sourceLength, profile: input.options.profile, appearance: input.options.appearance }
+        : format === "verify" ? { sourceLength: input.sourceLength, profile: input.options.profile,
+          appearance: input.options.appearance, smartPunctuation: input.options.smartPunctuation }
         : format === "publish" ? { sourceLength: input.sourceLength, formats: input.targets.map(target => target.format),
           policies: input.targets.map(target => ({
             ...normalizePdfArchival(target.options.pdfA, target.options.pdfAStrict), profile: target.options.profile, appearance: target.options.appearance,

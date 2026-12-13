@@ -27,7 +27,9 @@ pub use grid::{
     render_book_pdf_configured_grid, render_book_pdf_configured_profiled,
     render_pdf_configured_grid,
 };
-pub use verify::{verify_pdf_configured, verify_pdf_configured_appearance};
+pub use verify::{
+    verify_pdf_configured, verify_pdf_configured_appearance, verify_pdf_configured_source,
+};
 
 /// Render using the ordinary PDF engine with explicit paper and margins.
 ///

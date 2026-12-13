@@ -162,6 +162,104 @@ pub fn verify_pdf_configured_appearance(
     authoring_profile: Option<String>,
     appearance: Option<String>,
 ) -> Result<String, JsValue> {
+    verify_pdf_configured_source(
+        markdown,
+        font,
+        dark_mode,
+        title,
+        author,
+        metadata_epoch_seconds,
+        allow_raw_html,
+        code_line_numbers,
+        image_destinations,
+        image_bytes_flat,
+        image_bytes_lengths,
+        body_regular,
+        body_bold,
+        body_italic,
+        body_bold_italic,
+        mono_regular,
+        font_weights,
+        base_font_size,
+        heading_scale,
+        table_font_size,
+        page_numbers,
+        font_scale,
+        lang,
+        toc,
+        toc_depth,
+        fit_to_pages,
+        microtype_protrusion,
+        page_geometry,
+        running_slots,
+        header_rule,
+        footer_rule,
+        skip_first_page,
+        running_image_destinations,
+        running_image_positions,
+        running_image_heights,
+        typography,
+        baseline_grid_pt,
+        authoring_profile,
+        appearance,
+        false,
+    )
+}
+
+/// Verify the same source-aware punctuation policy used by PDF publication.
+///
+/// The first 39 arguments match `verifyPdfConfiguredAppearance`. The final
+/// boolean selects punctuation before source provenance is lost, preserving
+/// Markdown escapes, character references and original diagnostic coordinates.
+/// False retains the existing verifier's document and canonical report bytes.
+///
+/// # Errors
+/// Retains the same option, resource, strict-pagination and report-size errors
+/// as configured PDF verification. No PDF bytes are emitted.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen(js_name = verifyPdfConfiguredSource)]
+pub fn verify_pdf_configured_source(
+    markdown: &str,
+    font: Option<String>,
+    dark_mode: Option<String>,
+    title: Option<String>,
+    author: Option<String>,
+    metadata_epoch_seconds: Option<f64>,
+    allow_raw_html: bool,
+    code_line_numbers: bool,
+    image_destinations: Vec<String>,
+    image_bytes_flat: Vec<u8>,
+    image_bytes_lengths: Vec<u32>,
+    body_regular: Vec<u8>,
+    body_bold: Vec<u8>,
+    body_italic: Vec<u8>,
+    body_bold_italic: Vec<u8>,
+    mono_regular: Vec<u8>,
+    font_weights: Vec<u32>,
+    base_font_size: Option<f64>,
+    heading_scale: Option<f64>,
+    table_font_size: Option<f64>,
+    page_numbers: bool,
+    font_scale: Option<f64>,
+    lang: Option<String>,
+    toc: bool,
+    toc_depth: Option<u32>,
+    fit_to_pages: Option<u32>,
+    microtype_protrusion: bool,
+    page_geometry: Vec<f64>,
+    running_slots: Vec<String>,
+    header_rule: bool,
+    footer_rule: bool,
+    skip_first_page: bool,
+    running_image_destinations: Vec<String>,
+    running_image_positions: Vec<u32>,
+    running_image_heights: Vec<u32>,
+    typography: Option<String>,
+    baseline_grid_pt: Option<f64>,
+    authoring_profile: Option<String>,
+    appearance: Option<String>,
+    smart_punctuation: bool,
+) -> Result<String, JsValue> {
     let appearance =
         super::super::parse_appearance(appearance.as_deref()).map_err(JsValue::from_str)?;
     let profile = super::super::parse_authoring_profile(authoring_profile.as_deref())
@@ -227,12 +325,13 @@ pub fn verify_pdf_configured_appearance(
     .with_running(running);
     super::super::apply_appearance(&mut options, appearance);
     options.profile = profile;
+    options.smart_punctuation = smart_punctuation;
     options.theme.page.baseline_grid = grid;
     options
         .apply_typography_tokens(typography.as_deref())
         .map_err(|error| JsValue::from_str(&error))?;
     verify_source(markdown, &options)
-        .and_then(|report| report_json(&report, REPORT_LIMIT))
+        .and_then(|report| report_json(&report, REPORT_LIMIT, smart_punctuation))
         .map_err(render_error_to_js)
 }
 
@@ -240,9 +339,8 @@ pub fn verify_pdf_configured_appearance(
 // typed verification failures. Parser degradation must not become a clean
 // report merely because the bounded parser still produced a document.
 fn verify_source(source: &str, options: &WasmRenderOptions) -> crate::Result<VerifyReport> {
-    let parsed = crate::parse_markdown_spanned_with_profile(source, options.profile);
-    let findings = parsed
-        .diagnostics
+    let (document, diagnostics) = options.parse_source(source);
+    let findings = diagnostics
         .iter()
         .map(|diagnostic| VerifyFinding {
             code: diagnostic.code,
@@ -252,12 +350,21 @@ fn verify_source(source: &str, options: &WasmRenderOptions) -> crate::Result<Ver
             ),
         })
         .collect();
-    let report = crate::verify::verify_pdf_result(&parsed.into_document(), &options.pdf_options())?;
+    let report = crate::verify::verify_pdf_result(&document, &options.pdf_options())?;
     Ok(crate::verify::with_extra_findings(report, findings))
 }
 
-fn report_json(report: &VerifyReport, max_bytes: usize) -> crate::Result<String> {
-    let json = crate::verify::to_json(report);
+fn report_json(
+    report: &VerifyReport,
+    max_bytes: usize,
+    smart_punctuation: bool,
+) -> crate::Result<String> {
+    let mut json = crate::verify::to_json(report);
+    if smart_punctuation {
+        // Acknowledge the native source policy outside the canonical report.
+        // The canonical report and its digest remain unchanged.
+        json.insert_str(json.len() - 1, r#","smartPunctuation":true"#);
+    }
     if json.len() > max_bytes {
         return Err(crate::RenderError::InvalidInput(format!(
             "PDF verification report exceeds {max_bytes} bytes"

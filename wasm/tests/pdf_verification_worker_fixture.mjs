@@ -19,6 +19,9 @@ function corruptReply(message) {
     case "format": value.format = "pdf"; break;
     case "missing-profile": delete value.profile; break;
     case "wrong-profile": value.profile = "gfm-plus"; break;
+    case "missing-punctuation": delete value.smartPunctuation; break;
+    case "false-punctuation": value.smartPunctuation = false; break;
+    case "invented-punctuation": value.smartPunctuation = true; break;
     case "invalid-json": value.json = encoder.encode("{"); break;
     case "invalid-utf8": value.json = new Uint8Array([255]); break;
     case "padded-buffer": {
@@ -28,10 +31,16 @@ function corruptReply(message) {
       break;
     }
     case "report-profile":
+    case "report-missing-punctuation":
+    case "report-false-punctuation":
+    case "report-invented-punctuation":
     case "report-subset":
     case "report-page-count": {
       const report = JSON.parse(decoder.decode(value.json));
       if (data.wireMode === "report-profile") report.profile = "gfm-plus";
+      if (data.wireMode === "report-missing-punctuation") delete report.smartPunctuation;
+      if (data.wireMode === "report-false-punctuation") report.smartPunctuation = false;
+      if (data.wireMode === "report-invented-punctuation") report.smartPunctuation = true;
       if (data.wireMode === "report-subset") delete report.pages;
       if (data.wireMode === "report-page-count") report.page_count++;
       value.json = encoder.encode(JSON.stringify(report));
@@ -94,11 +103,29 @@ installDocumentWorker({
         ],
         nativeExtension: { producer: "explicit renderer double", call },
         ...(options.profile === undefined ? {} : { profile: options.profile }),
+        ...(options.appearance === undefined ? {} : { appearance: options.appearance }),
+        ...(options.smartPunctuation === true ? { smartPunctuation: true } : {}),
       };
       switch (data.reportMode) {
         case "missing-profile": delete report.profile; break;
         case "wrong-profile": report.profile = "gfm-plus"; break;
         case "invented-profile": report.profile = "commonmark-gfm"; break;
+        case "missing-punctuation": delete report.smartPunctuation; break;
+        case "false-punctuation": report.smartPunctuation = false; break;
+        case "invalid-punctuation": report.smartPunctuation = "true"; break;
+        case "invented-punctuation": report.smartPunctuation = true; break;
+        case "inherited-punctuation":
+          delete report.smartPunctuation;
+          Object.setPrototypeOf(report, { smartPunctuation: true });
+          break;
+        case "punctuation-accessor":
+          Object.defineProperty(report, "smartPunctuation", {
+            get() {
+              parentPort.postMessage({ testEvent: "punctuation-getter" });
+              throw new Error("Punctuation receipt getter must never run");
+            },
+          });
+          break;
         case "profile-accessor":
           Object.defineProperty(report, "profile", {
             get() {

@@ -1,6 +1,6 @@
 import { pdfPageGeometry } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
-import { normalizeSmartPunctuation, normalizeAnalysisOptions, normalizeSearchOptions, searchIndexTextBytes, SEARCH_INDEX_SOURCE_LIMIT, SEARCH_INDEX_REPORT_LIMIT, validateSearchIndex, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { normalizeSmartPunctuation, smartPunctuationReceipt, normalizeAnalysisOptions, normalizeSearchOptions, searchIndexTextBytes, SEARCH_INDEX_SOURCE_LIMIT, SEARCH_INDEX_REPORT_LIMIT, validateSearchIndex, normalizeAppearance, normalizeAuthoringProfile, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, normalizePdfVerificationOptions, PDF_VERIFICATION_REPORT_LIMIT, pdfTypographyTokens, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import * as wasmBindings from "./pkg/franken_markdown.js";
 import initWasm, {
   renderEpubConfigured,
@@ -418,6 +418,7 @@ export async function renderPdf(markdown, options = {}) {
  * the complete verification report, without emitting or certifying a PDF. */
 export async function verifyPdf(markdown, options = {}) {
   const selected = normalizePdfVerificationOptions(options);
+  const smartPunctuation = normalizeSmartPunctuation(selected.smartPunctuation);
   const appearance = selected.appearance;
   const profile = selected.profile;
   const baselineGridPt = normalizeBaselineGridPt(selected.baselineGridPt);
@@ -427,9 +428,11 @@ export async function verifyPdf(markdown, options = {}) {
   const running = pdfRunningOption(selected.running === undefined ? undefined
     : normalizePdfRunning(selected.running));
   const typography = typographyOption(selected);
-  const verify = requireBrowserBinding(appearance === undefined ? "verifyPdfConfigured"
-    : "verifyPdfConfiguredAppearance", "configured PDF verification with appearance presets");
-  requireBindingArguments(verify, appearance === undefined ? 38 : 39, "Configured PDF verification");
+  const verify = requireBrowserBinding(smartPunctuation ? "verifyPdfConfiguredSource"
+    : appearance === undefined ? "verifyPdfConfigured" : "verifyPdfConfiguredAppearance",
+    smartPunctuation ? "source-aware configured PDF verification" : "configured PDF verification with appearance presets");
+  requireBindingArguments(verify, smartPunctuation ? 40 : appearance === undefined ? 38 : 39,
+    "Configured PDF verification");
 
   const source = String(markdown);
   archivalPdfTextBytes(source, 32 * 1024 * 1024, "PDF verification");
@@ -459,7 +462,8 @@ export async function verifyPdf(markdown, options = {}) {
     geometry, running?.slots ?? [], running?.headerRule ?? false, running?.footerRule ?? false,
     running?.skipFirstPage ?? false, running?.imageDestinations ?? [],
     running?.imagePositions ?? new Uint32Array(), running?.imageHeights ?? new Uint32Array(),
-    typography, baselineGridPt, profile, ...(appearance === undefined ? [] : [appearance]),
+    typography, baselineGridPt, profile,
+    ...(smartPunctuation ? [appearance, true] : appearance === undefined ? [] : [appearance]),
   ];
   // Source, controls and exact resource ranges are owned before even a warm
   // asynchronous initialization yields. Reuse export's frontmatter precedence.
@@ -482,8 +486,10 @@ export async function verifyPdf(markdown, options = {}) {
     // native digest unchanged and acknowledge explicit selection additively.
     if (Object.hasOwn(report, "appearance") && report.appearance !== appearance)
       throw Object.assign(new Error("PDF verification returned a conflicting appearance"), { code: "INVALID_WASM_RESPONSE" });
+    const sourceReceipt = smartPunctuationReceipt(report, smartPunctuation, "INVALID_WASM_RESPONSE");
     return Object.freeze({ ...report, ...(profile === undefined ? {} : { profile }),
-      ...(appearance === undefined ? {} : { appearance }) });
+      ...(appearance === undefined ? {} : { appearance }),
+      ...sourceReceipt });
   } catch (error) { throw normalizePdfPaginationError(error); }
 }
 

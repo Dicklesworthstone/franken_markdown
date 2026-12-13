@@ -168,7 +168,9 @@ if (!isMainThread) {
     await assert.rejects(api.publish(source, [{ format: "html", options: { smartPunctuation: true } },
       { format: "interactive-html", options: { smartPunctuation: true } }]), { code: "INVALID_OPTIONS" });
     assert.equal(workers, 0); assert.equal(api.pendingBytes, 0);
-    assert.throws(() => normalizePdfVerificationOptions({ smartPunctuation: true }), { code: "INVALID_OPTIONS" });
+    assert.deepEqual(normalizePdfVerificationOptions({ smartPunctuation: true }), { smartPunctuation: true });
+    for (const smartPunctuation of [null, "true", 1, [], {}])
+      assert.throws(() => normalizePdfVerificationOptions({ smartPunctuation }), { code: "INVALID_OPTIONS" });
   });
 
   test("mixed batch jobs preserve punctuation through single documents and complete publications", async t => {

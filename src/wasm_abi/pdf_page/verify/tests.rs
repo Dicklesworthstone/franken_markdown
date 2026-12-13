@@ -112,7 +112,12 @@ fn configured_abi_matches_the_complete_native_report_with_assets_profiles_and_gr
         assert_eq!(actual, crate::verify::to_json(&expected));
         assert_eq!(
             actual,
-            report_json(&verify_source(SOURCE, &options).unwrap(), REPORT_LIMIT).unwrap()
+            report_json(
+                &verify_source(SOURCE, &options).unwrap(),
+                REPORT_LIMIT,
+                false
+            )
+            .unwrap()
         );
         assert_eq!(expected.anchors_unresolved, ["absent"]);
         assert!(expected.anchors_resolved > 0);
@@ -287,12 +292,207 @@ fn report_size_is_measured_in_utf8_bytes_after_json_escaping() {
     .unwrap();
     let json = crate::verify::to_json(&report);
     assert!(json.len() > json.chars().count());
-    assert_eq!(report_json(&report, json.len()).unwrap(), json);
-    let error = report_json(&report, json.len() - 1).unwrap_err();
+    assert_eq!(report_json(&report, json.len(), false).unwrap(), json);
+    let error = report_json(&report, json.len() - 1, false).unwrap_err();
     assert!(matches!(error, RenderError::InvalidInput(_)));
     assert!(
         error
             .to_string()
             .contains("PDF verification report exceeds")
     );
+}
+
+fn punctuation_source() -> String {
+    r#"# A--B
+
+# AB
+
+[first](#a-b) [second](#ab).
+
+"Quoted" -- It's ready...
+
+Literal \"escaped\" &quot;entity&quot; &#45;&#45;.
+
+`"code" -- ...`
+
+Term
+: "definition" -- ...
+
+![Chart](chart.svg)
+"#
+    .replace('\n', "\r\n")
+}
+
+fn source_options_abi(source: &str, smart: bool, profile: Option<Profile>) -> String {
+    verify_pdf_configured_source(
+        source,
+        Some("serif".into()),
+        None,
+        Some("  Statement  ".into()),
+        Some("Author".into()),
+        Some(0.0),
+        false,
+        true,
+        vec!["chart.svg".into()],
+        LOGO.to_vec(),
+        vec![LOGO.len() as u32],
+        fmd_font::bundled::PLEX_REGULAR.to_vec(),
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![650, 0, 0, 0, 0],
+        Some(12.0),
+        Some(1.3),
+        Some(9.0),
+        true,
+        Some(1.125),
+        Some("de".into()),
+        true,
+        Some(2),
+        None,
+        false,
+        vec![720.0, 540.0, 36.0, 30.0, 32.0, 18.0],
+        ["{title}", "", "", "", "{page} / {pages}", ""]
+            .map(String::from)
+            .to_vec(),
+        true,
+        false,
+        false,
+        vec!["chart.svg".into(), String::new()],
+        vec![1, 0],
+        vec![12, 0],
+        Some(TYPOGRAPHY.into()),
+        Some(13.1254),
+        profile.map(|profile| profile.as_str().into()),
+        None,
+        smart,
+    )
+    .unwrap()
+}
+
+#[test]
+fn source_aware_verification_matches_published_text_navigation_and_configured_layout() {
+    let source = punctuation_source();
+    for profile in [None, Some(Profile::CommonMarkGfm), Some(Profile::GfmPlus)] {
+        let mut options = native_options(profile.unwrap_or(Profile::GfmPlus), Some(13.1254));
+        options.profile = profile;
+        options.smart_punctuation = true;
+        let document = crate::parse::parse_with_smart_punctuation(&source, profile);
+        let expected = crate::verify::verify_pdf_result(&document, &options.pdf_options()).unwrap();
+        let actual = source_options_abi(&source, true, profile);
+        let canonical = actual
+            .strip_suffix(r#","smartPunctuation":true}"#)
+            .expect("the source-aware binding must acknowledge its native policy");
+        assert_eq!(
+            format!("{canonical}}}"),
+            crate::verify::to_json(&expected),
+            "{profile:?}"
+        );
+        assert_eq!(verify_source(&source, &options).unwrap(), expected);
+        assert!(expected.anchors_resolved >= 2);
+        assert!(expected.anchors_unresolved.is_empty());
+        let text = expected
+            .pages
+            .iter()
+            .flat_map(|page| &page.runs)
+            .map(|run| run.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains("A–B"), "{text}");
+        assert!(text.contains("“Quoted” – It’s ready…"), "{text}");
+        assert!(text.contains(r#""escaped" "entity" --"#), "{text}");
+        assert!(text.contains(r#""code" -- ..."#), "{text}");
+        assert_eq!(
+            wasm::render_pdf(&source, &options).unwrap().bytes,
+            crate::render_pdf_document(&document, &options.pdf_options()).unwrap(),
+            "verification and publication must consume the same source-aware document"
+        );
+    }
+}
+
+#[test]
+fn disabled_source_verification_keeps_the_original_document_and_canonical_report() {
+    let source = punctuation_source();
+    for profile in [None, Some(Profile::CommonMarkGfm), Some(Profile::GfmPlus)] {
+        let mut options = native_options(profile.unwrap_or(Profile::GfmPlus), Some(13.1254));
+        options.profile = profile;
+        let document = crate::parse_markdown_with_profile(&source, profile);
+        let expected = crate::verify::verify_pdf_result(&document, &options.pdf_options()).unwrap();
+        let actual = source_options_abi(&source, false, profile);
+        assert_eq!(actual, crate::verify::to_json(&expected));
+        assert_eq!(verify_source(&source, &options).unwrap(), expected);
+        assert_ne!(actual, source_options_abi(&source, true, profile));
+    }
+}
+
+#[test]
+fn source_aware_verification_preserves_original_diagnostic_ranges_and_digest() {
+    let source = format!(
+        "\u{feff}{}\r\n```text\r\n\"Literal fence\" -- ...\r\n",
+        punctuation_source()
+    );
+    let options = WasmRenderOptions::default().with_smart_punctuation(true);
+    let parsed = crate::parse_markdown_spanned(&source);
+    let diagnostic = parsed
+        .diagnostics
+        .iter()
+        .find(|item| item.code == "unclosed_fence")
+        .unwrap();
+    assert_eq!(diagnostic.span.start, source.find("```text").unwrap());
+    assert_eq!(diagnostic.span.end, source.len());
+    let finding = VerifyFinding {
+        code: diagnostic.code,
+        detail: format!(
+            "{} (source bytes {}..{})",
+            diagnostic.message, diagnostic.span.start, diagnostic.span.end
+        ),
+    };
+    let document = crate::parse::parse_with_smart_punctuation(&source, None);
+    let base = crate::verify::verify_pdf_result(&document, &options.pdf_options()).unwrap();
+    let actual = verify_source(&source, &options).unwrap();
+    assert!(actual.findings.contains(&finding));
+    assert_ne!(actual.digest, base.digest);
+    assert_eq!(
+        actual,
+        crate::verify::with_extra_findings(base, vec![finding])
+    );
+    let canonical = crate::verify::to_json(&actual);
+    assert_eq!(
+        report_json(&actual, REPORT_LIMIT, false).unwrap(),
+        canonical
+    );
+    let json = report_json(&actual, REPORT_LIMIT, true).unwrap();
+    assert_eq!(
+        format!(
+            "{}}}",
+            json.strip_suffix(r#","smartPunctuation":true}"#).unwrap()
+        ),
+        canonical
+    );
+    assert!(json.len() > json.chars().count());
+    assert_eq!(report_json(&actual, json.len(), true).unwrap(), json);
+    assert!(report_json(&actual, json.len() - 1, true).is_err());
+    assert!(
+        report_json(&actual, canonical.len(), true).is_err(),
+        "the native acknowledgment must count toward the report limit"
+    );
+}
+
+#[test]
+fn smart_verification_keeps_the_publication_strict_pagination_failure() {
+    let source = "\"A\"  \n\"B\"  \n\"C\"";
+    let mut options = WasmRenderOptions {
+        smart_punctuation: true,
+        base_font_size: Some(24.0),
+        strict_pagination: true,
+        ..WasmRenderOptions::default()
+    };
+    options.theme.page.margins.top_pt = 360.0;
+    options.theme.page.margins.bottom_pt = 360.0;
+    let checked = verify_source(source, &options).unwrap_err();
+    let published = wasm::render_pdf(source, &options).unwrap_err();
+    assert!(matches!(checked, RenderError::Pagination(_)));
+    assert_eq!(checked.code(), "pagination_infeasible");
+    assert_eq!(checked.to_string(), published.to_string());
 }

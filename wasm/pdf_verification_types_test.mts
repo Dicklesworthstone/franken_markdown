@@ -3,7 +3,7 @@ import { createRenderer, verifyPdf, type FmdPdfVerificationReport, type FmdPdfVe
 import { createWorkerRenderer } from "./document-worker.js";
 
 const options: FmdPdfVerifyOptions = {
-  profile: "commonmark-gfm", font: "serif", fontScale: "lg", lang: "fr",
+  smartPunctuation: true, profile: "commonmark-gfm", font: "serif", fontScale: "lg", lang: "fr",
   page: { size: "a4", margins: { leftPt: 64 } }, baselineGridPt: 12,
   typography: { themeSpacing: true, lineHeight: 1.4 }, strictPagination: true,
   footnoteBacklinks: true, running: { footer: { right: "{page}/{pages}" } },
@@ -19,7 +19,8 @@ for (const value of [report, instanceReport, workerReport]) {
   const pages: number = value.page_count;
   const unresolved: readonly string[] = value.anchors.unresolved;
   const text: string | undefined = value.pages[0]?.runs[0]?.text;
-  void [digest, pages, unresolved, text];
+  const smart: true | undefined = value.smartPunctuation;
+  void [digest, pages, unresolved, text, smart];
 }
 worker.dispose();
 
@@ -33,5 +34,11 @@ verifyPdf("source", { customCss: "body {}" });
 verifyPdf("source", { profile: "commonmark" });
 // @ts-expect-error verification controls cannot grant a PDF format discriminator
 worker.verifyPdf("source", { format: "pdf" });
+// @ts-expect-error source punctuation is a boolean policy, not a truthy string
+verifyPdf("source", { smartPunctuation: "true" });
+// @ts-expect-error null is not a source punctuation policy
+worker.verifyPdf("source", { smartPunctuation: null });
+// @ts-expect-error source policy receipts cannot be changed after verification
+report.smartPunctuation = true;
 // @ts-expect-error reports preserve their native target
 report.target = "html";

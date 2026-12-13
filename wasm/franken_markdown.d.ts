@@ -246,7 +246,7 @@ export interface FmdPdfRenderOptions extends FmdRenderOptions {
  * not certify PDF/A or PDF/UA. Other-format settings and pdfA/pdfAStrict are
  * rejected. A fit target reports the resulting page count, not a hard cap. */
 export interface FmdPdfVerifyOptions extends Pick<FmdPdfRenderOptions,
-  "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize" | "title" | "author" |
+  "smartPunctuation" | "profile" | "appearance" | "font" | "darkMode" | "fontScale" | "typeSize" | "title" | "author" |
   "metadataEpochSeconds" | "allowRawHtml" | "codeLineNumbers" | "pageNumbers" |
   "baseFontSize" | "headingScale" | "tableFontSize" | "lang" | "toc" | "tocDepth" |
   "fitToPages" | "microtype" | "microtypeProtrusion" | "typography" |
@@ -262,6 +262,8 @@ export interface FmdPdfVerificationReport {
   readonly profile?: FmdAuthoringProfile;
   /** Acknowledged palette; additive metadata does not change the native digest. */
   readonly appearance?: FmdAppearance;
+  /** Present only after matching native source-aware punctuation ran. */
+  readonly smartPunctuation?: true;
   readonly verdict: "clean" | "findings";
   readonly page_count: number;
   /** Native FNV-1a change detector for the canonical report, not a signature. */

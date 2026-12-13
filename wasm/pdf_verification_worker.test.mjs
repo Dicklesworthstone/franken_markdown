@@ -357,3 +357,81 @@ test("malformed or mismatched real-worker replies are rejected before being expo
   }
 });
 
+test("source-aware verification captures its policy with queued layout and resources", async t => {
+  const shared = new SharedArrayBuffer(8), latch = new Int32Array(shared);
+  const f = fixture(t, { latch: shared });
+  const first = f.renderer.verifyPdf("block");
+  await checkpoint(() => Atomics.load(latch, 0) === 1);
+  const image = new Uint8Array([99, 1, 2, 3, 88]);
+  const options = { smartPunctuation: true, profile: "commonmark-gfm", appearance: "charcoal",
+    page: { size: "a4", margins: { leftPt: 48 } },
+    pdfImages: [{ destination: "chart", bytes: image.subarray(1, 4) }] };
+  const source = '"Captured café" -- \\"literal\\" &quot;entity&quot;...\r\n';
+  const pending = f.renderer.verifyPdf(source, options);
+  options.smartPunctuation = false; options.profile = "gfm-plus"; options.appearance = "light";
+  options.page.margins.leftPt = 200; image.fill(9);
+  release(latch); await first;
+  const report = await pending, actual = captured(f, source);
+  assert.equal(report.smartPunctuation, true); assert.equal(report.profile, "commonmark-gfm");
+  assert.equal(report.appearance, "charcoal"); assert.equal(report.digest, "fnv1a64:0123456789abcdef");
+  assert.equal(report.pages[0].runs[0].text, source, "the worker retains original source; its renderer owns punctuation");
+  assert.equal(actual.smartPunctuation, true); assert.equal(actual.page.margins.leftPt, 48);
+  assert.deepEqual(actual.pdfImages, [{ destination: "chart", bytes: [1, 2, 3] }]);
+  assert.equal(f.renderer.pendingBytes, 0); assert.equal(f.renderer.disposed, false);
+});
+
+test("cold verification factory callbacks cannot retarget the selected source policy", async t => {
+  const options = { smartPunctuation: true, profile: "gfm-plus" };
+  const f = fixture(t, {}, {}, () => { options.smartPunctuation = false; options.profile = "commonmark-gfm"; });
+  const report = await f.renderer.verifyPdf('"Captured" -- ...', options);
+  assert.equal(report.smartPunctuation, true); assert.equal(report.profile, "gfm-plus");
+  assert.equal(captured(f, '"Captured" -- ...').smartPunctuation, true);
+});
+
+test("false and omitted punctuation keep older verification renderers usable", async t => {
+  const f = fixture(t, { reportMode: "missing-punctuation" });
+  for (const smartPunctuation of [undefined, false]) {
+    const report = await f.renderer.verifyPdf('"Literal" -- ...', { smartPunctuation });
+    assert.equal(Object.hasOwn(report, "smartPunctuation"), false);
+  }
+  assert.equal(f.renderer.disposed, false); assert.equal(f.renderer.pendingBytes, 0);
+});
+
+test("malformed punctuation policies fail before worker creation without invoking getters", async t => {
+  const f = fixture(t);
+  for (const smartPunctuation of [null, 0, 1, "true", {}])
+    await assert.rejects(f.renderer.verifyPdf("Invalid", { smartPunctuation }), { code: "INVALID_OPTIONS" });
+  await assert.rejects(f.renderer.verifyPdf("Invalid", { get smartPunctuation() { assert.fail("policy getter"); } }),
+    { code: "INVALID_OPTIONS" });
+  assert.equal(f.workers.length, 0); assert.equal(f.renderer.pendingBytes, 0);
+});
+
+test("verification refuses missing, invalid or non-data native punctuation acknowledgments", async t => {
+  for (const reportMode of ["missing-punctuation", "false-punctuation", "invalid-punctuation",
+    "inherited-punctuation", "punctuation-accessor"]) {
+    const f = fixture(t, { reportMode });
+    await assert.rejects(f.renderer.verifyPdf("Requested source policy", { smartPunctuation: true }),
+      { code: "UNSUPPORTED_WASM_PACKAGE" }, reportMode);
+    assert.equal(f.renderer.disposed, true); assert.equal(f.renderer.pendingBytes, 0);
+    assert.equal(f.events.some(value => value.testEvent === "punctuation-getter"), false);
+  }
+  const f = fixture(t, { reportMode: "invented-punctuation" });
+  await assert.rejects(f.renderer.verifyPdf("Literal requested", { smartPunctuation: false }),
+    { code: "UNSUPPORTED_WASM_PACKAGE" });
+});
+
+test("the client checks punctuation against both the envelope and complete transferred report", async t => {
+  for (const wireMode of ["missing-punctuation", "false-punctuation", "report-missing-punctuation", "report-false-punctuation"]) {
+    const f = fixture(t, { wireMode });
+    await assert.rejects(f.renderer.verifyPdf("Source policy", { smartPunctuation: true }),
+      { code: "WORKER_PROTOCOL_ERROR" }, wireMode);
+    assert.equal(f.renderer.disposed, true); assert.equal(f.renderer.pendingBytes, 0);
+  }
+  for (const wireMode of ["invented-punctuation", "report-invented-punctuation"]) {
+    const f = fixture(t, { wireMode });
+    await assert.rejects(f.renderer.verifyPdf("Literal policy", { smartPunctuation: false }),
+      { code: "WORKER_PROTOCOL_ERROR" }, wireMode);
+    assert.equal(f.renderer.disposed, true); assert.equal(f.renderer.pendingBytes, 0);
+  }
+});
+

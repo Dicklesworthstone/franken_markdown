@@ -13,7 +13,7 @@ const report = () => ({ schema_version: "1", target: "pdf", verdict: "findings",
   pages: [{ number: 1, runs: [{ text: "A complete report β", x: 64, y: 72, size: 13, kind: "paragraph" }] }],
 });
 function gate() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
-async function fixture({ arity = 38, hold, output, failure, metadata = {} } = {}) {
+async function fixture({ arity = 38, sourceArity = null, hold, output, failure, metadata = {} } = {}) {
   const calls = [];
   let inits = 0;
   const bindings = {
@@ -36,6 +36,17 @@ async function fixture({ arity = 38, hold, output, failure, metadata = {} } = {}
       return output === undefined ? JSON.stringify(report()) : typeof output === "function" ? output(args) : output;
     };
     Object.defineProperty(bindings.verifyPdfConfigured, "length", { value: arity });
+  }
+  if (sourceArity !== null) {
+    bindings.verifyPdfConfiguredSource = (...args) => {
+      calls.push({ method: "verify-source", args });
+      if (failure) throw failure;
+      return output === undefined ? JSON.stringify({ ...report(), smartPunctuation: true })
+        : typeof output === "function" ? output(args) : output;
+    };
+    Object.defineProperty(bindings.verifyPdfConfiguredSource, "length", { value: sourceArity });
+    bindings.renderPdfConfiguredSource = (...args) => bindings.renderPdfConfiguredProfiled(...args);
+    Object.defineProperty(bindings.renderPdfConfiguredSource, "length", { value: 42 });
   }
   const native = new SyntheticModule(Object.keys(bindings), function() {
     for (const [key, value] of Object.entries(bindings)) this.setExport(key, value);
@@ -177,4 +188,96 @@ test("renderer instances expose full verification without changing legacy audit 
   assert.equal(Object.hasOwn(await renderer.verifyPdf("source"), "profile"), false);
   assert.equal(normalizePdfVerificationOptions({}).profile, undefined);
   assert.deepEqual(validatePdfVerificationReport(report()), report());
+});
+
+test("source-aware verification shares PDF publication's source, grammar, appearance and layout conversion", async () => {
+  const f = await fixture({ sourceArity: 40 });
+  const options = { smartPunctuation: true, profile: "commonmark-gfm", appearance: "charcoal",
+    page: { size: "a4", margins: 48 }, baselineGridPt: 12, font: "serif", fontScale: "125%",
+    title: "Literal -- metadata", author: "Writer", lang: "en", toc: true, tocDepth: 2,
+    typography: { homogeneous: true, lineHeight: 1.5 }, strictPagination: true, footnoteBacklinks: true,
+    running: { footer: { center: "{page}/{pages}" } },
+    pdfImages: [{ destination: "plot", bytes: new Uint8Array([1, 2, 3]) }],
+    fontAssets: [{ slot: "body-regular", bytes: new Uint8Array([4, 5, 6]), weight: 650 }],
+  };
+  const source = '# "Title" -- café\r\n\r\n"It\'s ready"... \\"literal\\" &quot;entity&quot;.';
+  const checked = await f.api.verifyPdf(source, options);
+  const published = await f.api.renderPdf(source, options);
+  const verified = f.calls.find(call => call.method === "verify-source").args;
+  const exported = f.calls.find(call => call.method === "render").args;
+  assert.equal(verified.length, 40);
+  assert.deepEqual(verified, [...exported.slice(0, 36), ...exported.slice(38)]);
+  assert.equal(verified[0], source); assert.equal(verified[38], "charcoal"); assert.equal(verified[39], true);
+  assert.deepEqual(checked, { ...report(), profile: "commonmark-gfm", appearance: "charcoal", smartPunctuation: true });
+  assert.equal(published.smartPunctuation, true);
+  assert.equal(checked.digest, report().digest, "policy acknowledgment must retain the canonical native digest");
+});
+
+for (const warm of [false, true]) test(`source-aware verification retains admitted policy before ${warm ? "warm" : "cold"} init yields`, async () => {
+  const hold = warm ? undefined : gate();
+  const f = await fixture({ sourceArity: 40, hold });
+  if (warm) await f.api.init();
+  const image = new Uint8Array([99, 1, 2, 99]), font = new Uint8Array([99, 3, 4, 99]);
+  const options = { smartPunctuation: true, profile: "gfm-plus",
+    page: { size: "a5", margins: { leftPt: 48 } },
+    pdfImages: [{ destination: "image", bytes: new DataView(image.buffer, 1, 2) }],
+    fontAssets: [{ slot: "body-regular", bytes: font.subarray(1, 3) }] };
+  let source = '"Original" -- ...', reads = 0;
+  const pending = f.api.verifyPdf({ toString() { reads++; return source; } }, options);
+  options.smartPunctuation = false; options.profile = "commonmark-gfm";
+  options.page.margins.leftPt = 200; options.pdfImages.length = 0; options.fontAssets.length = 0;
+  source = "changed"; image.fill(8); font.fill(9); hold?.resolve();
+  const checked = await pending, call = f.calls[0];
+  assert.equal(reads, 1); assert.equal(call.method, "verify-source");
+  assert.equal(call.args[0], '"Original" -- ...'); assert.equal(call.args[37], "gfm-plus");
+  assert.equal(call.args[38], undefined); assert.equal(call.args[39], true);
+  assert.deepEqual([...call.args[9]], [1, 2]); assert.deepEqual([...call.args[11]], [3, 4]);
+  assert.equal(call.args[27][5], 48); assert.equal(checked.smartPunctuation, true);
+});
+
+test("omitted and false punctuation keep legacy verification calls and report metadata", async () => {
+  for (const sourceArity of [null, 40]) {
+    const f = await fixture({ sourceArity });
+    for (const options of [{}, { smartPunctuation: false }, { smartPunctuation: undefined }]) {
+      assert.deepEqual(await f.api.verifyPdf('"Literal" -- ...', options), report());
+    }
+    assert.equal(f.calls.length, 3);
+    assert.ok(f.calls.every(call => call.method === "verify" && call.args.length === 38));
+    assert.deepEqual(f.calls[0].args, f.calls[1].args);
+    assert.deepEqual(f.calls[0].args, f.calls[2].args);
+  }
+});
+
+test("source-aware verification refuses absent or truncated source bindings before payloads and init", async () => {
+  for (const sourceArity of [null, 39]) {
+    const f = await fixture({ sourceArity });
+    await assert.rejects(f.api.verifyPdf({ toString() { assert.fail("source must not be read"); } }, {
+      smartPunctuation: true,
+      pdfImages: [{ destination: "image", bytes: { get byteLength() { assert.fail("payload must not be read"); } } }],
+    }), { code: "UNSUPPORTED_WASM_PACKAGE" });
+    assert.equal(f.inits, 0); assert.equal(f.calls.length, 0);
+  }
+});
+
+test("invalid punctuation policies and accessors are rejected without initialization", async () => {
+  const f = await fixture({ sourceArity: 40 });
+  for (const smartPunctuation of [null, 0, 1, "true", {}])
+    await assert.rejects(f.api.verifyPdf("source", { smartPunctuation }), { code: "INVALID_OPTIONS" });
+  await assert.rejects(f.api.verifyPdf("source", { get smartPunctuation() { assert.fail("policy getter"); } }),
+    { code: "INVALID_OPTIONS" });
+  await assert.rejects(f.api.verifyPdf("source", Object.create({ smartPunctuation: true })),
+    { code: "INVALID_OPTIONS" });
+  assert.equal(f.inits, 0); assert.equal(f.calls.length, 0);
+});
+
+test("source-aware verification preserves strict refusal and requires matching native punctuation acknowledgment", async () => {
+  const f = await fixture({ sourceArity: 40,
+    failure: JSON.stringify({ code: "PAGINATION_BUDGET_EXCEEDED", reason: "budget_exceeded", message: "Native plan exceeded budget" }) });
+  await assert.rejects(f.api.verifyPdf("source", { smartPunctuation: true, strictPagination: true }),
+    { code: "PAGINATION_BUDGET_EXCEEDED", reason: "budget_exceeded", message: "Native plan exceeded budget" });
+  assert.deepEqual(f.calls.map(call => call.method), ["verify-source"]);
+  for (const [requested, returned] of [[true, undefined], [true, false], [true, "true"], [false, true]]) {
+    const bad = await fixture({ sourceArity: 40, output: JSON.stringify({ ...report(), smartPunctuation: returned }) });
+    await assert.rejects(bad.api.verifyPdf("source", { smartPunctuation: requested }), { code: "INVALID_WASM_RESPONSE" });
+  }
 });

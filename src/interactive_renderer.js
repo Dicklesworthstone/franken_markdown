@@ -2400,23 +2400,26 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         && marker.marker.at(-1) === container.marker
         || !container.empty && indentation(line).width >= container.width;
     };
-    function observe(line, level = 0) {
+    function observe(line, lazy = false, level = 0) {
       charge(line.length + 1);
+      // A missing outer marker makes this a paragraph continuation even
+      // when its protective padding reaches an inner item's content column.
+      if (lazy) header = null;
       const container = containers[level];
       if (container) {
         let sibling = false;
         if (container.kind === 'quote') {
           const inner = stripQuote(line);
-          if (inner !== null) { observe(inner, level + 1); return; }
+          if (inner !== null) { observe(inner, lazy, level + 1); return; }
         } else {
           if (!(container.empty && blankLine(line))
               && (blankLine(line) || indentation(line).width >= container.width)) {
             if (!blankLine(line)) container.empty = false;
-            observe(stripIndent(line, container.width), level + 1); return;
+            observe(stripIndent(line, container.width), lazy, level + 1); return;
           }
           sibling = !!listMarker(line);
         }
-        if (!sibling && canContinue(line)) return;
+        if (!sibling && canContinue(line)) { header = null; return; }
         containers.length = level; kind = 'boundary'; reference = null;
       }
       if (reference) {
@@ -2464,7 +2467,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       const inner = stripQuote(line);
       if (inner !== null) {
         if (depth + level < MAX_DEPTH) {
-          allocate(); containers.push({kind: 'quote'}); observe(inner, level + 1);
+          allocate(); containers.push({kind: 'quote'}); observe(inner, lazy, level + 1);
         }
         return;
       }
@@ -2478,7 +2481,7 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         if (depth + level < MAX_DEPTH) {
           allocate(); containers.push({kind: 'list', width: marker.width, ordered: marker.ordered,
             marker: marker.marker.at(-1), empty: blankLine(marker.text)});
-          observe(taskBody(marker.text).text, level + 1);
+          observe(taskBody(marker.text).text, lazy, level + 1);
         }
         return;
       }
@@ -2636,7 +2639,8 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
             if (!tail.canContinue(lines[i])) break;
             inner = tail.lazyLine(lines[i]); lazy = true;
           }
-          tail.observe(inner); pushSourceLine(quote, inner, lines, i, lazy, 'quote'); i++;
+          tail.observe(inner, lazy || lazyPadding.get(lines)?.has(i));
+          pushSourceLine(quote, inner, lines, i, lazy, 'quote'); i++;
         }
         const callout = quote[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(.*)$/is);
         if (callout) {
@@ -2710,12 +2714,13 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
               const inner = stripIndent(lines[i], next.width);
               // Preserve real paragraph boundaries: a non-1 marker cannot
               // interrupt prose, and a continued child item needs no new gap.
-              tail.observe(inner); pushSourceLine(item, inner, lines, i, false, next.width); i++; continue;
+              tail.observe(inner, lazyPadding.get(lines)?.has(i));
+              pushSourceLine(item, inner, lines, i, false, next.width); i++; continue;
             }
             const sibling = listMarker(lines[i]);
             if (sibling || !tail.canContinue(lines[i])) break;
             const lazy = tail.lazyLine(lines[i]);
-            tail.observe(lazy); pushSourceLine(item, lazy, lines, i, true); i++;
+            tail.observe(lazy, true); pushSourceLine(item, lazy, lines, i, true); i++;
           }
           allocate();
           items.push({task: body.checked, children: parseBlocks(item, depth + 1)});
@@ -2723,7 +2728,9 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
         }
         push({kind: 'list', ordered: marker.ordered, start: marker.start, loose, items}); continue;
       }
-      const aligns = !paragraphOnly && i + 1 < lines.length && tableAlignments(line, lines[i + 1]);
+      const aligns = !paragraphOnly && i + 1 < lines.length
+        && !lazyPadding.get(lines)?.has(i) && !lazyPadding.get(lines)?.has(i + 1)
+        && tableAlignments(line, lines[i + 1]);
       if (aligns) {
         const head = tableCells(line), rows = [], padding = tablePadding(aligns.length);
         const rules = aligns.includes('decimal') ? new Map() : null;

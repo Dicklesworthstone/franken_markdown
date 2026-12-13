@@ -151,3 +151,31 @@ test('a single delimiter-heavy table row obeys the shared structure limit', () =
   assert.throws(() => vm.runInContext('parseMarkdownClient(source)', small, {timeout: 4000}), error => error.code === 'FMD_RENDER_LIMIT' && error.limit === 'structure');
   assert.equal(vm.runInContext('parseMarkdownClient("Fresh")', small), '<p>Fresh</p>\n');
 });
+
+test('a lazy table delimiter preserves the paragraph, extra links and reference ownership', () => {
+  for (const [start, missing, explicit] of [
+    ['> ', '', '> '], ['- ', '', '  '], ['23. ', '   ', '    '],
+    ['> - ', '', '>   '], ['> - ', '> ', '>   '], ['- > ', '  ', '  > '],
+    ['- - ', '  ', '    '], ['> > ', '> ', '> > '],
+  ]) {
+    const html = render(start + 'A | B  \n' + missing + '---|---\n'
+      + explicit + 'C | D | [kept](/real)\n' + explicit + '[r]: /phantom\n\n[r]');
+    assert.doesNotMatch(html, /<table|href="\/phantom"/);
+    assert.match(html, /A \| B<br>\n---\|---\nC \| D \| <a href="\/real">kept<\/a>\n\[r\]: \/phantom/);
+    assert.match(html, /<p>\[r\]<\/p>\n$/);
+    const marked = render(start + 'A | B\n' + explicit + '---|---\nmore');
+    assert.match(marked, /<table>/);
+    assert.match(marked, /<p>more<\/p>\n$/);
+  }
+});
+
+test('lazy lines consume any pending header at every depth', () => {
+  for (const source of [
+    '> - A | B\n---|---\nmore', '- - A | B\n---|---\nmore',
+    '> - A | B\n> prose\n>   ---|---\nmore', '- > A | B\n  prose\n  > ---|---\nmore',
+  ]) {
+    const html = render(source);
+    assert.doesNotMatch(html, /<table/);
+    assert.match(html, /---\|---\nmore/);
+  }
+});

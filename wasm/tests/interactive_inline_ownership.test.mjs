@@ -39,6 +39,33 @@ test('reference links and images use code-aware label boundaries', () => {
     '<p><a href="/right" title="Title">use <code>]</code></a> <img src="/right" alt="show ](/wrong)" title="Title"></p>\n');
 });
 
+test('unmatched backtick widths leave the full literal prefix and later code live', () => {
+  const prefix = 'Prefix ' + Array.from({length: 320}, (_, i) => '`'.repeat(i + 3)).join('a');
+  const source = prefix + ' [before ``é ` ](/hidden) b`` after](/kept) **end**';
+  const expected = '<p>' + prefix + ' <a href="/kept">before <code>é ` ](/hidden) b</code> after</a> <strong>end</strong></p>\n';
+  assert.equal(render(source), expected);
+  // The first miss indexed a raw three-tick run. Escaping its first tick
+  // still leaves a two-tick opener and a backslash inside code is literal.
+  assert.equal(render('Before ```` \\```x\\`` `y`'),
+    '<p>Before ```` `<code>x\\</code> <code>y</code></p>\n');
+});
+
+test('long matching backtick delimiters charge their width once per run', () => {
+  const marker = '`'.repeat(512);
+  const literal = 'data '.repeat(16000) + '``` [hidden](/wrong)';
+  const source = 'Before ' + marker + literal + marker + ' [end](/right)';
+  assert.equal(render(source), '<p>Before <code>' + literal + '</code> <a href="/right">end</a></p>\n');
+});
+
+test('backtick width cache debits structure admission and stays local to the scan', () => {
+  const source = 'Prefix ' + Array.from({length: 160}, (_, i) => '`'.repeat(i + 1)).join('a');
+  const small = vm.createContext({source});
+  vm.runInContext(code.replace('structures: 262144', 'structures: 100'), small);
+  assert.throws(() => vm.runInContext('parseMarkdownClient(source)', small),
+    error => error.code === 'FMD_RENDER_LIMIT' && error.limit === 'structure');
+  assert.equal(vm.runInContext('parseMarkdownClient("`fresh`")', small), '<p><code>fresh</code></p>\n');
+});
+
 test('angle destinations and all title forms own their punctuation', () => {
   for (const [source, destination, title] of [
     ['[doc](<foo)bar>)', 'foo)bar', null],

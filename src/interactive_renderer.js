@@ -1192,16 +1192,29 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
     }
     return width > 0 && label[label.length - 1] !== '-';
   }
-  function codeExtent(text, start) {
-    const content = runEnd(text, start, '`'), marker = text.slice(start, content);
-    let close = content;
-    while ((close = find(text, marker, close)) >= 0) {
-      if (text[close - 1] !== '`' && text[close + marker.length] !== '`') {
-        return {kind: 'code', content, close, end: close + marker.length};
+  // Each monotonically advancing scan has its own cache, like the native
+  // CodeSpanSearch. Compare maximal runs once rather than matching the whole
+  // marker at each character. After one failure reaches the end, a later
+  // opener needs a search only when a same-width closer is known to exist.
+  function codeSpans(text) {
+    let last, complete = false;
+    return start => {
+      const content = runEnd(text, start, '`'), width = content - start;
+      if (complete && (last?.get(width) ?? -1) < content) return {end: content};
+      let close = content;
+      while ((close = find(text, '`', close)) >= 0) {
+        const end = runEnd(text, close, '`'), size = end - close;
+        if (size === width) return {kind: 'code', content, close, end};
+        if (!complete) {
+          last ??= new Map();
+          if (!last.has(size)) allocate();
+          last.set(size, close);
+        }
+        close = end;
       }
-      close += marker.length;
-    }
-    return {end: content};
+      complete = true;
+      return {end: content};
+    };
   }
   // Share native dollar ownership between prose and table columns. Match
   // complete unescaped TeX groups once; their nested math islands are opaque
@@ -1461,14 +1474,14 @@ function parseMarkdownClient(source, imageAssets, profile, contents, diagramLook
       // outside an opaque citation; winning labels are indexed when rendered.
       const record = root < 0 ? remember : () => {};
       const stack = [];
-      let math;
+      let math, spans;
       for (let i = start; i < text.length;) {
         charge();
         const ch = text[i];
         if (ch === '@' || /[hHwW]/.test(ch) && /^(?:https?:\/\/|www\.)/i.test(text.slice(i, i + 8))) maybeBare = true;
         if (ch === '\\' && (escapable(text[i + 1]) || text[i + 1] === '\n')) { i += 2; continue; }
         if (ch === '`') {
-          const code = codeExtent(text, i);
+          const code = (spans ??= codeSpans(text))(i);
           if (code.kind) record(i, code);
           i = code.end; continue;
         }

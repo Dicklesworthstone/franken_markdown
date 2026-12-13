@@ -83,6 +83,21 @@ test("Flow projects preserve font embedding policy and omit unused options for o
       assert.throws(() => captureFlowProject(document, { [key]: invalid }));
   }
 });
+test("Flow projects retain selected source typography and omit false for older readers", () => {
+  const legacy = serializeFlowProject(document, settings);
+  assert.equal(serializeFlowProject(document, { ...settings, smartPunctuation: false }), legacy);
+  assert.equal(Object.hasOwn(JSON.parse(legacy).settings, "smartPunctuation"), false);
+  assert.equal(parseFlowProject(legacy).settings.smartPunctuation, false);
+  const text = serializeFlowProject(document, { ...settings, smartPunctuation: true });
+  assert.equal(JSON.parse(text).settings.smartPunctuation, true);
+  const restored = parseFlowProject(text);
+  assert.equal(restored.settings.smartPunctuation, true);
+  assert.equal(normalizeRenderSettings(restored.settings).preview.smartPunctuation, true);
+  assert.deepEqual(restored.document, document);
+  assert.equal(serializeFlowProject(restored.document, restored.settings), text);
+  for (const smartPunctuation of [null, "true", 0, {}, []])
+    assert.throws(() => captureFlowProject(document, { smartPunctuation }));
+});
 
 test("projects retain every explicit palette while default projects preserve older-reader compatibility", () => {
   for (const appearance of ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark", null]) {

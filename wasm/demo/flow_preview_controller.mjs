@@ -22,6 +22,7 @@ export function createPreviewController({
     appliedSource = null,
     appliedFont = null,
     appliedProfile = null,
+    appliedSmartPunctuation = false,
     disposed = false,
     reading = "";
   let layoutVersion = 0;
@@ -38,6 +39,8 @@ export function createPreviewController({
     imagesRevision = null;
   let state = Object.freeze({
     status: "idle",
+    profile: undefined,
+    smartPunctuation: false,
     frame: null,
     reading: "",
     error: null,
@@ -55,7 +58,7 @@ export function createPreviewController({
   });
   const layoutCurrent = () => {
     if (!session || session.disposed || !desired || appliedFont !== desired.font ||
-      appliedProfile !== desired.profile) return false;
+      appliedProfile !== desired.profile || appliedSmartPunctuation !== desired.smartPunctuation) return false;
     const actual = session.layoutOptions,
       expected = targetLayout(desired);
     return layoutKeys.every((key) => actual[key] === expected[key]);
@@ -70,6 +73,7 @@ export function createPreviewController({
     source: appliedSource,
     font: appliedFont,
     profile: appliedProfile,
+    smartPunctuation: appliedSmartPunctuation,
     desiredSource: desired?.source,
     status: state.status,
     frame: state.frame,
@@ -80,7 +84,8 @@ export function createPreviewController({
     disposed,
   }));
   const publish = (update) => {
-    state = Object.freeze({ ...state, ...update });
+    state = Object.freeze({ ...state, ...update,
+      profile: appliedProfile ?? undefined, smartPunctuation: appliedSmartPunctuation });
     // Status observers do not own renderer progress or teardown. A host UI
     // failure must not strand a busy controller, misclassify a painted frame
     // as a native error, or prevent restart/disposal from settling waiters.
@@ -134,9 +139,14 @@ export function createPreviewController({
     const profile = Object.getOwnPropertyDescriptor(input, "profile");
     if ((profile && !Object.hasOwn(profile, "value")) || (!profile && "profile" in input))
       throw new FlowError("INVALID_OPTIONS", "profile must be a data-valued authoring profile");
+    const smartPunctuation = Object.getOwnPropertyDescriptor(input, "smartPunctuation");
+    if ((smartPunctuation && !Object.hasOwn(smartPunctuation, "value"))
+        || (!smartPunctuation && "smartPunctuation" in input))
+      throw new FlowError("INVALID_OPTIONS", "smartPunctuation must be a data-valued boolean");
     const creation = validateCreation(input.source, {
       font: input.font,
       profile: profile?.value,
+      ...(smartPunctuation ? { smartPunctuation: smartPunctuation.value } : {}),
       viewportWidth: input.width,
       bodySize: input.bodySize,
       codeSize: input.codeSize,
@@ -146,6 +156,7 @@ export function createPreviewController({
       source: creation.source,
       font: creation.font,
       profile: creation.profile,
+      smartPunctuation: creation.smartPunctuation === true,
       width: creation.layout.viewportWidth,
       bodySize: creation.layout.bodySize,
       codeSize: creation.layout.codeSize,
@@ -426,7 +437,8 @@ export function createPreviewController({
             const created = await createSession(
               intent.source,
               { font: intent.font, ...targetLayout(intent),
-                ...(intent.profile === undefined ? {} : { profile: intent.profile }) },
+                ...(intent.profile === undefined ? {} : { profile: intent.profile }),
+                ...(intent.smartPunctuation ? { smartPunctuation: true } : {}) },
               { signal: controller.signal },
             );
             if (startup === controller) startup = null;
@@ -439,6 +451,7 @@ export function createPreviewController({
             appliedSource = intent.source;
             appliedFont = intent.font;
             appliedProfile = intent.profile;
+            appliedSmartPunctuation = intent.smartPunctuation;
             assets = createAssets ? createAssets(created) : null;
             imagesRevision = null;
           }
@@ -530,6 +543,7 @@ export function createPreviewController({
     session = null;
     appliedFont = null;
     appliedProfile = null;
+    appliedSmartPunctuation = false;
     assets = null;
     imagesRevision = null;
     appliedSource = null;
@@ -600,17 +614,18 @@ export function createPreviewController({
       const next = valid(input);
       if (desired && Object.keys(next).every((key) => next[key] === desired[key])) return;
       const identityChanged = desired &&
-        (desired.font !== next.font || desired.profile !== next.profile);
+        (desired.font !== next.font || desired.profile !== next.profile
+          || desired.smartPunctuation !== next.smartPunctuation);
       if (
         !desired ||
-        ["font", "profile", "width", "bodySize", "codeSize", "lineHeight"].some(
+        ["font", "profile", "smartPunctuation", "width", "bodySize", "codeSize", "lineHeight"].some(
           (key) => desired[key] !== next[key],
         )
       )
         layoutVersion++;
       desired = next;
       version++;
-      // Font and grammar are fixed at native session creation. Changing either
+      // Font, grammar and source typography are fixed at session creation. Changing them
       // retires old pixels, reading and exports, while retaining the host source
       // and image grant for a new session with the requested identity.
       if (identityChanged) {
@@ -646,6 +661,7 @@ export function createPreviewController({
       appliedSource = null;
       appliedFont = null;
       appliedProfile = null;
+      appliedSmartPunctuation = false;
       reading = "";
       readingDocument = null;
       readingToken = null;

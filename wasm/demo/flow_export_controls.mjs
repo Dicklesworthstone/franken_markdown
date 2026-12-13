@@ -2,7 +2,7 @@
 // URL; no synthetic click, auto-save, remote navigation, or innerHTML is used.
 
 import { normalizeFlowExport, validateFlowExportResult } from "../flow_export.mjs";
-import { FlowError } from "../flow_session.mjs";
+import { FlowError, validateFlowSourcePolicy } from "../flow_session.mjs";
 
 // Both inputs have passed bounded, deeply owned export admission. New page,
 // running-band and asset records are allocated on each read, so reference
@@ -20,6 +20,8 @@ export function sameOptions(a, b) {
     && keys.every(key => Object.hasOwn(b, key) && sameOptions(a[key], b[key]));
 }
 const same = (a, b) => a?.revision === b?.revision && a?.layoutRevision === b?.layoutRevision;
+const samePolicy = (a, b) => a?.profile === b?.profile
+  && (a?.smartPunctuation === true) === (b?.smartPunctuation === true);
 export function createExportControls({
   html,
   pdf,
@@ -69,6 +71,7 @@ export function createExportControls({
     if (!available()) return;
     const source = sourceEditor.value,
       expected = { ...state.frame },
+      sourcePolicy = { profile: state.profile, smartPunctuation: state.smartPunctuation === true },
       ticket = epoch;
     revoke();
     pending = true;
@@ -83,19 +86,20 @@ export function createExportControls({
         disposed ||
         epoch !== ticket ||
         sourceEditor.value !== source ||
-        !same(expected, state?.frame)
+        !same(expected, state?.frame) || !samePolicy(sourcePolicy, state)
       ) {
         throw new FlowError("STALE_REVISION", "document changed before download publication");
       }
       const [, currentOptions] = normalizeFlowExport(format, readOptions(format), expected);
       if (!sameOptions(options, currentOptions))
         throw new FlowError("STALE_OPTIONS", "publishing settings changed during export");
-      validateFlowExportResult(result, expected, options.maxOutputBytes, options);
+      validateFlowSourcePolicy(result, sourcePolicy.profile, sourcePolicy.smartPunctuation);
+      validateFlowExportResult(result, expected, options.maxOutputBytes, options, sourcePolicy.smartPunctuation);
       if (result.format !== format)
         throw new FlowError("INVALID_WASM_RESPONSE", "unexpected export format");
       const blob = new Blob([result.bytes], { type: result.mimeType });
       url = urls.createObjectURL(blob);
-      published = { source, token: expected, epoch: ticket, format, options };
+      published = { source, token: expected, epoch: ticket, format, options, sourcePolicy };
       download.href = url;
       download.download = `document.${format}`;
       const label = result.pdfA === "2b" ? "PDF/A-2b" : format.toUpperCase();
@@ -149,6 +153,7 @@ export function createExportControls({
       sourceEditor.value !== published.source ||
       state?.images?.status === "loading" ||
       !same(published.token, state?.frame) ||
+      !samePolicy(published.sourcePolicy, state) ||
       ["idle", "disposed", "error"].includes(state?.status)
     ) {
       event.preventDefault();
@@ -180,7 +185,7 @@ export function createExportControls({
       if (disposed) return;
       const changed =
         state &&
-        (!same(state.frame, next.frame) || ["idle", "disposed", "error"].includes(next.status)
+        (!same(state.frame, next.frame) || !samePolicy(state, next) || ["idle", "disposed", "error"].includes(next.status)
           || (next.images?.status === "loading" && state.images?.status !== "loading"));
       state = next;
       if (changed) invalidate(next.images?.status === "loading"

@@ -96,7 +96,9 @@ function fixture(options = {}) {
       return inputEvents;
     },
     set(key, value, notify = true) {
-      el(`render-${key}`).value = String(value);
+      const field = el(`render-${key}`);
+      if (field.type === "checkbox") field.checked = value === true;
+      else field.value = String(value);
       if (notify) el("render-settings-form").dispatchEvent(new Event("input"));
     },
     submit() {
@@ -120,6 +122,63 @@ test("defaults preserve worker metrics and omit unspecified renderer options", (
     assert.equal(Object.hasOwn(s[format], "appearance"), false);
   for (const value of [s, s.values, s.preview, s.html, s.pdf])
     assert.equal(Object.isFrozen(value), true);
+});
+test("smart punctuation belongs to immutable preview creation and leaves publication overrides absent", () => {
+  const baseline = normalizeRenderSettings();
+  assert.equal(baseline.values.smartPunctuation, false);
+  assert.deepEqual(normalizeRenderSettings({ smartPunctuation: false }), baseline);
+  const selected = normalizeRenderSettings({ smartPunctuation: true, profile: "commonmark-gfm" });
+  assert.equal(selected.preview.smartPunctuation, true);
+  assert.equal(selected.preview.profile, "commonmark-gfm");
+  for (const format of ["html", "pdf", "epub", "svg"]) {
+    assert.deepEqual(selected[format], baseline[format]);
+    assert.equal(Object.hasOwn(selected[format], "smartPunctuation"), false);
+  }
+  assert.equal(Object.hasOwn(pdfLayoutVerificationOptions(selected.pdf), "smartPunctuation"), false);
+});
+test("smart punctuation settings reject invalid values and accessors without evaluating them", () => {
+  for (const smartPunctuation of [null, "", "true", 0, 1, {}, []])
+    assert.throws(() => normalizeRenderSettings({ smartPunctuation }), { code: "INVALID_OPTIONS" });
+  let reads = 0;
+  const accessor = { get smartPunctuation() { reads++; return true; } };
+  for (const input of [accessor, Object.create(accessor), Object.create({ smartPunctuation: true })])
+    assert.throws(() => normalizeRenderSettings(input), { code: "INVALID_OPTIONS" });
+  assert.equal(reads, 0);
+});
+test("smart punctuation checkbox stages, discards and applies without changing source", t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  const checkbox = f.el("render-smartPunctuation");
+  assert.equal(checkbox.type, "checkbox");
+  assert.equal(checkbox.checked, false);
+  assert.equal(checkbox.parentNode.children[0].attributes.for, checkbox.id);
+  f.set("smartPunctuation", true);
+  assert.equal(f.controls.settings.values.smartPunctuation, false);
+  assert.throws(() => f.controls.capture(), { code: "UNAPPLIED_SETTINGS" });
+  assert.throws(() => f.controls.exportOptions("pdf"), { code: "UNAPPLIED_SETTINGS" });
+  f.el("render-settings-discard").click();
+  assert.equal(checkbox.checked, false);
+  assert.equal(f.controls.dirty, false);
+  f.set("smartPunctuation", true); f.submit();
+  assert.equal(f.controls.settings.preview.smartPunctuation, true);
+  assert.equal(f.applied.at(-1).change.previewChanged, true);
+  const saved = f.controls.capture();
+  f.remount(saved);
+  assert.equal(f.el("render-smartPunctuation").checked, true);
+  f.el("render-preset-reading").click(); f.submit();
+  assert.equal(f.controls.settings.preview.smartPunctuation, true);
+  assert.equal(f.controls.settings.preview.font, "serif");
+  f.sourceEditor.dispatchEvent(new Event("fmd-document-replaced"));
+  assert.equal(f.controls.settings.values.smartPunctuation, false);
+  assert.equal(Object.hasOwn(f.controls.settings.preview, "smartPunctuation"), false);
+  assert.equal(f.controls.settings.preview.font, "serif");
+  f.controls.restore(saved);
+  assert.equal(f.el("render-smartPunctuation").checked, true);
+  f.controls.reset();
+  assert.equal(f.el("render-smartPunctuation").checked, false);
+  assert.equal(f.sourceEditor.value, "# Original Markdown");
+  assert.equal(f.sourceEditor.selectionStart, 2);
+  assert.equal(f.sourceEditor.selectionEnd, 5);
+  assert.equal(f.inputEvents, 0);
 });
 const appearances = ["auto", "light", "dark", "charcoal", "high-contrast-light", "high-contrast-dark"];
 test("publication palettes reach all exports and verification without changing measured geometry", () => {

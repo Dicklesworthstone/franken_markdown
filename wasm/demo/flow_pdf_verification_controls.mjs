@@ -5,6 +5,8 @@ import { FlowError } from "../flow_session.mjs";
 import { sameOptions } from "./flow_export_controls.mjs";
 
 const same = (a, b) => a?.revision === b?.revision && a?.layoutRevision === b?.layoutRevision;
+const samePolicy = (a, b) => a?.profile === b?.profile
+  && (a?.smartPunctuation === true) === (b?.smartPunctuation === true);
 export function createPdfVerificationControls({
   verify, cancel, download, status, findings, sourceEditor, verifyPdf,
   readOptions = () => ({ pageNumbers: true, metadataEpochSeconds: 0 }),
@@ -39,6 +41,7 @@ export function createPdfVerificationControls({
   async function prepare() {
     if (!available()) return;
     const source = sourceEditor.value, expected = { ...state.frame }, ticket = epoch;
+    const sourcePolicy = { profile: state.profile, smartPunctuation: state.smartPunctuation === true };
     const operation = new AbortController();
     revoke();
     pending = operation;
@@ -49,17 +52,20 @@ export function createPdfVerificationControls({
       const result = await verifyPdf(options, source, {
         signal: operation.signal, timeoutMs: 15_000,
       });
-      if (disposed || ticket !== epoch || sourceEditor.value !== source || !same(expected, state?.frame))
+      if (disposed || ticket !== epoch || sourceEditor.value !== source || !same(expected, state?.frame)
+          || !samePolicy(sourcePolicy, state))
         throw new FlowError("STALE_REVISION", "document changed before report publication");
       const [current] = normalizeFlowPdfVerification(readOptions(), expected);
       if (!sameOptions(options, current))
         throw new FlowError("STALE_OPTIONS", "PDF settings changed during verification");
-      const wire = encodeFlowPdfVerification(result, expected, options.maxOutputBytes, result?.profile, options.appearance);
+      const wire = encodeFlowPdfVerification(result, expected, options.maxOutputBytes,
+        sourcePolicy.profile, options.appearance, sourcePolicy.smartPunctuation);
       if (wire.sourceLengthBytes !== new TextEncoder().encode(source).length)
         throw new FlowError("INVALID_WASM_RESPONSE", "verification source length does not match the editor");
-      const { report } = decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, result.profile, options.appearance);
+      const { report } = decodeFlowPdfVerification(wire, expected, options.maxOutputBytes,
+        sourcePolicy.profile, options.appearance, sourcePolicy.smartPunctuation);
       url = urls.createObjectURL(new Blob([wire.json], { type: "application/json; charset=utf-8" }));
-      published = { source, token: expected, epoch: ticket, options };
+      published = { source, token: expected, epoch: ticket, options, sourcePolicy };
       download.href = url;
       download.download = "document-pdf-verification.json";
       download.textContent = "Download full verification report";
@@ -111,6 +117,7 @@ export function createPdfVerificationControls({
     try {
       if (disposed || composing || !published || published.epoch !== epoch
           || sourceEditor.value !== published.source || !same(published.token, state?.frame)
+          || !samePolicy(published.sourcePolicy, state)
           || state.images?.status === "loading" || ["idle", "disposed", "error"].includes(state.status))
         throw new FlowError("STALE_REVISION", "verification report is stale");
       const [options] = normalizeFlowPdfVerification(readOptions(), published.token);
@@ -132,7 +139,7 @@ export function createPdfVerificationControls({
   return Object.freeze({
     update(next) {
       if (disposed) return;
-      const changed = state && (!same(state.frame, next.frame)
+      const changed = state && (!same(state.frame, next.frame) || !samePolicy(state, next)
         || ["idle", "disposed", "error"].includes(next.status)
         || (next.images?.status === "loading" && state.images?.status !== "loading"));
       state = next;

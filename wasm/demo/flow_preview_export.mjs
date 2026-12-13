@@ -71,15 +71,15 @@ export function createPreviewExport(readState) {
       if (after.imagesBusy)
         fail("ASSET_BUSY", "selected images are still loading; prepare a fresh export after they finish");
       if (verifying) {
-        const wire = encodeFlowPdfVerification(output, expected, options.maxOutputBytes, before.profile, options.appearance);
+        const wire = encodeFlowPdfVerification(output, expected, options.maxOutputBytes, before.profile, options.appearance, before.smartPunctuation);
         if (wire.sourceLengthBytes !== new TextEncoder().encode(source).length
             || (before.font !== undefined && wire.font !== before.font))
           fail("INVALID_WASM_RESPONSE", "verification does not acknowledge the captured source and font");
-        return decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, before.profile, options.appearance);
+        return decodeFlowPdfVerification(wire, expected, options.maxOutputBytes, before.profile, options.appearance, before.smartPunctuation);
       }
       if (output?.format !== format)
         fail("INVALID_WASM_RESPONSE", "export format does not match the request");
-      return validateFlowExportResult(output, expected, options?.maxOutputBytes, options);
+      return validateFlowExportResult(output, expected, options?.maxOutputBytes, options, before.smartPunctuation);
     } finally {
       if (job === ticket) job = null;
     }

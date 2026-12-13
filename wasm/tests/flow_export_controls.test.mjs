@@ -146,6 +146,45 @@ test("all publication downloads require the captured palette receipt", async t =
     assert.match(f.status.textContent, /appearance/);
   }
 });
+test("all publication downloads require the applied source-policy receipt", async t => {
+  for (const format of ["html", "pdf", "epub", "svg"]) {
+    const f = fixture(undefined, { allFormats: true }); t.after(() => f.controls.dispose());
+    Object.assign(f.state, { profile: "commonmark-gfm", smartPunctuation: true });
+    Object.assign(f.result, { profile: "commonmark-gfm", smartPunctuation: true });
+    f.controls.update(f.state);
+    f[format].click(); await tick();
+    assert.equal(f.created.length, 1);
+    assert.equal(f.download.click().defaultPrevented, false);
+    assert.equal(Object.hasOwn(f.calls[0].options, "smartPunctuation"), false);
+    delete f.result.smartPunctuation;
+    f[format].click(); await tick();
+    assert.equal(f.created.length, 1, "a missing source-policy receipt cannot become a download");
+    assert.equal(f.download.hidden, true);
+    assert.match(f.status.textContent, /smart punctuation|source policy|smartPunctuation/i);
+  }
+});
+test("source-policy changes invalidate pending and prepared downloads with identical revision tokens", async t => {
+  const f = fixture(), held = gate(); t.after(() => f.controls.dispose());
+  f.state.smartPunctuation = true; f.result.smartPunctuation = true; f.controls.update(f.state);
+  f.hold(held); f.pdf.click();
+  f.controls.update({ ...f.state, smartPunctuation: false });
+  held.resolve(); await tick();
+  assert.equal(f.created.length, 0);
+  f.controls.update(f.state); f.hold(null); f.pdf.click(); await tick();
+  assert.equal(f.created.length, 1);
+  f.controls.update({ ...f.state, smartPunctuation: false });
+  assert.equal(f.download.hidden, true);
+  assert.deepEqual(f.revoked, ["blob:test-1"]);
+  f.controls.update(f.state); f.pdf.click(); await tick();
+  f.state.smartPunctuation = false;
+  assert.equal(f.download.click().defaultPrevented, true, "unannounced policy edits are checked again on click");
+  assert.equal(f.download.hidden, true);
+});
+test("default downloads refuse an unexpected selected source policy", async t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  f.result.smartPunctuation = true; f.pdf.click(); await tick();
+  assert.equal(f.created.length, 0); assert.equal(f.download.hidden, true);
+});
 test("palette changes cannot publish late exports or reuse a prepared download", async t => {
   const options = { appearance: "charcoal" }, f = fixture(() => options), held = gate();
   t.after(() => f.controls.dispose()); f.result.appearance = "charcoal";

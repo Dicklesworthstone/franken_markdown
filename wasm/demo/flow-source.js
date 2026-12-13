@@ -90,7 +90,7 @@ function start() {
     // Ordinary imports clear selected files; portable replacement installs only
     // its already-admitted resource review before any input notification.
     onReplace() {
-      settings.restore(replacingSettings ?? { ...settings.settings.preview, profile: null });
+      settings.restore(replacingSettings ?? { ...settings.settings.preview, profile: null, smartPunctuation: false });
       const previous = imageState.current;
       if (replacingImages)
         imageState.replace(replacingImages.sources, { embedded: replacingImages.embedded });

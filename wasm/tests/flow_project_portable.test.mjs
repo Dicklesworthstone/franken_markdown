@@ -56,6 +56,19 @@ test("portable projects preserve exact source/settings and every selected origin
   const again = await flowPortableProjectDownload(restored.review.document, restored.review.settings, restored);
   assert.equal(await again.blob.text(), await output.blob.text());
 });
+test("portable projects preserve selected smart punctuation and omit its default", async () => {
+  const text = async settings => (await flowPortableProjectDownload(source, settings, grant())).blob.text();
+  const legacy = await text({});
+  assert.equal(await text({ smartPunctuation: false }), legacy);
+  assert.equal(Object.hasOwn(JSON.parse(legacy).project.settings, "smartPunctuation"), false);
+  const selected = await text({ smartPunctuation: true });
+  const reopened = await restore(file(selected));
+  assert.deepEqual(reopened.review.document, source);
+  assert.equal(reopened.review.settings.smartPunctuation, true);
+  assert.equal(normalizeRenderSettings(reopened.review.settings).preview.smartPunctuation, true);
+  const again = await flowPortableProjectDownload(reopened.review.document, reopened.review.settings, reopened);
+  assert.equal(await again.blob.text(), selected);
+});
 
 test("directory projects keep relative paths, exact base and resolver containment without original pickers", async () => {
   const sources = createDirectoryImageSources([

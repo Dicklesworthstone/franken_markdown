@@ -30,7 +30,7 @@ async function directFactory(legacy = false) {
     .map(file => copyFile(new URL(`../${file}`, import.meta.url), join(dir, file))));
   await writeFile(join(dir, "package.json"), '{"type":"module"}');
   await writeFile(join(dir, "franken_markdown.js"),
-    `export async function init() {}\nexport { renderHtml, renderPdf, renderEpub, renderSvg } from ${JSON.stringify(fixtureUrl.href)};`);
+    `export async function init() {}\nexport { renderHtml, renderPdf, renderEpub, renderSvg, verifyPdf } from ${JSON.stringify(fixtureUrl.href)};`);
   await writeFile(join(dir, "pkg", "franken_markdown.js"), `
     import { NativeFlowFixture } from ${JSON.stringify(fixtureUrl.href)};
     export class FmdFlowSession extends NativeFlowFixture {}
@@ -86,6 +86,40 @@ function fixture(createSession) {
 }
 
 for (const mode of ["direct", "worker"]) {
+  test(`${mode} editor recreates the retained document for source typography and uses it in publications and verification`, async t => {
+    const f = fixture(await factory(mode)), c = f.controller;
+    t.after(() => c.dispose());
+    const original = '# "Café" -- title\n\nOriginal... and `literal -- text`.';
+    for (const smartPunctuation of [false, true, false]) {
+      const previous = f.sessions.at(-1);
+      const settings = normalizeRenderSettings({ smartPunctuation, profile: "commonmark-gfm", font: "serif" });
+      c.update(input(original, settings));
+      assert.equal(c.state.document, null, "a policy change retires the previous semantic view");
+      await c.whenIdle();
+      assert.equal(c.state.status, "ready", JSON.stringify(c.state.error));
+      const session = f.sessions.at(-1);
+      assert.equal(session.smartPunctuation, smartPunctuation);
+      assert.equal(f.frames.at(-1).smartPunctuation, smartPunctuation || undefined);
+      assert.equal(Object.hasOwn(f.creates.at(-1).options, "smartPunctuation"), smartPunctuation);
+      if (previous) assert.equal(previous.disposed, true);
+      const edited = original + '\n\n"Edited" -- source';
+      c.update(input(edited, settings, { width: 640, lineHeight: 24 }));
+      await c.whenIdle();
+      assert.equal(f.sessions.at(-1), session, "typing and reflow retain the source policy");
+      for (const format of ["html", "pdf", "epub", "svg"]) {
+        const output = await c.exportDocument(format, settings[format], edited);
+        assert.equal(output.smartPunctuation, smartPunctuation || undefined);
+        assert.equal(decode(output).options.smartPunctuation, smartPunctuation || undefined);
+        assert.equal(decode(output).source, edited, "publication receives original source bytes");
+        assert.equal(Object.hasOwn(settings[format], "smartPunctuation"), false);
+      }
+      const proof = await c.verifyPdf({}, edited);
+      assert.equal(proof.smartPunctuation, smartPunctuation || undefined);
+      assert.equal(proof.report.smartPunctuation, smartPunctuation || undefined);
+      assert.equal(proof.report.pages[0].runs[0].text, edited);
+    }
+    assert.equal(f.sessions.length, 3);
+  });
   test(`${mode} editor applies each dialect to snapshots and HTML/PDF/EPUB/SVG publications`, async t => {
     const f = fixture(await factory(mode)), c = f.controller;
     t.after(() => c.dispose());
@@ -174,6 +208,39 @@ test("dialect replacement withdraws semantic navigation even when source and tok
   assert.equal(sessions[0].disposed, true);
   assert.throws(() => c.locateReading(0, old, text), { code: "STALE_REVISION" });
   assert.deepEqual(c.locateReading(0, c.state.document, text).sourceRange, { start: 0, end: text.length });
+});
+
+test("a source-typography change fences a slow publication even when source and revision tokens match", async t => {
+  const hold = deferred(), started = deferred(), sessions = [];
+  const c = createPreviewController({
+    async createSession(source, options) {
+      const s = new ReadingSession([]);
+      s.layoutOptions = options;
+      s.dispose = () => { s.disposed = true; };
+      s.exportDocument = async () => {
+        started.resolve();
+        await hold.promise;
+        return { format: "html", bytes: new TextEncoder().encode(source), smartPunctuation: true };
+      };
+      sessions.push(s);
+      return s;
+    },
+    painter: { async render(s) { return s.token; }, clear() {}, dispose() {} },
+  });
+  t.after(() => { hold.resolve(); c.dispose(); });
+  c.update(input(source, normalizeRenderSettings({ smartPunctuation: true })));
+  await c.whenIdle();
+  const publication = c.exportDocument("html", {}, source);
+  const rejected = assert.rejects(publication, { code: "STALE_REVISION" });
+  await started.promise;
+  c.update(input(source, normalizeRenderSettings()));
+  hold.resolve();
+  await rejected;
+  await c.whenIdle();
+  assert.equal(c.state.status, "ready");
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].disposed, true);
+  assert.deepEqual(sessions[0].token, sessions[1].token);
 });
 
 test("a slow painter cannot publish an obsolete dialect after the replacement request", async t => {

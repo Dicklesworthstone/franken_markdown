@@ -82,6 +82,47 @@ test("PDF reports must acknowledge the captured palette in both envelope and nat
     assert.match(f.status.textContent, /UNSUPPORTED_WASM_PACKAGE/);
   }
 });
+test("PDF reports acknowledge the applied source policy in both envelope and native report", async t => {
+  const selected = fixture(); t.after(() => selected.controls.dispose());
+  Object.assign(selected.state, { profile: "commonmark-gfm", smartPunctuation: true });
+  Object.assign(selected.result, { profile: "commonmark-gfm", smartPunctuation: true });
+  Object.assign(selected.result.report, { profile: "commonmark-gfm", smartPunctuation: true });
+  selected.controls.update(selected.state); await selected.run();
+  assert.equal(selected.blobs.length, 1);
+  assert.equal(JSON.parse(await selected.blobs[0].text()).smartPunctuation, true);
+  assert.equal(selected.download.click().defaultPrevented, false);
+  assert.equal(Object.hasOwn(selected.calls[0].options, "smartPunctuation"), false);
+  for (const mismatch of ["envelope-missing", "report-missing", "wrong-profile", "unexpected"]) {
+    const f = fixture(); t.after(() => f.controls.dispose());
+    Object.assign(f.state, { profile: "commonmark-gfm", smartPunctuation: mismatch !== "unexpected" });
+    Object.assign(f.result, { profile: "commonmark-gfm", smartPunctuation: true });
+    Object.assign(f.result.report, { profile: "commonmark-gfm", smartPunctuation: true });
+    if (mismatch === "envelope-missing") delete f.result.smartPunctuation;
+    if (mismatch === "report-missing") delete f.result.report.smartPunctuation;
+    if (mismatch === "wrong-profile") f.result.profile = f.result.report.profile = "gfm-plus";
+    f.controls.update(f.state); await f.run();
+    assert.equal(f.blobs.length, 0, mismatch);
+    assert.equal(f.download.hidden, true);
+  }
+});
+test("source-policy changes withdraw pending and prepared reports with unchanged source and layout tokens", async t => {
+  const f = fixture(); t.after(() => f.controls.dispose());
+  f.state.smartPunctuation = true; f.result.smartPunctuation = true;
+  f.result.report.smartPunctuation = true; f.controls.update(f.state);
+  f.held = gate(); f.verify.click();
+  f.controls.update({ ...f.state, smartPunctuation: false });
+  f.held.resolve(); await turn();
+  assert.equal(f.blobs.length, 0);
+  f.controls.update(f.state); f.held = null; await f.run();
+  assert.equal(f.blobs.length, 1);
+  f.controls.update({ ...f.state, smartPunctuation: false });
+  assert.equal(f.download.hidden, true); assert.equal(f.findings.textContent, "");
+  assert.deepEqual(f.revoked, ["blob:report-1"]);
+  f.controls.update(f.state); await f.run();
+  f.state.smartPunctuation = false;
+  assert.equal(f.download.click().defaultPrevented, true);
+  assert.equal(f.download.hidden, true);
+});
 
 test("palette changes invalidate pending and prepared PDF reports", async t => {
   const f = fixture(); t.after(() => f.controls.dispose());

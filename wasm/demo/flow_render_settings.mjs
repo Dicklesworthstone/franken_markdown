@@ -7,6 +7,7 @@ import { normalizeAppearance, normalizeFontEmbedding, normalizeHtmlFontFormat } 
 
 const DEFAULTS = Object.freeze({
   profile: null,
+  smartPunctuation: false,
   appearance: null,
   fontEmbedding: null,
   htmlFontFormat: null,
@@ -120,7 +121,7 @@ export function normalizeRenderSettings(input = {}) {
     Object.keys(input).some((key) => !Object.hasOwn(DEFAULTS, key))
   )
     fail("Unsupported rendering settings.");
-  for (const key of ["profile", "appearance", "fontEmbedding", "htmlFontFormat", "htmlCss", "epubCss"]) {
+  for (const key of ["profile", "smartPunctuation", "appearance", "fontEmbedding", "htmlFontFormat", "htmlCss", "epubCss"]) {
     const field = Object.getOwnPropertyDescriptor(input, key);
     if ((field && !Object.hasOwn(field, "value")) || (!field && key in input))
       fail(`${key} must be a data-valued setting.`);
@@ -136,9 +137,11 @@ export function normalizeRenderSettings(input = {}) {
     if (values.fontEmbedding !== null) values.fontEmbedding = normalizeFontEmbedding(values.fontEmbedding);
     if (values.htmlFontFormat !== null) values.htmlFontFormat = normalizeHtmlFontFormat(values.htmlFontFormat);
   } catch (error) { fail(error.message); }
-  const { font, layout, profile } = validateCreation("", {
+  if (typeof values.smartPunctuation !== "boolean") fail("smartPunctuation must be boolean.");
+  const { font, layout, profile, smartPunctuation } = validateCreation("", {
     font: values.font,
     profile: values.profile === null ? undefined : values.profile,
+    ...(values.smartPunctuation ? { smartPunctuation: true } : {}),
     bodySize: values.bodySize,
     codeSize: values.codeSize,
     lineHeight: values.lineHeight,
@@ -154,6 +157,7 @@ export function normalizeRenderSettings(input = {}) {
   const preview = Object.freeze({
     font,
     ...(profile === undefined ? {} : { profile }),
+    ...(smartPunctuation ? { smartPunctuation: true } : {}),
     bodySize: layout.bodySize,
     codeSize: layout.codeSize,
     lineHeight: layout.lineHeight,
@@ -285,6 +289,7 @@ const FIELDS = [
       ["serif", "Serif"],
     ],
   ],
+  ["smartPunctuation", "Smart punctuation (preview and exports)", "checkbox"],
   ["bodySize", "Canvas body size", "number", 8, 48],
   ["codeSize", "Canvas code size", "number", 6, 40],
   ["lineHeight", "Canvas line height", "number", 8, 72],
@@ -391,7 +396,7 @@ function mount(root) {
     const title = make("h2", "Typography and publishing", "render-settings-title");
     const help = make(
       "p",
-      "Apply changes to use the selected Markdown dialect and measured typography. The dialect and bundled font apply to the preview and all four exports. Publication appearance applies to HTML, PDF, EPUB, SVG and PDF verification; Canvas keeps its preview palette. Canvas sizes affect only the flowing preview; PDF sizes use points and its separate page layout. Settings do not modify or save Markdown, and do not enable raw HTML or network images.",
+      "Apply changes to use the selected Markdown dialect and measured typography. The dialect, bundled font and smart punctuation apply to the preview, all four exports and PDF verification. Smart punctuation renders typographic quotes, dashes and ellipses while retaining the original Markdown. Publication appearance applies to HTML, PDF, EPUB, SVG and PDF verification; Canvas keeps its preview palette. Canvas sizes affect only the flowing preview; PDF sizes use points and its separate page layout. Settings do not modify or save Markdown, and do not enable raw HTML or network images.",
       "render-settings-help",
     );
     panel.append(title, help);
@@ -455,7 +460,7 @@ function mount(root) {
           field.min = String(first);
           field.max = String(max);
           field.step = integer ? "1" : "any";
-        } else {
+        } else if (type !== "checkbox") {
           field.maxLength = first;
           field.spellcheck = false;
         }
@@ -548,6 +553,10 @@ export function createRenderSettingsControls({
   };
   const write = (value) => {
     for (const [key, field] of Object.entries(ui.fields)) {
+      if (field.type === "checkbox") {
+        field.checked = value.values[key] === true;
+        continue;
+      }
       field.value = value.values[key] === null ? "" : String(value.values[key]);
       writtenViews.set(key, field.value);
     }
@@ -556,7 +565,9 @@ export function createRenderSettingsControls({
     const values = {};
     for (const [key, , type, , , integer] of FIELDS) {
       const text = ui.fields[key].value;
-      if (type === "number") {
+      if (type === "checkbox") {
+        values[key] = ui.fields[key].checked === true;
+      } else if (type === "number") {
         if (text === "" && DEFAULTS[key] === null) values[key] = null;
         else {
           if (!text.trim()) fail(`${key} is required.`);
@@ -693,7 +704,7 @@ export function createRenderSettingsControls({
       // Plain Markdown carries no settings. Keep typography preferences, but
       // do not apply another document's grammar, author, title or language.
       composing = false;
-      commit(normalizeRenderSettings({ ...applied.preview, profile: null }));
+      commit(normalizeRenderSettings({ ...applied.preview, profile: null, smartPunctuation: false }));
     }),
   );
   write(applied);

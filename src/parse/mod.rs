@@ -351,6 +351,14 @@ struct LazyLinePadding {
 }
 
 impl LazyLinePadding {
+    /// Delimiters must belong to the same containers as their header.
+    /// Share this lookahead with reference collection so a following line
+    /// cannot gain definition authority from an unmarked delimiter.
+    fn table_candidate(&self, header: &str, delimiter: &str) -> bool {
+        (header.contains('|') || delimiter.contains('|'))
+            && !self.contains(delimiter.as_ptr() as usize)
+    }
+
     fn contains(&self, address: usize) -> bool {
         self.ranges
             .range(..=address)
@@ -1370,7 +1378,7 @@ fn collect_link_reference_metadata_at_depth(
         let possible_table = !in_paragraph
             && lines
                 .get(i + 1)
-                .is_some_and(|delimiter| line.contains('|') || delimiter.contains('|'));
+                .is_some_and(|delimiter| padding.table_candidate(line, delimiter));
         let continued_table = (follows_definition && possible_table)
             .then(|| table_extent_with(profile, &lines[i..], |line| *line))
             .flatten();
@@ -1482,7 +1490,7 @@ fn collect_link_reference_metadata_at_depth(
                 profile,
                 &lines[i..],
                 tracker.as_deref_mut(),
-                Some(padding),
+                padding,
                 None,
             );
             kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
@@ -1585,7 +1593,7 @@ fn collect_link_reference_metadata_at_depth(
                 &lines[i..],
                 marker,
                 tracker.as_deref_mut(),
-                Some(padding),
+                padding,
                 None,
             );
             let used = split.used.max(1);
@@ -2353,7 +2361,7 @@ fn parse_blocks_with_refs_profiled(
                 profiler.profile,
                 &lines[i..],
                 profiler.destinations.as_mut(),
-                Some(&mut profiler.lazy_line_padding),
+                &mut profiler.lazy_line_padding,
                 Some(&mut profiler.literal_tabs),
             );
             i += used;
@@ -2423,7 +2431,10 @@ fn parse_blocks_with_refs_profiled(
         }
         if allow_paragraph_extensions
             && i + 1 < lines.len()
-            && is_table_header_source(line, lines[i + 1])
+            && profiler
+                .lazy_line_padding
+                .table_candidate(line, lines[i + 1])
+            && is_table_row_source(line)
             && let Some(align) = validated_table_delimiter_alignments(lines[i + 1])
         {
             let started = profiler.checkpoint();
@@ -3571,7 +3582,7 @@ fn split_blockquote_lines_tracked<'a>(
     profile: Profile,
     lines: &[&'a str],
     mut tracker: Option<&mut destinations::DestinationTracker>,
-    mut padding: Option<&mut LazyLinePadding>,
+    padding: &mut LazyLinePadding,
     mut tabs: Option<&mut LiteralTabs>,
 ) -> (Vec<std::borrow::Cow<'a, str>>, usize) {
     let mut inner = Vec::new();
@@ -3588,9 +3599,7 @@ fn split_blockquote_lines_tracked<'a>(
             stripped
         } else if tail.can_continue_lazily(line) {
             let lazy = tail.lazy_line(line);
-            if let Some(padding) = &mut padding {
-                padding.record(lazy.as_ref());
-            }
+            padding.record(lazy.as_ref());
             if let std::borrow::Cow::Owned(copied) = &lazy
                 && let Some(tracker) = &mut tracker
             {
@@ -3611,7 +3620,7 @@ fn split_blockquote_lines_tracked<'a>(
                 tabs.copied_suffix(stripped.as_ref(), line);
             }
         }
-        tail.observe(stripped.as_ref());
+        tail.observe(stripped.as_ref(), padding);
         inner.push(stripped);
         used += 1;
     }
@@ -4390,6 +4399,7 @@ impl ContainerTail {
         let indent = leading_spaces(line);
         if indent < 4 {
             let promoted_marker = setext_underline(trimmed).is_some()
+                || validated_table_delimiter_cell_count(trimmed).is_some()
                 || (list_marker(trimmed).is_some() && list_marker(line).is_none());
             if !promoted_marker {
                 return std::borrow::Cow::Borrowed(trimmed);
@@ -4426,7 +4436,16 @@ impl ContainerTail {
             .any(|container| matches!(container, TailContainer::Quote))
     }
 
-    fn observe(&mut self, line: &str) {
+    fn observe(&mut self, line: &str, padding: &LazyLinePadding) {
+        // An outer quote may have added padding that lets this line reach a
+        // nested item's content column. It is still a paragraph continuation,
+        // never the second line of a table.
+        if let TailLeaf::Paragraph { table_columns, .. } = &mut self.leaf
+            && table_columns.is_some()
+            && padding.contains(line.as_ptr() as usize)
+        {
+            *table_columns = None;
+        }
         self.observe_at(line, 0);
     }
 
@@ -4460,6 +4479,11 @@ impl ContainerTail {
                 }
             };
             if !sibling && self.can_continue_lazily(line) {
+                // The first paragraph line can no longer become a header on
+                // a later explicitly marked line.
+                if let TailLeaf::Paragraph { table_columns, .. } = &mut self.leaf {
+                    *table_columns = None;
+                }
                 return;
             }
             self.containers.truncate(depth);
@@ -4617,7 +4641,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
     lines: &[&'a str],
     first: Marker<'a>,
     mut tracker: Option<&mut destinations::DestinationTracker>,
-    mut padding: Option<&mut LazyLinePadding>,
+    padding: &mut LazyLinePadding,
     mut tabs: Option<&mut LiteralTabs>,
 ) -> ListSplit<'a> {
     let ordered = first.ordered;
@@ -4638,7 +4662,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
         let item_origin = lines[i];
         let mut item_lines: Vec<std::borrow::Cow<'a, str>> = vec![m.rest.clone()];
         let mut tail = ContainerTail::new(profile);
-        tail.observe(split_task_marker(m.rest.as_ref()).1);
+        tail.observe(split_task_marker(m.rest.as_ref()).1, padding);
         i += 1;
 
         while i < lines.len() {
@@ -4648,7 +4672,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
                 } else {
                     ""
                 };
-                tail.observe(stripped);
+                tail.observe(stripped, padding);
                 item_lines.push(std::borrow::Cow::Borrowed(stripped));
                 i += 1;
                 continue;
@@ -4702,7 +4726,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
                 // blank lines and their literal spaces/tabs. Replacing them
                 // with empty strings loses source provenance before the code
                 // parser can remove its four structural columns.
-                tail.observe("");
+                tail.observe("", padding);
                 item_lines.extend(
                     lines[i..j]
                         .iter()
@@ -4732,7 +4756,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
                 // ordered marker cannot interrupt prose, even inside an item;
                 // a subsequent item in an existing nested list also must not
                 // acquire a blank merely because the prior item spans lines.
-                tail.observe(stripped);
+                tail.observe(stripped, padding);
                 item_lines.push(std::borrow::Cow::Borrowed(stripped));
             } else if item_lines
                 .last()
@@ -4751,9 +4775,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
                     break;
                 }
                 let lazy = tail.lazy_line(lines[i]);
-                if let Some(padding) = &mut padding {
-                    padding.record(lazy.as_ref());
-                }
+                padding.record(lazy.as_ref());
                 if let std::borrow::Cow::Owned(copied) = &lazy
                     && let Some(tracker) = &mut tracker
                 {
@@ -4764,7 +4786,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
                 {
                     tabs.copied_suffix(copied, lines[i]);
                 }
-                tail.observe(lazy.as_ref());
+                tail.observe(lazy.as_ref(), padding);
                 item_lines.push(lazy);
             }
             i += 1;
@@ -4802,7 +4824,7 @@ fn parse_list_profiled_with_first_marker(
         lines,
         first,
         profiler.destinations.as_mut(),
-        Some(&mut profiler.lazy_line_padding),
+        &mut profiler.lazy_line_padding,
         Some(&mut profiler.literal_tabs),
     );
     let parsed = parse_list_split(split, refs, profiler);

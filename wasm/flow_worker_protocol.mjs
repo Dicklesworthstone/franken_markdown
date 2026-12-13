@@ -141,7 +141,8 @@ export function normalizeFlowRequest(method, args) {
     case "create": {
       const value = validateCreation(args[0], args[1]);
       return [value.source, { font: value.font, ...value.layout,
-        ...(value.profile === undefined ? {} : { profile: value.profile }) }];
+        ...(value.profile === undefined ? {} : { profile: value.profile }),
+        ...(value.smartPunctuation ? { smartPunctuation: true } : {}) }];
     }
     case "getSource":
       return [];

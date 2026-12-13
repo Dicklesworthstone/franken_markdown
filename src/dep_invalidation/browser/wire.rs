@@ -103,6 +103,9 @@ fn header(w: &mut Json, state: &BrowserFlowSession) -> fmt::Result {
         w.write_str(",\"profile\":")?;
         w.string(profile.as_str())?;
     }
+    if state.smart_punctuation() {
+        w.write_str(",\"smartPunctuation\":true")?;
+    }
     Ok(())
 }
 fn pagination(w: &mut Json, range: &Range<usize>, count: usize) -> fmt::Result {

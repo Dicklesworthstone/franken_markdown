@@ -1,5 +1,5 @@
 import { decodeFlowPdfVerification, encodeFlowPdfVerification, validateFlowExportBatchResult, validateFlowExportResult } from "./flow_export.mjs";
-import { sourceText, validateFlowPage, validateFlowProfile, validateViewportPage } from "./flow_session.mjs";
+import { sourceText, validateFlowPage, validateFlowSessionPolicy, validateFlowSourcePolicy, validateViewportPage } from "./flow_session.mjs";
 import {
   acknowledgedState,
   fields,
@@ -64,6 +64,7 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
     if (runtime.signal?.aborted)
       throw new FlowWorkerError("ABORTED", "worker creation was aborted");
     const initial = normalizeFlowRequest("create", [source, options]);
+    const smartPunctuation = initial[1].smartPunctuation === true;
     if (requestWeight(initial) > limits.maxPendingBytes)
       throw new FlowWorkerError("WORKER_QUEUE_FULL", "source exceeds worker ingress budget");
     if (typeof factory !== "function")
@@ -102,7 +103,7 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
       }
       if (method === "create") {
         const profile = initial[1].profile;
-        validateFlowProfile(result, profile, "WORKER_PROTOCOL_ERROR");
+        validateFlowSourcePolicy(result, profile, smartPunctuation, "WORKER_PROTOCOL_ERROR");
         // Legacy workers returned null. Capabilities travel in the creation
         // VALUE, not state, so older clients retain their strict state schema.
         if (result !== null && (!result || typeof result.supportsViewport !== "boolean")) {
@@ -254,14 +255,14 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
       }
       if (["snapshot", "viewport", "readingOrder", "pendingAssets", "hitTest", "selectText",
         "verifyPdf"].includes(method))
-        validateFlowProfile(result, initial[1].profile, "WORKER_PROTOCOL_ERROR");
+        validateFlowSourcePolicy(result, initial[1].profile, smartPunctuation, "WORKER_PROTOCOL_ERROR");
       if (method === "exportDocument" || method === "exportDocuments") {
         const outputs = method === "exportDocument" ? [result] : result;
         if (!Array.isArray(outputs) || outputs.length < 1 || outputs.length > 4)
           throw new FlowWorkerError("WORKER_PROTOCOL_ERROR", "invalid export acknowledgment");
         for (const output of outputs) {
-          validateFlowProfile(output, initial[1].profile, "WORKER_PROTOCOL_ERROR");
-          validateFlowExportResult(output, next.token);
+          validateFlowSourcePolicy(output, initial[1].profile, smartPunctuation, "WORKER_PROTOCOL_ERROR");
+          validateFlowExportResult(output, next.token, undefined, undefined, smartPunctuation);
           if (output.font !== initial[1].font)
             throw new FlowWorkerError("WORKER_PROTOCOL_ERROR", "export did not acknowledge the session font");
         }
@@ -329,7 +330,7 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
           ? [normalized[0], snapshotDeltas.baseId] : normalized;
         const validate = method === "verifyPdf" ? (value, result) => {
           const next = acknowledgedState(value), expected = normalized[1];
-          const decoded = decodeFlowPdfVerification(result, expected, normalized[0].maxOutputBytes, initial[1].profile, normalized[0].appearance);
+          const decoded = decodeFlowPdfVerification(result, expected, normalized[0].maxOutputBytes, initial[1].profile, normalized[0].appearance, smartPunctuation);
           if (next.token.revision !== expected.revision || next.token.layoutRevision !== expected.layoutRevision
               || decoded.font !== initial[1].font
               || Object.keys(next.layout).some(key => next.layout[key] !== state.layout[key]))
@@ -413,10 +414,10 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
         return pending.then((result) => {
           try {
             if (method === "exportDocument") {
-              validateFlowExportResult(result, normalized[2], normalized[1].maxOutputBytes, normalized[1]);
+              validateFlowExportResult(result, normalized[2], normalized[1].maxOutputBytes, normalized[1], smartPunctuation);
               if (result.format !== normalized[0]) throw new Error("unexpected export format");
             } else {
-              validateFlowExportBatchResult(result, normalized[0], normalized[1]);
+              validateFlowExportBatchResult(result, normalized[0], normalized[1], smartPunctuation);
             }
             return result;
           } catch {
@@ -438,6 +439,10 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
       get profile() {
         alive();
         return initial[1].profile;
+      },
+      get smartPunctuation() {
+        alive();
+        return smartPunctuation;
       },
       get supportsViewport() {
         alive();
@@ -607,7 +612,7 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
  * before acknowledging state or admitting another operation. */
 export function installFlowWorker(endpoint, createSession) {
   let session = null;
-  let profile;
+  let profile, smartPunctuation = false;
   const snapshotDeltas = new SnapshotDeltaEncoder();
   const stop = serveOwnedWorker(endpoint, async (method, args) => {
     try {
@@ -629,10 +634,14 @@ export function installFlowWorker(endpoint, createSession) {
           throw new FlowWorkerError("SESSION_EXISTS", "worker already owns a flow session");
         session = await createSession(...normalized);
         profile = normalized[1].profile;
+        smartPunctuation = normalized[1].smartPunctuation === true;
+        if (smartPunctuation && session.smartPunctuation !== true)
+          throw new FlowWorkerError("UNSUPPORTED_WASM_PACKAGE",
+            "This native session does not acknowledge smart punctuation; rebuild matching packages.");
         if (profile !== undefined && session.profile === undefined)
           throw new FlowWorkerError("UNSUPPORTED_WASM_PACKAGE",
             "This native session does not acknowledge Flow authoring profiles; rebuild matching packages.");
-        validateFlowProfile(session, profile);
+        validateFlowSessionPolicy(session, profile, smartPunctuation);
         const highlighting = session.supportsCodeHighlighting === true &&
           typeof session.setCodeHighlighting === "function";
         if (highlighting && typeof session.codeHighlighting !== "boolean")
@@ -648,11 +657,12 @@ export function installFlowWorker(endpoint, createSession) {
           supportsSnapshotDeltas: true,
           supportsViewportDeltas: session.supportsViewport === true,
           ...(profile === undefined ? {} : { profile }),
+          ...(smartPunctuation ? { smartPunctuation: true } : {}),
         };
       } else {
         if (!session)
           throw new FlowWorkerError("SESSION_NOT_READY", "create the flow session first");
-        validateFlowProfile(session, profile);
+        validateFlowSessionPolicy(session, profile, smartPunctuation);
         if (method === "provideAssets" && session.supportsAssetBatches !== true) {
           throw new FlowWorkerError(
             "UNSUPPORTED_WASM_PACKAGE",
@@ -714,11 +724,11 @@ export function installFlowWorker(endpoint, createSession) {
       if (method === "verifyPdf") {
         if (state.token.revision !== normalized[1].revision || state.token.layoutRevision !== normalized[1].layoutRevision)
           throw new FlowWorkerError("INVALID_WASM_RESPONSE", "verification result mismatched the current session");
-        value = encodeFlowPdfVerification(value, normalized[1], normalized[0].maxOutputBytes, profile, normalized[0].appearance);
+        value = encodeFlowPdfVerification(value, normalized[1], normalized[0].maxOutputBytes, profile, normalized[0].appearance, smartPunctuation);
         transfer = [value.json.buffer];
       } else if (method === "exportDocument") {
-        validateFlowProfile(value, profile);
-        validateFlowExportResult(value, state.token, normalized[1].maxOutputBytes, normalized[1]);
+        validateFlowSourcePolicy(value, profile, smartPunctuation);
+        validateFlowExportResult(value, state.token, normalized[1].maxOutputBytes, normalized[1], smartPunctuation);
         if (
           value.format !== normalized[0] ||
           value.revision !== normalized[2].revision ||
@@ -732,8 +742,8 @@ export function installFlowWorker(endpoint, createSession) {
         value = { ...value, bytes: new Uint8Array(value.bytes) };
         transfer = [value.bytes.buffer];
       } else if (method === "exportDocuments") {
-        validateFlowExportBatchResult(value, normalized[0], normalized[1]);
-        for (const output of value) validateFlowProfile(output, profile);
+        validateFlowExportBatchResult(value, normalized[0], normalized[1], smartPunctuation);
+        for (const output of value) validateFlowSourcePolicy(output, profile, smartPunctuation);
         value = value.map((output) => ({ ...output, bytes: new Uint8Array(output.bytes) }));
         transfer = value.map((output) => output.bytes.buffer);
       } else if (value instanceof Uint8Array) {

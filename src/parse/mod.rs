@@ -928,6 +928,38 @@ pub fn parse_document_spanned_with_profile(
     ))
 }
 
+/// Apply source-aware typography while retaining the original source envelopes
+/// and parser diagnostics. The transform changes only AST text/destinations;
+/// its longer UTF-8 punctuation must never become source coordinates.
+#[must_use]
+pub fn parse_document_spanned_with_smart_punctuation(
+    src: &str,
+    profile: Option<crate::Profile>,
+) -> SpannedDocument {
+    let source = normalized::NormalizedSource::new(src);
+    let mut profiler = ParseProfiler::disabled().with_profile(profile);
+    profiler.protect_punctuation = src.contains(['\\', '&']);
+    let mut parsed =
+        source.restore_spanned(parse_document_spanned_inner(source.as_str(), &mut profiler));
+    let (blocks, spans): (Vec<_>, Vec<_>) = parsed
+        .blocks
+        .into_iter()
+        .map(|block| (block.node, block.span))
+        .unzip();
+    let mut document = Document { blocks };
+    crate::smart_punctuation::finish_source_punctuation(
+        &mut document,
+        profiler.protect_punctuation,
+    );
+    parsed.blocks = document
+        .blocks
+        .into_iter()
+        .zip(spans)
+        .map(|(node, span)| Spanned { node, span })
+        .collect();
+    parsed
+}
+
 /// Book construction captures destination ownership during the SAME parse as
 /// its AST and diagnostics. The transient allocation keys are consumed before
 /// canonicalization, cloning, or any other AST mutation.

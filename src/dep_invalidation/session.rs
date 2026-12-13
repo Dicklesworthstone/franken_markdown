@@ -141,9 +141,26 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
-        let engine = completed(source, batch_size, 1, limits, profile)?;
+        Self::new_with_source_options(source, batch_size, limits, options, profile, false, shape)
+    }
+
+    /// Create a session with immutable grammar and source-aware typography.
+    /// Edits and asset reloads reparse the original bytes under these choices.
+    pub fn new_with_source_options<F>(
+        source: &str,
+        batch_size: usize,
+        limits: FlowDisplayLimits,
+        options: FlowLayoutOptions,
+        profile: Option<crate::Profile>,
+        smart_punctuation: bool,
+        shape: F,
+    ) -> Result<Self, FlowSessionError>
+    where
+        F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    {
+        let engine = completed(source, batch_size, 1, limits, profile, smart_punctuation)?;
         let display = engine.to_styled_display_list(options, shape)?;
-        let graph = DependencyGraph::scan_with_profile(source, profile);
+        let graph = DependencyGraph::scan_with_source_options(source, profile, smart_punctuation);
         Ok(Self {
             engine,
             graph,
@@ -161,6 +178,10 @@ impl FlowSession {
     #[must_use]
     pub const fn profile(&self) -> Option<crate::Profile> {
         self.engine.profile()
+    }
+    #[must_use]
+    pub const fn smart_punctuation(&self) -> bool {
+        self.engine.smart_punctuation()
     }
     #[must_use]
     pub fn revision(&self) -> u64 {
@@ -251,8 +272,13 @@ impl FlowSession {
             revision,
             self.engine.limits(),
             self.profile(),
+            self.smart_punctuation(),
         )?;
-        let graph = DependencyGraph::scan_with_profile(source, self.profile());
+        let graph = DependencyGraph::scan_with_source_options(
+            source,
+            self.profile(),
+            self.smart_punctuation(),
+        );
         let changes = self.graph.compare(&graph);
         let reused_assets = if reuse == FlowAssetReuse::HostVerifiedUnchanged {
             reuse_assets(&self.engine, &mut candidate, &changes)?
@@ -329,6 +355,7 @@ impl FlowSession {
             revision,
             self.engine.limits(),
             self.profile(),
+            self.smart_punctuation(),
         )?;
         let display = self.render_candidate(&candidate, self.options, shape)?;
         self.engine = candidate;
@@ -371,9 +398,15 @@ fn completed(
     revision: u64,
     limits: FlowDisplayLimits,
     profile: Option<crate::Profile>,
+    smart_punctuation: bool,
 ) -> Result<ResumableFlowDisplay, FlowDisplayError> {
-    let mut engine = ResumableFlowDisplay::try_with_limits_and_profile(
-        source, batch, revision, limits, profile,
+    let mut engine = ResumableFlowDisplay::try_with_limits_and_source_options(
+        source,
+        batch,
+        revision,
+        limits,
+        profile,
+        smart_punctuation,
     )?;
     // Do not collect another copy of all emitted blocks as process_all does.
     while engine.step()?.is_some() {}

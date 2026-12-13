@@ -77,11 +77,42 @@ impl FmdFlowSession {
         .map_err(js_error)
     }
 
+    /// Additive constructor for immutable source grammar and typography.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = withSourceOptions)]
+    pub fn with_source_options(
+        source: &str,
+        font: &str,
+        width: f32,
+        body: f32,
+        code: f32,
+        leading: f32,
+        profile: Option<String>,
+        smart_punctuation: bool,
+    ) -> Result<FmdFlowSession, JsValue> {
+        let profile = crate::wasm_abi::parse_authoring_profile(profile.as_deref())
+            .map_err(JsValue::from_str)?;
+        BrowserFlowSession::new_with_source_options(
+            source,
+            font,
+            options(width, body, code, leading),
+            profile,
+            smart_punctuation,
+        )
+        .map(|inner| Self { inner })
+        .map_err(js_error)
+    }
+
     #[wasm_bindgen(getter)]
     pub fn profile(&self) -> Option<String> {
         self.inner
             .profile()
             .map(|profile| profile.as_str().to_owned())
+    }
+
+    #[wasm_bindgen(getter, js_name = smartPunctuation)]
+    pub fn smart_punctuation(&self) -> bool {
+        self.inner.smart_punctuation()
     }
 
     #[wasm_bindgen(getter)]

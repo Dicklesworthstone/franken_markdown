@@ -69,6 +69,45 @@ renderer acknowledgments fail with `UNSUPPORTED_WASM_PACKAGE`, including within
 multi-format publications. The authoring dialect does not expand the bundled
 text shaper's script coverage or grant access to images or files.
 
+## Source-aware smart punctuation
+
+Set `smartPunctuation: true` when creating a direct or worker session to preview
+typographic quotes, apostrophes, dashes and ellipses. The native parser preserves
+punctuation written with Markdown escapes or character references, as well as
+literal code, URLs and raw markup. The retained Markdown is unchanged: edits
+and `copySource` continue to use original source coordinates, while reading and
+text selection expose the rendered text.
+
+```js
+const editor = await createFlowSession(source, {
+  smartPunctuation: true, profile: "commonmark-gfm", viewportWidth: 720
+});
+try {
+  const preview = editor.snapshot();
+  const publication = await editor.exportDocument("pdf", {}, editor.token);
+  const verified = await editor.verifyPdf({}, editor.token);
+  console.assert(editor.smartPunctuation && preview.smartPunctuation);
+  console.assert(publication.smartPunctuation && verified.report.smartPunctuation);
+} finally {
+  editor.dispose();
+}
+```
+
+The policy is immutable within a session. Source edits, asset reloads and layout
+changes retain it; HTML, PDF, EPUB, SVG and verification inherit it automatically.
+Publication options cannot override the preview's source policy. The Flow editor
+offers a **Smart punctuation** checkbox; applying a change creates a replacement
+preview and retires previous downloads and proofs. Source-only and portable
+projects retain the applied choice.
+
+Omission and `false` retain the existing constructors and output. Explicit `true`
+requires the additive eight-argument `FmdFlowSession.withSourceOptions` binding
+and its boolean `smartPunctuation` getter. Native pages and publications include
+`smartPunctuation: true` only when enabled. Direct and worker adapters check those
+acknowledgments against the captured session before exposing a result, including
+delta snapshots and the complete PDF-verification report. See
+[source-aware typography](SMART_PUNCTUATION.md) for other supported surfaces.
+
 ## Coordinates and optimistic transactions
 
 `revision`, `layoutRevision`, request IDs and font IDs are **decimal strings**;

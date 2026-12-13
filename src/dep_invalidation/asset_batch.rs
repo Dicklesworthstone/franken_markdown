@@ -65,6 +65,7 @@ impl FlowSession {
             self.revision(),
             self.engine.limits(),
             self.profile(),
+            self.smart_punctuation(),
         )?;
         // Previously retained payloads are copied once for the entire batch,
         // never once per result. Nothing below mutates the published engine.

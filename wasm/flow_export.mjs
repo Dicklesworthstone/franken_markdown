@@ -4,14 +4,15 @@
 import { normalizePdfPage } from "./pdf_page.mjs";
 import { normalizePdfRunning } from "./pdf_running.mjs";
 import { FLOW_IMAGE_DESTINATION_LIMIT, flowImageDestinationBytes } from "./flow_raster.mjs";
-import { appearanceReceipt, authoringProfileReceipt, normalizeAppearance, isPdfPaginationError, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
+import { appearanceReceipt, authoringProfileReceipt, normalizeAppearance, isPdfPaginationError, normalizeBaselineGridPt, normalizeFontEmbedding, normalizeHtmlFontFormat, normalizeMicrotype, normalizePdfArchival, normalizePdfPaginationError, normalizePdfTypography, PDF_VERIFICATION_REPORT_LIMIT, pdfArchivalReceipt, smartPunctuationReceipt, validateBaselineGridFit, validatePdfVerificationReport } from "./render_typography.mjs";
 import {
   FLOW_ASSET_LIMIT,
   FLOW_SOURCE_LIMIT,
   FlowError,
   identity,
   sourceText,
-  validateFlowProfile,
+  validateFlowSessionPolicy,
+  validateFlowSourcePolicy,
 } from "./flow_session.mjs";
 
 export const FLOW_EXPORT_LIMIT = 64 * 1024 * 1024;
@@ -273,7 +274,7 @@ export function normalizeFlowPdfVerification(options = {}, expectedToken, captur
   return [normalized, expected];
 }
 
-function verificationMetadata(value, expected, profile, appearance) {
+function verificationMetadata(value, expected, profile, appearance, smartPunctuation) {
   if (!value || value.schemaVersion !== 1 || value.format !== "pdf-verification"
       || value.revision !== expected.revision || value.layoutRevision !== expected.layoutRevision
       || !["sans", "serif"].includes(value.font)
@@ -283,17 +284,19 @@ function verificationMetadata(value, expected, profile, appearance) {
       || !Number.isSafeInteger(value.assetBytes) || value.assetBytes < 0 || value.assetBytes > IMAGE_BYTES)
     fail("INVALID_WASM_RESPONSE", "inconsistent PDF verification response");
   identity(value.revision); identity(value.layoutRevision);
-  validateFlowProfile(value, profile);
+  validateFlowSourcePolicy(value, profile, smartPunctuation);
   const palette = appearanceReceipt(value, appearance);
-  return { ...palette, schemaVersion: 1, format: "pdf-verification", ...expected, font: value.font,
+  return { ...palette, ...(smartPunctuation ? { smartPunctuation: true } : {}),
+    schemaVersion: 1, format: "pdf-verification", ...expected, font: value.font,
     ...(profile === undefined ? {} : { profile }), sourceLengthBytes: value.sourceLengthBytes,
     assetCount: value.assetCount, assetBytes: value.assetBytes };
 }
 
-function verificationReport(report, profile, appearance) {
+function verificationReport(report, profile, appearance, smartPunctuation) {
   try {
     validatePdfVerificationReport(report);
     authoringProfileReceipt(report, profile);
+    smartPunctuationReceipt(report, smartPunctuation);
     appearanceReceipt(report, appearance);
   } catch (error) { throw new FlowError(error.code ?? "INVALID_WASM_RESPONSE", error.message, { cause: error }); }
   return report;
@@ -354,8 +357,8 @@ function verificationJson(report, maximum) {
 
 // Reports travel as one bounded UTF-8 buffer, never an unbounded worker object
 // graph. Retain additive native fields and its canonical digest unchanged.
-export function encodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile, appearance) {
-  const metadata = verificationMetadata(value, expected, profile, appearance);
+export function encodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile, appearance, smartPunctuation = false) {
+  const metadata = verificationMetadata(value, expected, profile, appearance, smartPunctuation);
   const field = Object.getOwnPropertyDescriptor(value, "report");
   if (!field || !Object.hasOwn(field, "value"))
     fail("INVALID_WASM_RESPONSE", "PDF verification report must be a data property");
@@ -363,12 +366,12 @@ export function encodeFlowPdfVerification(value, expected, max = PDF_VERIFICATIO
   // Admit plain JSON and escaped UTF-8 before semantic validation can iterate
   // arrays, or serialization can invoke accessors/toJSON or allocate output.
   const json = verificationJson(report, limit);
-  verificationReport(report, profile, appearance);
+  verificationReport(report, profile, appearance, smartPunctuation);
   return { ...metadata, json: new TextEncoder().encode(json) };
 }
 
-export function decodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile, appearance) {
-  const metadata = verificationMetadata(value, expected, profile, appearance);
+export function decodeFlowPdfVerification(value, expected, max = PDF_VERIFICATION_REPORT_LIMIT, profile, appearance, smartPunctuation = false) {
+  const metadata = verificationMetadata(value, expected, profile, appearance, smartPunctuation);
   const bytes = byteView(value.json, Math.min(max, PDF_VERIFICATION_REPORT_LIMIT));
   let size;
   try { size = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get.call(bytes.buffer); }
@@ -378,7 +381,7 @@ export function decodeFlowPdfVerification(value, expected, max = PDF_VERIFICATIO
   let report;
   try { report = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
   catch { fail("INVALID_WASM_RESPONSE", "invalid PDF verification JSON"); }
-  return Object.freeze({ ...metadata, report: Object.freeze(verificationReport(report, profile, appearance)) });
+  return Object.freeze({ ...metadata, report: Object.freeze(verificationReport(report, profile, appearance, smartPunctuation)) });
 }
 
 // A batch is one immutable publication request over one source/layout token.
@@ -477,7 +480,7 @@ function collectImages(session, expected, readInventory) {
       ? readInventory(expected, offset, 256)
       : session.snapshot({ offset, limit: 256, glyphs: false, token: expected });
     fence(session, expected);
-    validateFlowProfile(page, session.profile);
+    validateFlowSourcePolicy(page, session.profile, session.smartPunctuation === true);
     if (
       !page ||
       page.schemaVersion !== 1 ||
@@ -602,7 +605,7 @@ function checkDiagnostics(value, sourceLength) {
 }
 
 // Also checked on worker acknowledgment, BEFORE publishing any new local state.
-export function validateFlowExportResult(value, expected, maxOutputBytes = FLOW_EXPORT_LIMIT, expectedPolicy) {
+export function validateFlowExportResult(value, expected, maxOutputBytes = FLOW_EXPORT_LIMIT, expectedPolicy, smartPunctuation = false) {
   if (
     !value ||
     value.schemaVersion !== 1 ||
@@ -628,6 +631,7 @@ export function validateFlowExportResult(value, expected, maxOutputBytes = FLOW_
   identity(value.revision);
   identity(value.layoutRevision);
   try {
+    smartPunctuationReceipt(value, smartPunctuation);
     pdfArchivalReceipt(value, expectedPolicy);
     const appearance = expectedPolicy === undefined
       ? Object.getOwnPropertyDescriptor(value, "appearance")?.value : expectedPolicy.appearance;
@@ -640,7 +644,7 @@ export function validateFlowExportResult(value, expected, maxOutputBytes = FLOW_
   return value;
 }
 
-export function validateFlowExportBatchResult(value, requests, expected) {
+export function validateFlowExportBatchResult(value, requests, expected, smartPunctuation = false) {
   if (!Array.isArray(value) || !Array.isArray(requests) || value.length !== requests.length
       || value.length < 1 || value.length > 4)
     fail("INVALID_WASM_RESPONSE", "inconsistent export batch response");
@@ -649,7 +653,7 @@ export function validateFlowExportBatchResult(value, requests, expected) {
     const request = requests[i], output = value[i];
     if (!request || output?.format !== request.format)
       fail("INVALID_WASM_RESPONSE", "export batch format order mismatched the request");
-    validateFlowExportResult(output, expected, request.options.maxOutputBytes, request.options);
+    validateFlowExportResult(output, expected, request.options.maxOutputBytes, request.options, smartPunctuation);
     total += output.bytes.byteLength;
     if (total > FLOW_EXPORT_BATCH_LIMIT)
       fail("BUDGET_EXCEEDED", "combined export output budget exceeded");
@@ -670,8 +674,8 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
   ) {
     fail("INVALID_OPTIONS", "fixed HTML/PDF renderers and a bundled font preset are required");
   }
-  const profile = session.profile;
-  validateFlowProfile(session, profile);
+  const profile = session.profile, smartPunctuation = session.smartPunctuation === true;
+  validateFlowSessionPolicy(session, profile, smartPunctuation);
   let busy = false;
   const api = Object.create(
     Object.getPrototypeOf(session),
@@ -699,7 +703,7 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
   };
   const run = async (requests, expected) => {
     fence(session, expected);
-    validateFlowProfile(session, profile);
+    validateFlowSessionPolicy(session, profile, smartPunctuation);
     if (busy) fail("EXPORT_BUSY", "one physical document export is already in progress");
     const jobs = requests.map(({ format, options }) => {
       const render = renderers[format];
@@ -726,11 +730,12 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           ...settings,
           font,
           ...(profile === undefined ? {} : { profile }),
+          ...(smartPunctuation ? { smartPunctuation: true } : {}),
           ...(format === "svg" ? {} : { allowRawHtml: false }),
           pdfImages: assets.pdfImages,
         });
         fence(session, expected);
-        validateFlowProfile(session, profile);
+        validateFlowSessionPolicy(session, profile, smartPunctuation);
         if (!output || output.format !== format || output.mimeType !== MIME[format])
           fail("INVALID_WASM_RESPONSE", "document renderer returned the wrong format");
         const bytes = byteView(output.bytes, maxOutputBytes);
@@ -741,9 +746,10 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           fail("BUDGET_EXCEEDED", "combined export output budget exceeded");
         remainingOutputBytes -= bytes.length;
         checkDiagnostics(output.diagnostics, sourceLengthBytes);
-        let archival, authoring, palette;
+        let archival, authoring, palette, punctuation;
         try {
           authoring = authoringProfileReceipt(output, profile);
+          punctuation = smartPunctuationReceipt(output, smartPunctuation);
           archival = pdfArchivalReceipt(output, settings);
           palette = appearanceReceipt(output, settings.appearance);
         }
@@ -755,6 +761,7 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           mimeType: MIME[format],
           font,
           ...authoring,
+          ...punctuation,
           ...palette,
           sourceLengthBytes,
           assetCount: assets.pdfImages.length,
@@ -775,7 +782,7 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           ),
         }));
       }
-      validateFlowExportBatchResult(results, requests, expected);
+      validateFlowExportBatchResult(results, requests, expected, smartPunctuation);
       return Object.freeze(results);
     } catch (error) {
       throw convertError(error);
@@ -793,7 +800,7 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
       async value(options, expectedToken) {
         const [normalized, expected] = normalizeFlowPdfVerification(options, expectedToken);
         fence(session, expected);
-        validateFlowProfile(session, profile);
+        validateFlowSessionPolicy(session, profile, smartPunctuation);
         if (busy) fail("EXPORT_BUSY", "one physical document export or verification is already in progress");
         if (typeof renderers.verifyPdf !== "function")
           fail("UNSUPPORTED_WASM_PACKAGE", "this session does not expose configured PDF verification");
@@ -804,18 +811,20 @@ export function withFlowExports(session, renderers, font = "sans", readInventory
           const { maxOutputBytes, ...settings } = normalized;
           fence(session, expected);
           const report = await renderers.verifyPdf(source, { ...settings, font,
-            ...(profile === undefined ? {} : { profile }), allowRawHtml: false, pdfImages: assets.pdfImages });
+            ...(profile === undefined ? {} : { profile }),
+            ...(smartPunctuation ? { smartPunctuation: true } : {}), allowRawHtml: false, pdfImages: assets.pdfImages });
           fence(session, expected);
-          validateFlowProfile(session, profile);
+          validateFlowSessionPolicy(session, profile, smartPunctuation);
           const result = { schemaVersion: 1, format: "pdf-verification", ...expected, font,
-            ...(profile === undefined ? {} : { profile }), ...appearanceReceipt(report, normalized.appearance), sourceLengthBytes,
+            ...(profile === undefined ? {} : { profile }), ...smartPunctuationReceipt(report, smartPunctuation),
+            ...appearanceReceipt(report, normalized.appearance), sourceLengthBytes,
             assetCount: assets.pdfImages.length, assetBytes: assets.assetBytes, report };
           // Own the complete report even when an embedding supplies a backend
           // that reuses result storage on its next render or verification call.
-          const wire = encodeFlowPdfVerification(result, expected, maxOutputBytes, profile, normalized.appearance);
+          const wire = encodeFlowPdfVerification(result, expected, maxOutputBytes, profile, normalized.appearance, smartPunctuation);
           fence(session, expected);
-          validateFlowProfile(session, profile);
-          return decodeFlowPdfVerification(wire, expected, maxOutputBytes, profile, normalized.appearance);
+          validateFlowSessionPolicy(session, profile, smartPunctuation);
+          return decodeFlowPdfVerification(wire, expected, maxOutputBytes, profile, normalized.appearance, smartPunctuation);
         } catch (error) { throw convertError(error); }
         finally { busy = false; }
       },

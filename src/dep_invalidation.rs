@@ -99,6 +99,7 @@ pub struct DependencyGraph {
     document: SpannedDocument,
     context: Vec<RenderContext>,
     profile: Option<crate::Profile>,
+    smart_punctuation: bool,
 }
 
 impl DependencyGraph {
@@ -114,11 +115,25 @@ impl DependencyGraph {
     /// identity participates in reuse even when plain-text ASTs compare equal.
     #[must_use]
     pub fn scan_with_profile(source: &str, profile: Option<crate::Profile>) -> Self {
-        let mut graph = Self::from_document(
-            source,
-            crate::parse_markdown_spanned_with_profile(source, profile),
-        );
+        Self::scan_with_source_options(source, profile, false)
+    }
+
+    /// Capture the source-aware typography policy alongside the grammar.
+    /// Different policies refuse reuse even when a particular AST is unchanged.
+    #[must_use]
+    pub fn scan_with_source_options(
+        source: &str,
+        profile: Option<crate::Profile>,
+        smart_punctuation: bool,
+    ) -> Self {
+        let document = if smart_punctuation {
+            crate::parse::parse_document_spanned_with_smart_punctuation(source, profile)
+        } else {
+            crate::parse_markdown_spanned_with_profile(source, profile)
+        };
+        let mut graph = Self::from_document(source, document);
         graph.profile = profile;
+        graph.smart_punctuation = smart_punctuation;
         graph
     }
 
@@ -230,6 +245,7 @@ impl DependencyGraph {
             document,
             context,
             profile: None,
+            smart_punctuation: false,
         }
     }
 
@@ -269,7 +285,9 @@ impl DependencyGraph {
     pub fn compare(&self, next: &Self) -> DocumentChangeSet {
         let old = self.document.blocks();
         let new = next.document.blocks();
-        let global_context_changed = self.profile != next.profile || self.context != next.context;
+        let global_context_changed = self.profile != next.profile
+            || self.smart_punctuation != next.smart_punctuation
+            || self.context != next.context;
         let pairs = if global_context_changed {
             Vec::new()
         } else {

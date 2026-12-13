@@ -39,7 +39,14 @@ export async function createFlowSession(markdown, options = {}) {
       p.codeSize,
       p.lineHeight,
     ];
-    if (prepared.profile === undefined) {
+    if (prepared.smartPunctuation) {
+      if (typeof bindings.FmdFlowSession.withSourceOptions !== "function"
+          || bindings.FmdFlowSession.withSourceOptions.length < 8) {
+        throw new FlowError("UNSUPPORTED_WASM_PACKAGE",
+          "Smart punctuation requires FmdFlowSession.withSourceOptions from matching source.");
+      }
+      raw = bindings.FmdFlowSession.withSourceOptions(...args, prepared.profile, true);
+    } else if (prepared.profile === undefined) {
       raw = new bindings.FmdFlowSession(...args);
     } else {
       if (typeof bindings.FmdFlowSession.withProfile !== "function"
@@ -49,7 +56,7 @@ export async function createFlowSession(markdown, options = {}) {
       }
       raw = bindings.FmdFlowSession.withProfile(...args, prepared.profile);
     }
-    const session = withGlyphOutlines(createFlowAdapter(raw, p, prepared.profile), (id, glyphIds) => {
+    const session = withGlyphOutlines(createFlowAdapter(raw, p, prepared.profile, prepared.smartPunctuation), (id, glyphIds) => {
       if (typeof raw.glyphOutlinesJson !== "function") {
         throw new FlowError(
           "UNSUPPORTED_WASM_PACKAGE",

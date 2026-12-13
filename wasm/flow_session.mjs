@@ -1,7 +1,7 @@
 // Pure JS boundary over the generated FmdFlowSession. No renderer or fake
 // Markdown implementation lives here; the separate tests inject a transport
 // double to verify validation, fencing and disposal without claiming WASM proof.
-import { normalizeAuthoringProfile } from "./render_typography.mjs";
+import { normalizeAuthoringProfile, normalizeSmartPunctuation, smartPunctuationReceipt } from "./render_typography.mjs";
 
 export const FLOW_SOURCE_LIMIT = 4 * 1024 * 1024;
 export const FLOW_ASSET_LIMIT = 8 * 1024 * 1024;
@@ -126,18 +126,25 @@ export function layoutOptions(value = {}, defaults = DEFAULT_LAYOUT) {
   return Object.freeze(next);
 }
 export function validateCreation(source, options = {}) {
-  record(options, ["font", "profile", ...Object.keys(DEFAULT_LAYOUT)], "creation options");
+  record(options, ["font", "profile", "smartPunctuation", ...Object.keys(DEFAULT_LAYOUT)], "creation options");
   const field = Object.getOwnPropertyDescriptor(options, "profile");
   if ((field && !Object.hasOwn(field, "value")) || (!field && "profile" in options))
     fail("INVALID_OPTIONS", "profile must be a data-valued authoring profile");
   let profile;
   try { profile = normalizeAuthoringProfile(field?.value); }
   catch (error) { throw new FlowError(error.code, error.message, { cause: error }); }
+  const punctuation = Object.getOwnPropertyDescriptor(options, "smartPunctuation");
+  if ((punctuation && !Object.hasOwn(punctuation, "value")) || (!punctuation && "smartPunctuation" in options))
+    fail("INVALID_OPTIONS", "smartPunctuation must be a data-valued boolean");
+  let smartPunctuation;
+  try { smartPunctuation = normalizeSmartPunctuation(punctuation?.value); }
+  catch (error) { throw new FlowError(error.code, error.message, { cause: error }); }
   const { font = "sans", ...layout } = options;
   delete layout.profile;
+  delete layout.smartPunctuation;
   if (font !== "sans" && font !== "serif") fail("INVALID_FONT", "font must be sans or serif");
   return { source: sourceText(source), font, layout: layoutOptions(layout),
-    ...(profile === undefined ? {} : { profile }) };
+    ...(profile === undefined ? {} : { profile }), ...(smartPunctuation ? { smartPunctuation: true } : {}) };
 }
 
 // The dialect belongs to the immutable session, not to a mutable export option.
@@ -147,6 +154,23 @@ export function validateFlowProfile(value, expected, code = "INVALID_WASM_RESPON
   if (actual !== expected || (actual !== undefined
       && actual !== "commonmark-gfm" && actual !== "gfm-plus"))
     fail(code, "flow response does not match the session authoring profile");
+  return value;
+}
+
+// Native/session getters are booleans; serialized responses carry true only.
+// An older handle is usable for literal defaults, never for an opted-in source.
+export function validateFlowSessionPolicy(value, profile, smartPunctuation = false, code = "INVALID_WASM_RESPONSE") {
+  validateFlowProfile(value, profile, code);
+  const actual = value?.smartPunctuation;
+  if ((actual !== undefined && typeof actual !== "boolean") || (actual === true) !== smartPunctuation)
+    fail(code, "flow session does not match the requested source punctuation policy");
+  return value;
+}
+
+export function validateFlowSourcePolicy(value, profile, smartPunctuation = false, code = "INVALID_WASM_RESPONSE") {
+  validateFlowProfile(value, profile, code);
+  try { smartPunctuationReceipt(value, smartPunctuation, code); }
+  catch (error) { throw new FlowError(error.code, error.message, { cause: error }); }
   return value;
 }
 function textRange(start, end) {
@@ -214,7 +238,7 @@ function bytes(value, max = FLOW_ASSET_LIMIT) {
   }
   return value;
 }
-function response(value, expected, profile) {
+function response(value, expected, profile, smartPunctuation) {
   if (typeof value !== "string" || value.length > 16 * 1024 * 1024)
     fail("INVALID_WASM_RESPONSE", "flow response exceeds the JSON limit");
   let parsed;
@@ -236,7 +260,7 @@ function response(value, expected, profile) {
   if (parsed.revision !== expected.revision || parsed.layoutRevision !== expected.layoutRevision) {
     fail("STALE_LAYOUT", "flow response does not match the requested source/layout snapshot");
   }
-  return validateFlowProfile(parsed, profile);
+  return validateFlowSourcePolicy(parsed, profile, smartPunctuation);
 }
 // Direct and worker reads must expose exactly the requested dense inventory page.
 export function validateFlowPage(value, key, offset, limit) {
@@ -362,8 +386,9 @@ export function coveringViewport(value) {
   return viewportRect({ x, y, width, height });
 }
 
-export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) {
-  validateFlowProfile(raw, profile);
+export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile, smartPunctuation = false) {
+  smartPunctuation = normalizeSmartPunctuation(smartPunctuation);
+  validateFlowSessionPolicy(raw, profile, smartPunctuation);
   let backend = raw;
   let layout = layoutOptions(initialLayout);
   const alive = () => {
@@ -379,6 +404,7 @@ export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) 
   };
   const current = () =>
     call((b) => {
+      validateFlowSessionPolicy(b, profile, smartPunctuation);
       if (typeof b.revision !== "string" || typeof b.layoutRevision !== "string")
         fail("INVALID_WASM_RESPONSE", "WASM returned non-string revision IDs");
       return token({ revision: b.revision, layoutRevision: b.layoutRevision });
@@ -423,7 +449,7 @@ export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) 
           : b.pendingAssetsJson(expected.revision, offset, limit),
     );
     return validateFlowPage(
-      response(data, expected, profile),
+      response(data, expected, profile, smartPunctuation),
       kind === "snapshot" ? "items" : kind === "reading" ? "nodes" : "requests",
       offset,
       limit,
@@ -442,7 +468,10 @@ export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) 
       return backend === null;
     },
     get profile() {
-      return call((b) => validateFlowProfile(b, profile).profile);
+      return call((b) => validateFlowSessionPolicy(b, profile, smartPunctuation).profile);
+    },
+    get smartPunctuation() {
+      return call((b) => validateFlowSessionPolicy(b, profile, smartPunctuation).smartPunctuation === true);
     },
     get supportsViewport() {
       return call((b) => typeof b.viewportJson === "function");
@@ -583,7 +612,7 @@ export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) 
           query.glyphs,
         );
       });
-      return validateViewportPage(response(data, expected, profile), query, expected);
+      return validateViewportPage(response(data, expected, profile, smartPunctuation), query, expected);
     },
     readingOrder(options) {
       return page("reading", options);
@@ -615,6 +644,7 @@ export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) 
         call((b) => b.hitTestJson(expected.revision, expected.layoutRevision, px, py)),
         expected,
         profile,
+        smartPunctuation,
       );
     },
     selectText(itemIndex, startUtf16, endUtf16, expectedToken) {
@@ -633,6 +663,7 @@ export function createFlowAdapter(raw, initialLayout = DEFAULT_LAYOUT, profile) 
         ),
         expected,
         profile,
+        smartPunctuation,
       );
     },
     copySource(startByte, endByte, expectedRevision) {

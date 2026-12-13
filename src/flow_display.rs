@@ -283,6 +283,7 @@ struct PreparedBlock {
 pub struct ResumableFlowDisplay {
     source: String,
     profile: Option<crate::Profile>,
+    smart_punctuation: bool,
     lines: VecDeque<SourceLine>,
     current_line: usize,
     source_frontier: usize,
@@ -328,6 +329,7 @@ impl ResumableFlowDisplay {
         Self {
             source: String::new(),
             profile: None,
+            smart_punctuation: false,
             lines: VecDeque::new(),
             current_line: 0,
             source_frontier: 0,
@@ -356,6 +358,12 @@ impl ResumableFlowDisplay {
     #[must_use]
     pub const fn profile(&self) -> Option<crate::Profile> {
         self.profile
+    }
+
+    /// Immutable source-aware typography policy. Original source bytes stay intact.
+    #[must_use]
+    pub const fn smart_punctuation(&self) -> bool {
+        self.smart_punctuation
     }
 
     #[must_use]
@@ -504,7 +512,12 @@ impl ResumableFlowDisplay {
             return Ok(None);
         }
         if self.prepared.is_none() {
-            match prepare_document(&self.source, &self.limits, self.profile) {
+            match prepare_document(
+                &self.source,
+                &self.limits,
+                self.profile,
+                self.smart_punctuation,
+            ) {
                 Ok(prepared) => self.prepared = Some(prepared),
                 Err(error) => {
                     // Publish nothing and do not repeat an expensive failed
@@ -1082,8 +1095,13 @@ fn prepare_document(
     source: &str,
     limits: &FlowDisplayLimits,
     profile: Option<crate::Profile>,
+    smart_punctuation: bool,
 ) -> Result<VecDeque<PreparedBlock>, FlowDisplayError> {
-    let document = crate::parse_markdown_spanned_with_profile(source, profile);
+    let document = if smart_punctuation {
+        crate::parse::parse_document_spanned_with_smart_punctuation(source, profile)
+    } else {
+        crate::parse_markdown_spanned_with_profile(source, profile)
+    };
     limits::audit_document(&document, source, limits)?;
     let mut normalized = normalize::Normalized::new(&document, limits, profile)?;
     let mut slugs = std::mem::take(&mut normalized.reserved_heading_ids);

@@ -105,6 +105,7 @@ export interface WorkerFlowSession {
   readonly disposed: boolean;
   /** Immutable dialect acknowledged during creation and retained by all publications. */
   readonly profile: FlowAuthoringProfile | undefined;
+  readonly smartPunctuation: boolean;
   /** Negotiated at creation; false for legacy worker/native packages. */
   readonly supportsViewport: boolean;
   /** Negotiated with the worker/native package. No partial-write fallback. */

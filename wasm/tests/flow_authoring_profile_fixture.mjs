@@ -10,6 +10,7 @@ export class NativeFlowFixture {
   static instances = [];
   revision = "1";
   layoutRevision = "1";
+  smartPunctuation = false;
   frees = 0;
   constructor(source, font, width, body, code, leading) {
     this.source = source;
@@ -24,9 +25,18 @@ export class NativeFlowFixture {
     value.profile = profile;
     return value;
   }
+  static withSourceOptions(source, font, width, body, code, leading, profile, smartPunctuation) {
+    const value = new this(source, font, width, body, code, leading);
+    NativeFlowFixture.calls.pop();
+    NativeFlowFixture.calls.push(["source-options", ...value.creation, profile, smartPunctuation]);
+    value.profile = profile;
+    value.smartPunctuation = smartPunctuation;
+    return value;
+  }
   header() {
     return { schemaVersion: 1, revision: this.revision, layoutRevision: this.layoutRevision,
-      ...(this.profile === undefined ? {} : { profile: this.profile }), ...this.headerOverride };
+      ...(this.profile === undefined ? {} : { profile: this.profile }),
+      ...(this.smartPunctuation ? { smartPunctuation: true } : {}), ...this.headerOverride };
   }
   page(offset, limit, key, items) {
     const end = Math.min(offset + limit, items.length);
@@ -73,11 +83,22 @@ function renderer(format) {
     renderCalls.push({ format, source, options });
     return { format, mimeType: mime[format], diagnostics: [],
       ...(options.profile === undefined ? {} : { profile: options.profile }),
+      ...(options.smartPunctuation ? { smartPunctuation: true } : {}),
       bytes: new TextEncoder().encode(JSON.stringify({ source, options })) };
   };
 }
 export const renderHtml = renderer("html"), renderPdf = renderer("pdf"),
   renderEpub = renderer("epub"), renderSvg = renderer("svg");
+
+export async function verifyPdf(source, options) {
+  renderCalls.push({ format: "pdf-verification", source, options });
+  return { schema_version: "1", target: "pdf", page_count: 1,
+    digest: "fnv1a64:0123456789abcdef", verdict: "clean", findings: [],
+    anchors: { resolved: 0, unresolved: [] },
+    pages: [{ number: 1, runs: [{ text: source, kind: "body", x: 0, y: 0, size: 12 }] }],
+    ...(options.profile === undefined ? {} : { profile: options.profile }),
+    ...(options.smartPunctuation ? { smartPunctuation: true } : {}) };
+}
 
 if (!isMainThread) {
   const listeners = new Map();
@@ -95,6 +116,17 @@ if (!isMainThread) {
           if (corruption === "missing") delete target.profile;
           else target.profile = corruption;
         }
+        const punctuation = workerData?.punctuationCorruption;
+        let punctuationTarget;
+        if (punctuation?.at === "create" && "supportsViewport" in value) punctuationTarget = value;
+        else if (punctuation?.at === "read" && (value.kind === "full" || value.kind === "delta")) punctuationTarget = value.page;
+        else if (punctuation?.at === "export" && value.format && value.format !== "pdf-verification") punctuationTarget = value;
+        else if (punctuation?.at === "export" && Array.isArray(value)) punctuationTarget = value[0];
+        else if (punctuation?.at === "verify" && value.format === "pdf-verification") punctuationTarget = value;
+        if (punctuationTarget) {
+          if (punctuation.value === "missing") delete punctuationTarget.smartPunctuation;
+          else punctuationTarget.smartPunctuation = punctuation.value;
+        }
       }
       parentPort.postMessage(message, transfer);
     },
@@ -107,13 +139,15 @@ if (!isMainThread) {
     },
   };
   installFlowWorker(endpoint, async (source, options) => {
-    const { font, profile, ...layout } = options;
+    const { font, profile, smartPunctuation, ...layout } = options;
     const args = [source, font, layout.viewportWidth, layout.bodySize, layout.codeSize, layout.lineHeight];
     const selected = workerData?.legacyNative ? undefined : profile;
-    const raw = selected === undefined ? new NativeFlowFixture(...args)
+    const selectedPunctuation = !workerData?.legacyNative && smartPunctuation === true;
+    const raw = selectedPunctuation ? NativeFlowFixture.withSourceOptions(...args, selected, true)
+      : selected === undefined ? new NativeFlowFixture(...args)
       : NativeFlowFixture.withProfile(...args, selected);
-    return withFlowExports(createFlowAdapter(raw, layout, selected),
-      { html: renderHtml, pdf: renderPdf, epub: renderEpub, svg: renderSvg }, font,
+    return withFlowExports(createFlowAdapter(raw, layout, selected, selectedPunctuation),
+      { html: renderHtml, pdf: renderPdf, epub: renderEpub, svg: renderSvg, verifyPdf }, font,
       (expected, offset, limit) => JSON.parse(raw.assetInventoryJson(
         expected.revision, expected.layoutRevision, offset, limit)));
   });

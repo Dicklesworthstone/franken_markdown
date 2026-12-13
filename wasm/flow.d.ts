@@ -39,6 +39,8 @@ export interface FlowCreateOptions extends FlowLayoutOptions {
   /** Immutable Markdown dialect for preview, edits, assets and all publications.
    * Omit to preserve the existing extended dialect and legacy constructor. */
   profile?: FlowAuthoringProfile;
+  /** Immutable source-aware typography for previews, edits, verification and exports. */
+  smartPunctuation?: boolean;
 }
 /** One edit in original source UTF-16 coordinates; end is exclusive. */
 export interface FlowBatchEdit {
@@ -72,6 +74,7 @@ export type FlowViewportItem = Exclude<FlowItem, FlowClipItem> & {
 };
 export interface FlowViewportPage extends FlowToken {
   readonly profile?: FlowAuthoringProfile;
+  readonly smartPunctuation?: true;
   readonly schemaVersion: 1;
   readonly queryKind: "viewport-v1";
   readonly shapingProfile: "bundled-simple-ltr";
@@ -88,6 +91,7 @@ export interface FlowViewportPage extends FlowToken {
 }
 export interface FlowPage extends FlowToken {
   readonly profile?: FlowAuthoringProfile;
+  readonly smartPunctuation?: true;
   readonly schemaVersion: 1;
   readonly offset: number;
   readonly total: number;
@@ -341,6 +345,7 @@ export interface FlowAssetResult {
 }
 export interface FlowHit extends FlowToken {
   readonly profile?: FlowAuthoringProfile;
+  readonly smartPunctuation?: true;
   readonly schemaVersion: 1;
   readonly linkTarget: string | null;
   readonly hit: null | {
@@ -358,6 +363,7 @@ export interface FlowHit extends FlowToken {
 }
 export interface FlowSelection extends FlowToken {
   readonly profile?: FlowAuthoringProfile;
+  readonly smartPunctuation?: true;
   readonly schemaVersion: 1;
   readonly itemIndex: number;
   readonly coordinateSpace: "fragment-utf16";
@@ -373,6 +379,7 @@ export interface FlowSession {
   readonly disposed: boolean;
   /** Immutable, acknowledged authoring dialect; undefined retains legacy behavior. */
   readonly profile: FlowAuthoringProfile | undefined;
+  readonly smartPunctuation: boolean;
   /** False with older native binaries; snapshot remains usable. */
   readonly supportsViewport: boolean;
   /** False for older native packages; batching never falls back to partial writes. */
@@ -609,6 +616,7 @@ export interface FlowPdfVerificationResult extends FlowToken {
   readonly schemaVersion: 1;
   readonly format: "pdf-verification";
   readonly profile?: FlowAuthoringProfile;
+  readonly smartPunctuation?: true;
   readonly appearance?: FmdAppearance;
   readonly font: "sans" | "serif";
   readonly sourceLengthBytes: number;
@@ -643,6 +651,7 @@ export interface FlowExportDiagnostic {
 export interface FlowExportResult extends FlowToken {
   /** The session dialect used by the document renderer, when explicitly selected. */
   readonly profile?: FlowAuthoringProfile;
+  readonly smartPunctuation?: true;
   /** Explicit palette acknowledged by the native exporter for this request. */
   readonly appearance?: FmdAppearance;
   readonly schemaVersion: 1;

@@ -138,9 +138,25 @@ impl ResumableFlowDisplay {
         limits: FlowDisplayLimits,
         profile: Option<crate::Profile>,
     ) -> Result<Self, FlowDisplayError> {
+        Self::try_with_limits_and_source_options(
+            source, batch_size, generation, limits, profile, false,
+        )
+    }
+
+    /// Select immutable source parsing choices before retaining any source.
+    /// Smart punctuation preserves escaped/entity spelling and source spans.
+    pub fn try_with_limits_and_source_options(
+        source: &str,
+        batch_size: usize,
+        generation: u64,
+        limits: FlowDisplayLimits,
+        profile: Option<crate::Profile>,
+        smart_punctuation: bool,
+    ) -> Result<Self, FlowDisplayError> {
         limits.check_source(source)?;
         let mut engine = Self::empty(batch_size, generation, limits);
         engine.profile = profile;
+        engine.smart_punctuation = smart_punctuation;
         engine.source = source.to_owned();
         let mut offset = 0;
         for segment in logical_lines_inclusive(source) {

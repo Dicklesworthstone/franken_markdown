@@ -214,6 +214,18 @@ impl BrowserFlowSession {
         options: FlowLayoutOptions,
         profile: Option<crate::Profile>,
     ) -> Result<Self, BrowserFlowError> {
+        Self::new_with_source_options(source, font, options, profile, false)
+    }
+
+    /// Choose immutable grammar and typography before parsing the original
+    /// source. Legacy constructors retain their output and wire format.
+    pub fn new_with_source_options(
+        source: &str,
+        font: &str,
+        options: FlowLayoutOptions,
+        profile: Option<crate::Profile>,
+        smart_punctuation: bool,
+    ) -> Result<Self, BrowserFlowError> {
         let family = FontFamily::parse(font).ok_or(BrowserFlowError::InvalidFont)?;
         let limits = FlowDisplayLimits {
             max_source_bytes: MAX_BROWSER_SOURCE_BYTES,
@@ -234,12 +246,13 @@ impl BrowserFlowSession {
             .into());
         }
         let mut fonts = FlowShapeCache::new(family, FlowShapeCacheLimits::default())?;
-        let session = FlowSession::new_with_profile(
+        let session = FlowSession::new_with_source_options(
             source,
             64,
             limits,
             options,
             profile,
+            smart_punctuation,
             |text, size, role, style| fonts.shape(text, size, role, style),
         )?;
         Ok(Self {
@@ -256,6 +269,10 @@ impl BrowserFlowSession {
     #[must_use]
     pub const fn profile(&self) -> Option<crate::Profile> {
         self.session.profile()
+    }
+    #[must_use]
+    pub const fn smart_punctuation(&self) -> bool {
+        self.session.smart_punctuation()
     }
     #[must_use]
     pub fn revision(&self) -> u64 {

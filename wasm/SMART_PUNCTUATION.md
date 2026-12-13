@@ -60,6 +60,57 @@ validation and ownership rules. Both the worker and client check the completed
 output's punctuation receipt against the captured request. A publication is
 refused if any target silently dropped a requested policy.
 
+## Verify the same PDF source policy
+
+Single-document `verifyPdf` and document workers accept the same boolean:
+
+```js
+import { renderPdf, verifyPdf } from "@franken-suite/franken-markdown";
+
+const options = { smartPunctuation: true, profile: "commonmark-gfm" };
+const report = await verifyPdf(source, options);
+const publication = await renderPdf(source, options);
+console.assert(report.smartPunctuation === publication.smartPunctuation);
+```
+
+The verifier measures the source-aware document used by publication, including
+heading destination changes, while retaining literal escapes and original
+diagnostic byte offsets. It preserves the canonical native digest and requires
+the policy acknowledgment in the native report before accepting the result.
+Source, settings and supplied
+resources are captured before asynchronous work. Document workers require the
+receipt in both the transferred envelope and the complete report.
+
+This requires the additive 40-argument `verifyPdfConfiguredSource` binding.
+Omitted or false settings keep the existing verification calls. Unsupported
+packages refuse before parsing or copying resources. Verification remains a
+native layout audit, not an independent PDF decoder or archival certificate;
+see [configured PDF verification](./PDF_VERIFICATION.md).
+
+## Retained Flow sessions
+
+`createFlowSession(source, { smartPunctuation: true })` and
+`createWorkerFlowSession(source, { smartPunctuation: true })` retain this
+source policy for the lifetime of the session. The readonly
+`session.smartPunctuation` getter exposes it. Source editing continues
+against the original Markdown; each layout reparses that source with the
+retained policy. Create another session to change the policy.
+
+Snapshots, reading pages, viewport results, hit tests and selections acknowledge
+an enabled policy with `smartPunctuation: true`. Direct and worker adapters
+validate these receipts before publishing results. HTML, PDF, SVG and EPUB
+exports, export batches and PDF verification inherit the session policy.
+Per-export overrides are refused so the exported document agrees with the
+retained layout.
+
+Enabled sessions require the eight-argument
+`FmdFlowSession.withSourceOptions` constructor and the native
+`smartPunctuation` getter from a matching WASM build. Missing or mismatched
+support is refused; omitted and false settings keep the existing constructors
+and response shape. The browser preview rebuilds its session when the setting
+changes and retires results from the previous policy. See
+[Flow sessions](./FLOW.md) for editing, export and worker APIs.
+
 ## Books and retained sources
 
 Book PDF, EPUB and offline-site exports accept the same option. The `./book`
@@ -124,10 +175,8 @@ constructors. Root one-shot books use the additive
 `renderBookSitePublicationSource` (25 arguments) exports, and report
 `UNSUPPORTED_WASM_PACKAGE` if they are unavailable.
 
-Editable HTML
-refuses `true` because its saved edit runtime cannot yet retain this parsing
-policy. Flow sessions and single-document PDF verification do not accept this
-request. Original-source book inspection and source rename also explicitly
+Editable HTML refuses `true` because its saved edit runtime cannot yet retain
+this parsing policy. Original-source book inspection and source rename also explicitly
 refuse `true`; those operations work on the literal source. Book PDF verification
 supports the selected policy through its retained source-aware book.
 

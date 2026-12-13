@@ -903,6 +903,54 @@ fn definition_aliases_and_wrapped_terms_keep_their_own_descriptions() {
 }
 
 #[test]
+fn oversized_heading_keeps_measure_complete_source_owned_groups() {
+    for (source, capacity, expected) in [
+        (
+            "### TITLE\n\nTERM\nALIAS\n: A00.  \n  A01.  \n  A02.  \n  A03.",
+            76.0,
+            ["TITLE", "TERMALIASA00.A01.", "A02.A03."],
+        ),
+        (
+            "## TITLE\n\n- > A00.  \n  > A01.  \n  > A02.  \n  > A03.",
+            80.0,
+            ["TITLE", "•A00.A01.", "A02.A03."],
+        ),
+        (
+            "- ## TITLE\n\n  A00.  \n  A01.  \n  A02.  \n  A03.  \n  A04.",
+            80.0,
+            ["•TITLE", "A00.A01.A02.", "A03.A04."],
+        ),
+    ] {
+        let mut options = options(capacity, 80);
+        let strict = render_pdf_reported(source, &options).unwrap_err();
+        assert_infeasible(&strict);
+        options.strict_pagination = false;
+        options.optimal_pagination = true;
+        let rendered = render_pdf_reported(source, &options).unwrap();
+        let pages = painted_pages(&rendered.bytes);
+        let breaks = &rendered.pagination.page_breaks;
+        assert_eq!(
+            breaks.strategy,
+            franken_markdown::PdfPaginationStrategy::RelaxedHeight,
+            "{source:?}: {pages:?}"
+        );
+        assert!(
+            matches!(strict, RenderError::Pagination(reason) if Some(&reason) == breaks.fallback.as_ref())
+        );
+        assert_eq!(pages, expected, "{source:?}");
+        assert_eq!(
+            rendered,
+            render_pdf_document_reported(
+                &parse_markdown(source),
+                &options,
+                PdfEmitOptions::monolithic(),
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
 fn impossible_definition_keeps_refuse_strict_and_preserve_best_effort_content() {
     let source = "TERM00\n: DESC00.  \n  DESC01.  \n  DESC02.  \n  DESC03.";
     let mut options = options(40.0, 80);

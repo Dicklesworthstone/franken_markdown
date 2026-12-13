@@ -2,8 +2,8 @@
 //!
 //! The hard planner always runs first. Measure the chain of headings and short
 //! introductions, then the smallest legal first fragment of their subject.
-//! If the chain itself is too tall, partition it between complete groups of
-//! introductions after accounting for all protected internal boundaries. At each admitted break both
+//! Include source-owned keeps on either side of an introduction. If the chain
+//! is too tall, partition it between whole groups. At each admitted break both
 //! parts fit separately. Only the preceding keep becomes a priced preference.
 //! One bounded replan covers all admitted boundaries. Strict requests never
 //! enter this recovery path. With continued notes, only mandatory fresh note
@@ -109,10 +109,8 @@ fn boundaries(
         lines,
         page,
         i64::from(reservation_prefix.milli_points()),
-        |start, end, policy| {
-            let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
-            Measured::prefix(&variant, first_fragment_len(&variant, policy))
-        },
+        reserve,
+        |_, variant, count| Measured::prefix(variant, count),
     )
 }
 
@@ -120,7 +118,8 @@ fn measured_boundaries(
     lines: &[Line],
     page: PageGeom,
     prefix: i64,
-    measure: impl Fn(usize, usize, BlockPolicy) -> Option<Measured>,
+    reserve: impl Fn(usize) -> f32,
+    measure: impl Fn(usize, &BlockVariant, usize) -> Option<Measured>,
 ) -> Option<Vec<usize>> {
     let capacity = i64::from(joint_pagination::options(page).page_capacity.milli_points());
     let mut result = Vec::new();
@@ -134,8 +133,15 @@ fn measured_boundaries(
             FlowKind::Heading | FlowKind::Paragraph
         ) && policy.keep_together
             && policy.keep_with_next;
-        if introduces || !units.is_empty() {
-            let measured = measure(start, end, policy)?;
+        // A detached label can precede the heading itself. A definition
+        // following it can span terms, aliases and a description. Neither
+        // bond is independently relaxable: measure through every protected
+        // seam, but stop at the first legal split inside a block.
+        let protected = policy.keep_with_next && pdf_split_is_hard_forbidden(lines, end);
+        if introduces || protected || !units.is_empty() {
+            let variant = joint_pagination::block_variant(lines, start, end, 0, &reserve);
+            let count = first_fragment_len(&variant, policy);
+            let measured = measure(start, &variant, count)?;
             if pdf_split_is_hard_forbidden(lines, start)
                 && let Some((last, unit)) = units.last_mut()
             {
@@ -144,7 +150,11 @@ fn measured_boundaries(
             } else {
                 units.push((start, measured));
             }
-            if !introduces || end == lines.len() || lines[end].page_break_before {
+            if !(introduces || protected)
+                || count < end - start
+                || end == lines.len()
+                || lines[end].page_break_before
+            {
                 relax_chain(&units, capacity, prefix, &mut result)?;
                 units.clear();
             }
@@ -182,13 +192,17 @@ pub(super) fn plan_continued(
 ) -> Option<PageBreakPlan> {
     let body = &lines[..notes.body_end];
     let prefix = split_footnotes::exact::separator_height(lines, notes).ok()?;
-    let relaxed = measured_boundaries(body, page, prefix, |start, end, policy| {
-        let variant = joint_pagination::block_variant(body, start, end, 0, |_| 0.0);
-        let count = first_fragment_len(&variant, policy);
-        let (height, reserved) =
-            split_footnotes::exact::mandatory_heights(lines, notes, start..start + count)?;
-        Some(Measured { height, reserved })
-    })?;
+    let relaxed = measured_boundaries(
+        body,
+        page,
+        prefix,
+        |_| 0.0,
+        |start, _, count| {
+            let (height, reserved) =
+                split_footnotes::exact::mandatory_heights(lines, notes, start..start + count)?;
+            Some(Measured { height, reserved })
+        },
+    )?;
     if relaxed.is_empty() {
         return None;
     }
@@ -387,6 +401,45 @@ mod tests {
             .is_empty(),
             "a subject that cannot fit even alone must retain the original fallback"
         );
+    }
+
+    #[test]
+    fn definition_keeps_charge_only_the_required_description_rows_and_their_notes() {
+        let mut lines = vec![
+            line(FlowKind::Heading, 1, 40.0),
+            line(FlowKind::Paragraph, 2, 20.0),
+            line(FlowKind::Paragraph, 3, 15.0),
+        ];
+        for term in &mut lines[1..] {
+            term.flow.note_definition_keep_next = Some(true);
+        }
+        lines.extend((0..4).map(|index| {
+            let mut row = line(FlowKind::Paragraph, 4, 10.0);
+            row.flow.index = index;
+            row.flow.count = 4;
+            row
+        }));
+        let page = page(100.0);
+        let prefix = LayoutUnit::from_points(4);
+        // The heading, terms, two description rows (95pt), separator (4pt)
+        // and both notes (1pt total) fit exactly. No keep may be relaxed.
+        let reserve = |index| if matches!(index, 1 | 4) { 0.5 } else { 0.0 };
+        assert_eq!(boundaries(&lines, page, prefix, reserve), Some(vec![]));
+        // A note on the third line is optional on this page.
+        assert_eq!(
+            boundaries(&lines, page, prefix, |i| if i == 5 {
+                5.0
+            } else {
+                reserve(i)
+            }),
+            Some(vec![])
+        );
+        let more = |i| if i == 4 { 0.501 } else { reserve(i) };
+        assert_eq!(boundaries(&lines, page, prefix, more), Some(vec![0]));
+        assert_eq!(plan(&lines, page, prefix, more).unwrap().ends, [1, 7]);
+        // Making the protected subject itself too tall must not free an alias.
+        lines[2].size = 61.0;
+        assert_eq!(boundaries(&lines, page, prefix, more), Some(vec![]));
     }
 
     #[test]

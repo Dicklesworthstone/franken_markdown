@@ -485,3 +485,43 @@ fn sub_half_point_overfull_line_keeps_its_last_word() {
         "with left the server line\n{lines:#?}"
     );
 }
+
+#[test]
+fn emergency_stretch_never_paints_a_column_sized_word_gap() {
+    let source = include_str!("fixtures/narrow_justification.md").trim();
+    for measure in [80.0, 104.0, 120.0] {
+        for prefix in ["", "- "] {
+            let mut opts = options(measure, 11.0);
+            for microtype in [
+                franken_markdown::layout::MicrotypeOptions::DISABLED,
+                franken_markdown::layout::MicrotypeOptions::CONSERVATIVE,
+            ] {
+                opts.microtype = microtype;
+                let pdf = render_pdf(&format!("{prefix}{source}"), &opts).unwrap();
+                let runs = painted_runs(&pdf);
+                let normal = |text: &str| {
+                    text.chars()
+                        .filter(|ch| !ch.is_whitespace() && !matches!(ch, '-' | '•'))
+                        .collect::<String>()
+                };
+                let actual = runs.iter().map(|run| run.text.as_str()).collect::<String>();
+                assert_eq!(normal(&actual), normal(source));
+                let mut checked = 0;
+                for pair in runs.windows(2) {
+                    let [first, next] = pair else { unreachable!() };
+                    if first.y == next.y && first.text.ends_with(' ') && first.font == "/F1" {
+                        let extra = next.x - first.x - first.width;
+                        // Measured beyond the actual painted space, allowing
+                        // for PDF font-width rounding and optical adjustment.
+                        assert!(
+                            extra < 7.0,
+                            "{measure}: {extra} pt extra after {first:?} before {next:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+                assert!(checked >= 4, "inspect actual word positions: {runs:?}");
+            }
+        }
+    }
+}

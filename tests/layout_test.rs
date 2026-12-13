@@ -1601,3 +1601,47 @@ fn large_paragraph_breaks_in_near_linear_time() {
     let pdf2 = render_pdf(&hyph, &PdfOptions::default()).unwrap();
     assert!(pdf2.starts_with(b"%PDF-"));
 }
+
+#[test]
+fn emergency_reflow_shares_shortfall_across_real_word_spaces() {
+    // A 100pt measure, 3pt spaces. Neither arrangement fits the normal
+    // tolerance. Leaving an 18pt shortfall at a single gap used to beat
+    // moving the 14pt word up and sharing 22pt over three gaps instead.
+    let mut items = Vec::new();
+    for width in [40, 39, 14, 12, 24, 17, 16, 36, 24] {
+        if !items.is_empty() {
+            items.push(ParagraphItem::Glue(default_interword_glue(
+                LayoutUnit::from_points(3),
+            )));
+        }
+        items.push(ParagraphItem::Box(TextBox {
+            width: LayoutUnit::from_points(width),
+            text: String::new(),
+            runs: StyledText::default(),
+            protrusion: Protrusion::default(),
+        }));
+    }
+    items.push(ParagraphItem::Penalty(Penalty {
+        width: LayoutUnit::ZERO,
+        penalty: FORCED_BREAK_PENALTY,
+        flagged: false,
+    }));
+    let mut scratch = ParagraphLayoutScratch::default();
+    for pareto in [false, true] {
+        scratch.set_pareto_breaking(pareto);
+        let mut lines = Vec::new();
+        break_paragraph_into(
+            &items,
+            LayoutUnit::from_points(100),
+            &mut scratch,
+            &mut lines,
+        );
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| line.natural_width.milli_points())
+                .collect::<Vec<_>>(),
+            [99_000, 78_000, 63_000],
+        );
+    }
+}

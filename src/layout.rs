@@ -2922,12 +2922,6 @@ pub fn break_paragraph_into(
                     scratch
                         .metrics
                         .segment_metrics(start, *candidate, include_box_elasticity);
-                if emergency_stretch > LayoutUnit::ZERO && include_box_elasticity {
-                    segment.stretch = LayoutUnit(clamp_i64_to_i32(
-                        i64::from(segment.stretch.milli_points())
-                            .saturating_add(i64::from(emergency_stretch.milli_points())),
-                    ));
-                }
                 // Optical-margin protrusion (microtype, opt-in): the line's first
                 // box may hang left and its last box right, so the segment fits
                 // against a wider effective measure. Zero when boxes carry no
@@ -2964,6 +2958,27 @@ pub fn break_paragraph_into(
                     continue;
                 }
                 let overfull = is_overfull;
+
+                // Emergency stretch belongs to the line, not to every gap.
+                // Score the part that cannot be absorbed by ordinary spacing
+                // separately. Otherwise a single enormous gap can be cheaper
+                // than rebalancing a few moderately loose neighbouring lines.
+                let emergency_cost = if emergency_stretch > LayoutUnit::ZERO
+                    && include_box_elasticity
+                    && segment.width < eff_line_width
+                {
+                    let expansion =
+                        prefix_diff(&scratch.metrics.box_elasticity, start, candidate.item_index);
+                    let cost =
+                        emergency_gap_cost(segment, eff_line_width, expansion, emergency_stretch);
+                    segment.stretch = LayoutUnit(clamp_i64_to_i32(
+                        i64::from(segment.stretch.milli_points())
+                            + i64::from(emergency_stretch.milli_points()),
+                    ));
+                    cost
+                } else {
+                    0
+                };
 
                 let (badness, fitness, fitness_milli) = candidate_quality(
                     *candidate,
@@ -3027,6 +3042,8 @@ pub fn break_paragraph_into(
                 } else {
                     0i64
                 };
+
+                let overfull_cost = overfull_cost.saturating_add(emergency_cost);
 
                 if scratch.pareto_breaking() {
                     // Multi-objective path (Holkner): extend every non-dominated
@@ -3712,6 +3729,24 @@ fn break_candidates_into(
         }
     }
     stats
+}
+
+/// On the emergency pass, charge for shortfall beyond the painter's
+/// two extra space widths (four half-space stretches) and real glyph
+/// expansion. One emergency allowance of residual costs the same as a
+/// line at unit badness ratio (100 squared). The quadratic term remains
+/// continuous when cubic badness saturates. No extra item scan is needed.
+fn emergency_gap_cost(
+    segment: SegmentMetrics,
+    measure: LayoutUnit,
+    expansion: i64,
+    emergency: LayoutUnit,
+) -> i64 {
+    let shortfall = i64::from(measure.milli_points()) - i64::from(segment.width.milli_points());
+    let glue = (i64::from(segment.stretch.milli_points()) - expansion).max(0);
+    let residual = (shortfall - expansion - 4 * glue).max(0);
+    let ratio = residual * 100 / i64::from(emergency.milli_points());
+    ratio.saturating_mul(ratio)
 }
 
 fn line_badness(metrics: SegmentMetrics, line_width: LayoutUnit) -> i32 {

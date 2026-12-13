@@ -22629,11 +22629,13 @@ fn glue_adjustments_into(
     let font_expansion_permilli = i64::from(expansion_permilli);
     let mut capacities: Vec<(usize, i64, bool)> = Vec::with_capacity(8);
     let mut box_total_width = 0i64;
+    let mut space_width = 0i64;
     for (idx, item) in items.iter().enumerate().take(lb.end).skip(lb.start) {
         match item {
             ParagraphItem::Glue(glue) => {
                 let flex = glue_flex(*glue, delta);
                 if flex > 0 {
+                    space_width += i64::from(glue.width.milli_points());
                     capacities.push((idx, flex, false));
                 }
             }
@@ -22658,27 +22660,20 @@ fn glue_adjustments_into(
         return;
     }
 
-    // TeX invariant extended to glyphs: never compress past width - shrink,
-    // where shrink now includes the credited box elasticity.
-    let effective_delta = if delta < 0 {
-        delta.max(-total_cap)
-    } else {
-        delta
-    };
-    let mut entries: Vec<(usize, i64, bool)> = Vec::with_capacity(capacities.len());
-    // Glyph elasticity is bounded — the `Tz` emitter clamps scaling to the
-    // expansion budget — while glue stretch is not (TeX: an underfull line
-    // stretches its glue past the nominal stretch). When a line needs more
-    // stretch than the combined capacity, fill every box exactly to its cap
-    // and give the remainder to the glue, so the drawn glyphs never need
-    // more scaling than the emitter will apply (otherwise the line would end
-    // short by the clamped excess).
+    // Emergency stretch is a search allowance, not printable whitespace.
+    // Beyond two extra space widths per gap, leave the residual at the
+    // margin. Otherwise an unavoidable short line can look like two columns.
+    // Count only real spaces here (no CJK break opportunities or code blanks).
     let glue_cap: i64 = capacities
         .iter()
         .filter(|(_, _, words)| !*words)
         .map(|(_, cap, _)| *cap)
         .sum();
     let box_cap = total_cap - glue_cap;
+    let effective_delta = delta.clamp(-total_cap, box_cap + 2 * space_width);
+    let mut entries: Vec<(usize, i64, bool)> = Vec::with_capacity(capacities.len());
+    // Once glyphs reach the emitter's expansion limit, only glue can absorb
+    // any remaining adjustment. Shrink never exceeds either capacity.
     let last_glue = capacities.iter().rposition(|(_, _, words)| !*words);
     if let Some(last_glue) = last_glue.filter(|_| effective_delta > total_cap && box_cap > 0) {
         let glue_delta = effective_delta - box_cap;

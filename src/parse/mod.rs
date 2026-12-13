@@ -6224,7 +6224,6 @@ struct EmphasisNode {
     prev: Option<usize>,
     next: Option<usize>,
     node_depth: usize,
-    alive: bool,
 }
 
 struct EmphasisArena {
@@ -6233,13 +6232,12 @@ struct EmphasisArena {
 
 impl EmphasisArena {
     fn new(n: usize) -> Self {
-        let mut nodes = Vec::with_capacity(n.saturating_mul(2));
+        let mut nodes = Vec::with_capacity(n);
         for i in 0..n {
             nodes.push(EmphasisNode {
                 prev: i.checked_sub(1),
                 next: if i + 1 < n { Some(i + 1) } else { None },
                 node_depth: 1,
-                alive: true,
             });
         }
         Self { nodes }
@@ -6256,7 +6254,6 @@ impl EmphasisArena {
         if let Some(nn) = nx {
             self.nodes[nn].prev = p;
         }
-        self.nodes[x].alive = false;
     }
 }
 
@@ -6277,10 +6274,8 @@ fn resolve_emphasis(
     let mut idx = head;
     while let Some(k) = idx {
         let next_idx = arena.nodes[k].next;
-        if arena.nodes[k].alive {
-            let taken = std::mem::replace(&mut els[k], InlineEl::Text(String::new()));
-            emit_inline_el_owned(taken, &mut out);
-        }
+        let taken = std::mem::replace(&mut els[k], InlineEl::Text(String::new()));
+        emit_inline_el_owned(taken, &mut out);
         idx = next_idx;
     }
     (out, limit)
@@ -6312,22 +6307,21 @@ fn opener_bottom_index(ch: char, slot: usize) -> usize {
 /// enclosed nodes in `Strong` (2 delimiters), `Emphasis` (1 delimiter), or
 /// `Strikethrough` (2 tildes).
 fn process_emphasis(
-    els: &mut Vec<InlineEl>,
+    els: &mut [InlineEl],
     arena: &mut EmphasisArena,
     head: &mut Option<usize>,
     mut tracker: Option<&mut destinations::DestinationTracker>,
 ) -> Option<InlineLimit> {
-    let mut openers_bottom = [None; OPENERS_BOTTOM_LEN];
+    // Inclusive source-order lower bounds, one for each closer class. A
+    // failed search rules out every earlier token, even if a subsequent
+    // match wraps or removes the token just before the failed closer.
+    let mut openers_bottom = [0; OPENERS_BOTTOM_LEN];
     let step_budget = els.len().saturating_mul(64).max(4096);
     let mut steps: usize = 0;
     let mut ci = *head;
     let mut limit = None;
 
     while let Some(c) = ci {
-        if !arena.nodes[c].alive {
-            ci = arena.nodes[c].next;
-            continue;
-        }
         let (cch, closer_can_open, corig) = match &els[c] {
             InlineEl::Delim {
                 ch,
@@ -6354,17 +6348,16 @@ fn process_emphasis(
             if steps > step_budget {
                 return Some(InlineLimit::EmphasisWork);
             }
-            if Some(o) == bound {
+            if o < bound {
                 break;
             }
-            if arena.nodes[o].alive
-                && let InlineEl::Delim {
-                    ch,
-                    can_open,
-                    can_close,
-                    orig,
-                    ..
-                } = &els[o]
+            if let InlineEl::Delim {
+                ch,
+                can_open,
+                can_close,
+                orig,
+                ..
+            } = &els[o]
                 && *ch == cch
                 && *can_open
             {
@@ -6383,11 +6376,19 @@ fn process_emphasis(
         }
 
         let Some(o) = found else {
-            openers_bottom[bottom_idx] = arena.nodes[c].prev;
+            // This closer may itself open a later span.
+            openers_bottom[bottom_idx] = c;
             ci = arena.nodes[c].next;
             continue;
         };
 
+        // Same-character maximal runs have at least one item between them.
+        // Reuse its slot for the wrapper so every live index stays in source
+        // order, even when the entire intermediate prefix consists of styles.
+        let Some(first) = arena.nodes[o].next.filter(|&index| index < c) else {
+            ci = arena.nodes[c].next;
+            continue;
+        };
         let ocount = match &els[o] {
             InlineEl::Delim { count, .. } => *count,
             _ => 0,
@@ -6399,7 +6400,7 @@ fn process_emphasis(
         let use_delims = if ocount >= 2 && ccount >= 2 { 2 } else { 1 };
 
         let mut max_child_depth = 0usize;
-        let mut m = arena.nodes[o].next;
+        let mut m = Some(first);
         while let Some(mi) = m.filter(|&mi| mi != c) {
             max_child_depth = max_child_depth.max(arena.nodes[mi].node_depth);
             m = arena.nodes[mi].next;
@@ -6412,17 +6413,14 @@ fn process_emphasis(
 
         // Collect and consume the nodes strictly between opener and closer.
         let mut content: Vec<Inline> = Vec::new();
-        let mut m = arena.nodes[o].next;
+        let mut m = Some(first);
         while let Some(mi) = m {
             if mi == c {
                 break;
             }
             let nxt = arena.nodes[mi].next;
-            if arena.nodes[mi].alive {
-                arena.nodes[mi].alive = false;
-                let taken = std::mem::replace(&mut els[mi], InlineEl::Text(String::new()));
-                emit_inline_el_owned(taken, &mut content);
-            }
+            let taken = std::mem::replace(&mut els[mi], InlineEl::Text(String::new()));
+            emit_inline_el_owned(taken, &mut content);
             m = nxt;
         }
         let node = if cch == '~' {
@@ -6447,16 +6445,10 @@ fn process_emphasis(
         }
 
         // Splice the new node between the (possibly shortened) opener and closer.
-        let ni = els.len();
-        els.push(InlineEl::Node(node));
-        arena.nodes.push(EmphasisNode {
-            prev: Some(o),
-            next: Some(c),
-            node_depth: max_child_depth + 1,
-            alive: true,
-        });
-        arena.nodes[o].next = Some(ni);
-        arena.nodes[c].prev = Some(ni);
+        els[first] = InlineEl::Node(node);
+        arena.nodes[first].node_depth = max_child_depth + 1;
+        arena.nodes[first].next = Some(c);
+        arena.nodes[c].prev = Some(first);
 
         if matches!(&els[o], InlineEl::Delim { count, .. } if *count == 0) {
             arena.unlink(o, head);

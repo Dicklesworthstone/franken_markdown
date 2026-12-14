@@ -91,7 +91,12 @@ enum Class {
     Neutral,
 }
 
-fn classify(byte: usize, scalar: char, previous: Option<Class>) -> Result<Class, LineError> {
+fn classify(
+    byte: usize,
+    scalar: char,
+    previous: Option<Class>,
+    previous_scalar: Option<char>,
+) -> Result<Class, LineError> {
     use Class::*;
     Ok(match scalar {
         'A'..='Z'
@@ -99,15 +104,21 @@ fn classify(byte: usize, scalar: char, previous: Option<Class>) -> Result<Class,
         | '\u{c0}'..='\u{d6}'
         | '\u{d8}'..='\u{f6}'
         | '\u{f8}'..='\u{24f}' => L,
-        '\u{620}'..='\u{64a}' => Al,
+        '\u{61b}' | '\u{61f}' | '\u{620}'..='\u{64a}' => Al,
         // W1. Marks remain in their base's OpenType shaping context.
         '\u{300}'..='\u{36f}' if previous == Some(L) => L,
-        '\u{64b}'..='\u{65f}' | '\u{670}' if previous == Some(Al) => Al,
+        '\u{64b}'..='\u{65f}' | '\u{670}'
+            if previous == Some(Al)
+                && previous_scalar
+                    .is_some_and(|ch| matches!(ch, '\u{620}'..='\u{65f}' | '\u{670}')) =>
+        {
+            Al
+        }
         '0'..='9' => En,
         '\u{660}'..='\u{669}' => An,
         '+' | '-' => Es,
         '#' | '$' | '%' => Et,
-        ',' | '.' | '/' | ':' => Cs,
+        ',' | '.' | '/' | ':' | '\u{60c}' => Cs,
         ' ' | '!' | '"' | '&' | '\'' | '(' | ')' | '*' | ';' | '<' | '=' | '>' | '?' | '@'
         | '[' | '\\' | ']' | '^' | '_' | '`' | '{' | '|' | '}' | '~' => Neutral,
         _ => return Err(LineError::Unsupported { byte, scalar }),
@@ -267,11 +278,18 @@ fn resolve_spans(
         L
     };
     let mut classes = Vec::new();
+    let mut previous_scalar = None;
     for (byte, scalar) in text.char_indices() {
         if classes.len() == max_scalars {
             return Err(LineError::BudgetExceeded);
         }
-        classes.push(classify(byte, scalar, classes.last().copied())?);
+        classes.push(classify(
+            byte,
+            scalar,
+            classes.last().copied(),
+            previous_scalar,
+        )?);
+        previous_scalar = Some(scalar);
     }
     weak(&mut classes, base);
     brackets(text, &mut classes, base);
@@ -361,7 +379,7 @@ fn itemize_spans(
         let mut unit = first_unit;
         for (relative, scalar) in text[span.byte_range.clone()].char_indices() {
             let next = match scalar {
-                '\u{660}'..='\u{669}' => Some(*b"arab"),
+                '\u{60c}' | '\u{660}'..='\u{669}' => Some(*b"arab"),
                 'A'..='Z'
                 | 'a'..='z'
                 | '\u{c0}'..='\u{d6}'

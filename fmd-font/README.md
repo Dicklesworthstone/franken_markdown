@@ -162,35 +162,51 @@ Coverage is deliberately bounded:
 
 - `latn` LTR: U+0020–U+024F and U+0300–U+036F combining marks.
 - `arab` RTL: basic letters U+0620–U+064A, U+064B–U+065F and U+0670
-  marks, Arabic-Indic digits, and ASCII punctuation. Unicode 17 joining types
+  marks, Arabic-Indic digits, ASCII punctuation, and the Arabic comma,
+  semicolon and question mark (U+060C/U+061B/U+061F). Unicode 17 joining types
   choose isolated/initial/medial/final forms; required ligatures then apply.
 - `arab` LTR: Arabic-Indic U+0660–U+0669 digits, ASCII digits and common
-  ASCII punctuation. This numerical profile preserves numeral order and
+  ASCII punctuation and U+060C. This numerical profile preserves numeral order and
   applies the font's Arabic layout tables; Arabic letters and marks remain
   restricted to RTL runs.
 - RTL ASCII `()[]{}<>` select their mirrored counterpart glyphs. Logical text
   and source-cluster ranges retain the original characters and offsets.
 - GSUB single and ligature substitutions, including extension wrappers.
 - GPOS single positioning, pair positioning (glyph and class formats),
-  mark-to-base, and mark-to-mark, with format-1 anchors.
+  mark-to-base, mark-to-ligature, and mark-to-mark, with format-1 anchors.
+- GDEF glyph classes, mark attachment classes and mark filtering sets drive
+  lookup filtering. Marks retain their logical ligature component through
+  substitution, including marks skipped by a ligature lookup.
+- Arabic marks use bounded Unicode 17 combining-class and UAX #53 ordering
+  before substitution. Only the transient glyph sequence is reordered; the
+  original text and source ranges remain intact.
 - Feature order: `ccmp`, `locl`, Arabic forms, `rlig`, `liga`, then `kern`,
   `mark`, `mkmk`. Explicit unknown features, required disabled features, and
   selected unsupported lookup mechanisms are errors.
 
 **For `Font::shape`, the caller performs bidi segmentation, normalization and font selection.**
 This API does not claim universal Arabic/font coverage. Contextual substitutions,
-cursive attachment, mark-to-ligature, variable/device positioning, ZWJ/ZWNJ,
+cursive attachment, variable/device positioning, ZWJ/ZWNJ,
 other scripts, and other directional combinations are outside this version's
 contract. Missing glyphs, unpositioned marks, unsupported mechanisms, and
 malformed fonts are distinct errors. Marks are never silently discarded.
 There is no implicit host-font fallback. Limits are 4,096 input scalars, 64
 consecutive marks, bounded layout reads, and checked positioning arithmetic.
 
+The unchanged Noto Kufi Arabic Regular v2.102 production face is qualified by
+45 saved default-feature HarfBuzz cases, including joining, lam–alef ligatures,
+marks on both ligature components, stacked vowels, Arabic punctuation and
+numerals. Tests also exercise retained source interaction and real outline
+rasterization. The full OFL-licensed face is a test fixture, not a new bundled
+runtime fallback; callers still supply their own font bytes. This qualification
+does not cover arbitrary Arabic fonts or general Unicode normalization.
+
 ## Mixed-direction lines and device masks
 
 Use `text_run::bidi::BidiLine::shape` for a single horizontal line of Latin and
 basic Arabic. Pass the paragraph base direction explicitly. The line resolves
-marks, spaces, ASCII and Arabic-Indic digits, and ASCII punctuation, then shapes
+marks, spaces, ASCII and Arabic-Indic digits, ASCII punctuation and
+U+060C/U+061B/U+061F, then shapes
 runs in visual order. Parentheses, square brackets and braces use Unicode 17
 BD16/N0 pairing, including nested, unmatched and mismatched brackets. The
 comparison signs `<` and `>` mirror at odd levels but do not form bracket pairs.

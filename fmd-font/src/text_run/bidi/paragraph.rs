@@ -59,7 +59,7 @@ impl<'a> BidiParagraph<'a> {
             .chars()
             .take(MAX_PARAGRAPH_SCALARS + 1)
             .find_map(|scalar| match scalar {
-                '\u{620}'..='\u{64a}' => Some(Direction::RightToLeft),
+                '\u{61b}' | '\u{61f}' | '\u{620}'..='\u{64a}' => Some(Direction::RightToLeft),
                 'A'..='Z'
                 | 'a'..='z'
                 | '\u{c0}'..='\u{d6}'

@@ -96,20 +96,22 @@ snapshot and that successful updates match a fresh directional layout.
 ## Admission and current limits
 
 The profile admits the same Latin/basic Arabic letters and attached marks,
-ASCII and Arabic-Indic numbers, ASCII punctuation and spaces as `BidiParagraph`.
+ASCII and Arabic-Indic numbers, ASCII punctuation, Arabic comma/semicolon/question
+mark and spaces as `BidiParagraph`.
 It does not provide full Unicode bidi or script coverage. Explicit embeddings,
 isolates, tabs, unknown scripts and unsupported shaping mechanisms remain
 errors. Physical newlines are separate paragraphs in this API.
 
 Font compatibility remains narrower than that character repertoire. The
-original `FmdBidi.ttf` fixture exercises the supported lookup mechanisms;
-installed Noto Sans Arabic, Noto Naskh Arabic, Noto Kufi Arabic and DejaVu Sans
-still return typed `UnsupportedLookup` errors for ordinary Arabic text. Their
-selected tables need additional contextual or multiple substitutions,
-mark-to-ligature positioning, lookup flags or mark filtering. The callback must
-provide a font and shaper that support its requested text. These tests do not
-qualify arbitrary production Arabic fonts, and unsupported mechanisms are
-never silently disabled.
+original `FmdBidi.ttf` fixture exercises the paragraph adapter. The native
+shaper now also qualifies the unchanged Noto Kufi Arabic Regular v2.102 face
+against 45 independent default-feature HarfBuzz cases, including component-aware
+ligature marks and GDEF mark filtering. That face remains a test fixture;
+applications provide its bytes and their shaping callback. Noto Sans Arabic,
+Noto Naskh Arabic and DejaVu Sans still require additional contextual or
+multiple substitutions or contextual positioning. The callback must provide a
+font and shaper that support its requested text. These checks do not qualify
+arbitrary Arabic fonts, and unsupported mechanisms are never silently disabled.
 
 Arabic joining across an intra-word style or link boundary is refused because
 the callback currently receives one independently shaped fragment. A style

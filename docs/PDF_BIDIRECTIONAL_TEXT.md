@@ -82,10 +82,12 @@ styles and links.
 
 The independent fixtures qualify the supported shaping mechanisms and PDF
 integration. They do not establish compatibility with arbitrary Arabic fonts.
-Probes of the installed Noto Sans Arabic, Noto Naskh Arabic, Noto Kufi Arabic
-and DejaVu Sans faces return `UnsupportedLookup`: their selected GSUB/GPOS
-mechanisms require additional shaper implementation. No font features are
-silently disabled to admit those faces.
+The native shaper also qualifies the unchanged Noto Kufi Arabic Regular v2.102
+face against 45 independent default-feature HarfBuzz cases. Its full font is
+a test fixture and is not added to the bundled PDF font registry; applications
+supply the bytes through `font_assets`. Noto Sans Arabic, Noto Naskh Arabic and
+DejaVu Sans still require additional GSUB/GPOS mechanisms. No font features are
+silently disabled to admit a face.
 
 ## Evidence
 

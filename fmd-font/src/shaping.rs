@@ -7,6 +7,11 @@
 //! selected unsupported lookups are refused rather than silently skipped.
 use crate::{Font, be_i16, be_u16, be_u32, find_table_full};
 use std::{collections::BTreeMap, ops::Range};
+mod arabic_marks;
+mod gdef;
+mod positioning;
+use gdef::{Gdef, LookupFilter};
+use positioning::position;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     LeftToRight,
@@ -229,6 +234,13 @@ struct Item {
     mark: bool,
     positioned: bool,
     form: [u8; 4],
+    // Internal ownership survives GSUB contraction without exposing synthetic
+    // offsets in the public source cluster. Zero means no ligature association.
+    ligature_id: usize,
+    ligature_components: usize,
+    ligature_component: usize,
+    combining_class: u8,
+    modifier_combining_mark: bool,
 }
 fn is_mark(c: char) -> bool {
     matches!(c as u32,0x0300..=0x036f|0x064b..=0x065f|0x0670)
@@ -340,6 +352,12 @@ fn features(
             dest.push(t.u16(f + 4 + i * 2)?);
         }
     }
+    for lookups in out.values_mut() {
+        // A font may list the same feature/lookup through multiple language
+        // records. Execute each lookup once per shaping stage, in font order.
+        lookups.sort_unstable();
+        lookups.dedup();
+    }
     Ok(out)
 }
 fn table<'a>(
@@ -371,7 +389,14 @@ fn spend(fuel: &mut usize) -> Result<(), ShapeError> {
         .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
     Ok(())
 }
-fn lookup(t: Table<'_>, id: u16) -> Result<(u16, u16, Vec<usize>), ShapeError> {
+struct Lookup {
+    kind: u16,
+    flags: u16,
+    subtables: Vec<usize>,
+    mark_filtering_set: Option<u16>,
+}
+
+fn lookup(t: Table<'_>, id: u16) -> Result<Lookup, ShapeError> {
     let list = t.offset(0, 8)?;
     if id >= t.u16(list)? {
         return Err(t.bad(list));
@@ -379,17 +404,30 @@ fn lookup(t: Table<'_>, id: u16) -> Result<(u16, u16, Vec<usize>), ShapeError> {
     let p = t.offset(list, list + 2 + usize::from(id) * 2)?;
     let kind = t.u16(p)?;
     let flags = t.u16(p + 2)?;
-    if flags & !8 != 0 {
+    if flags & 0x00e0 != 0 {
         return Err(ShapeError {
             kind: ShapeErrorKind::UnsupportedLookup,
             ..t.bad(p + 2)
         });
     }
+    let count = usize::from(t.u16(p + 4)?);
     let mut subtables = Vec::new();
-    for i in 0..usize::from(t.u16(p + 4)?) {
+    for i in 0..count {
         subtables.push(t.offset(p, p + 6 + i * 2)?);
     }
-    Ok((kind, flags, subtables))
+    let mark_filtering_set = if flags & 0x10 != 0 {
+        Some(t.u16(p + 6 + count * 2)?)
+    } else {
+        None
+    };
+    // RIGHT_TO_LEFT only controls cursive attachment. It neither reverses
+    // GSUB input nor changes the direction resolved by the paragraph engine.
+    Ok(Lookup {
+        kind,
+        flags,
+        subtables,
+        mark_filtering_set,
+    })
 }
 fn extension(t: Table<'_>, kind: u16, p: usize) -> Result<(u16, usize), ShapeError> {
     let wrapper = if t.tag == *b"GSUB" { 7 } else { 9 };
@@ -415,10 +453,13 @@ fn substitute(
     ids: &[u16],
     items: &mut Vec<Item>,
     form: Option<[u8; 4]>,
+    gdef: Option<Gdef<'_>>,
+    next_ligature_id: &mut usize,
     fuel: &mut usize,
 ) -> Result<(), ShapeError> {
     for &id in ids {
-        let (kind, flags, subs) = lookup(t, id)?;
+        let data = lookup(t, id)?;
+        let filter = LookupFilter::new(t, &data, gdef)?;
         for item_index in 0..items.len() {
             // Index may become out of range after ligature contraction.
             if item_index >= items.len() {
@@ -426,12 +467,12 @@ fn substitute(
             }
             spend(fuel)?;
             if form.is_some_and(|f| items[item_index].form != f)
-                || flags & 8 != 0 && items[item_index].mark
+                || filter.ignores(&items[item_index])?
             {
                 continue;
             }
-            for &sub in &subs {
-                let (kind, p) = extension(t, kind, sub)?;
+            for &sub in &data.subtables {
+                let (kind, p) = extension(t, data.kind, sub)?;
                 if !matches!(kind, 1 | 4) {
                     return Err(ShapeError {
                         kind: ShapeErrorKind::UnsupportedLookup,
@@ -471,7 +512,8 @@ fn substitute(
                     let mut indices = vec![item_index];
                     let mut next = item_index + 1;
                     for j in 1..count {
-                        while next < items.len() && flags & 8 != 0 && items[next].mark {
+                        while next < items.len() && filter.ignores(&items[next])? {
+                            spend(fuel)?;
                             next += 1;
                         }
                         if next >= items.len()
@@ -483,17 +525,7 @@ fn substitute(
                         next += 1;
                     }
                     if indices.len() == count {
-                        let end = items[*indices.last().ok_or(t.bad(lig))?].g.cluster.end;
-                        items[item_index].g.cluster.end = end;
-                        items[item_index].g.glyph_id = t.u16(lig)?;
-                        // Skipped marks retain the merged source cluster; positioning remains mandatory.
-                        let cluster = items[item_index].g.cluster.clone();
-                        for item in &mut items[item_index..next] {
-                            item.g.cluster = cluster.clone();
-                        }
-                        for &i in indices[1..].iter().rev() {
-                            items.remove(i);
-                        }
+                        ligate(items, &indices, t.u16(lig)?, next_ligature_id, fuel)?;
                         matched = true;
                         break;
                     }
@@ -506,210 +538,74 @@ fn substitute(
     }
     Ok(())
 }
-fn value(t: Table<'_>, p: usize, format: u16) -> Result<([i32; 4], usize), ShapeError> {
-    if format & !15 != 0 {
-        return Err(ShapeError {
-            kind: ShapeErrorKind::UnsupportedLookup,
-            ..t.bad(p)
-        });
+
+fn ligate(
+    items: &mut Vec<Item>,
+    indices: &[usize],
+    glyph_id: u16,
+    next_ligature_id: &mut usize,
+    fuel: &mut usize,
+) -> Result<(), ShapeError> {
+    let first = *indices
+        .first()
+        .ok_or(error(ShapeErrorKind::MalformedFont))?;
+    let last = *indices.last().ok_or(error(ShapeErrorKind::MalformedFont))?;
+    let cluster = items[first].g.cluster.start..items[last].g.cluster.end;
+    let last_cluster = items[last].g.cluster.clone();
+    let mut tail = last + 1;
+    // Trailing marks belong to the final component just as skipped marks
+    // between components belong to earlier ones. Their public source cluster
+    // must merge too, or the result has overlapping, inconsistent ranges.
+    while tail < items.len() && items[tail].mark && items[tail].g.cluster == last_cluster {
+        spend(fuel)?;
+        tail += 1;
     }
-    let mut values = [0; 4];
-    let mut q = p;
-    for (i, v) in values.iter_mut().enumerate() {
-        if format & (1 << i) != 0 {
-            *v = i32::from(t.i16(q)?);
-            q += 2;
-        }
-    }
-    Ok((values, q))
-}
-fn apply(g: &mut ShapedGlyph, v: [i32; 4]) -> Result<(), ShapeError> {
-    for (dst, delta) in [
-        (&mut g.x_offset, v[0]),
-        (&mut g.y_offset, v[1]),
-        (&mut g.x_advance, v[2]),
-        (&mut g.y_advance, v[3]),
-    ] {
-        *dst = dst
-            .checked_add(delta)
+    let marks_only = indices.iter().all(|&index| items[index].mark);
+    if !marks_only {
+        let id = *next_ligature_id;
+        *next_ligature_id = id
+            .checked_add(1)
             .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
+        let mut components = 0usize;
+        for (part, &index) in indices.iter().enumerate() {
+            spend(fuel)?;
+            let previous_id = items[index].ligature_id;
+            let count = items[index].ligature_components.max(1);
+            let end = indices.get(part + 1).copied().unwrap_or(tail);
+            for mark in &mut items[index + 1..end] {
+                spend(fuel)?;
+                if mark.mark {
+                    let local = if previous_id != 0 && mark.ligature_id == previous_id {
+                        mark.ligature_component.max(1).min(count)
+                    } else {
+                        count
+                    };
+                    mark.ligature_id = id;
+                    mark.ligature_component = components
+                        .checked_add(local)
+                        .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
+                }
+            }
+            components = components
+                .checked_add(count)
+                .filter(|&count| count <= 4096)
+                .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
+        }
+        items[first].ligature_id = id;
+        items[first].ligature_components = components;
+        items[first].ligature_component = 0;
+    }
+    items[first].g.glyph_id = glyph_id;
+    for item in &mut items[first..tail] {
+        spend(fuel)?;
+        item.g.cluster = cluster.clone();
+    }
+    for &index in indices[1..].iter().rev() {
+        items.remove(index);
     }
     Ok(())
 }
 
-fn position(
-    t: Table<'_>,
-    ids: &[u16],
-    items: &mut [Item],
-    direction: Direction,
-    fuel: &mut usize,
-) -> Result<(), ShapeError> {
-    for &id in ids {
-        let (kind, flags, subs) = lookup(t, id)?;
-        for step in 0..items.len() {
-            let i = if direction == Direction::RightToLeft {
-                items.len() - 1 - step
-            } else {
-                step
-            };
-            spend(fuel)?;
-            if flags & 8 != 0 && items[i].mark {
-                continue;
-            }
-            for &sub in &subs {
-                let (kind, p) = extension(t, kind, sub)?;
-                if !matches!(kind, 1 | 2 | 4 | 6) {
-                    return Err(ShapeError {
-                        kind: ShapeErrorKind::UnsupportedLookup,
-                        ..t.bad(p)
-                    });
-                }
-                let Some(ci) = t.coverage(t.offset(p, p + 2)?, items[i].g.glyph_id)? else {
-                    continue;
-                };
-                if kind == 1 {
-                    let format = t.u16(p + 4)?;
-                    let q = match t.u16(p)? {
-                        1 => p + 6,
-                        2 => {
-                            if ci >= usize::from(t.u16(p + 6)?) {
-                                return Err(t.bad(p));
-                            }
-                            p + 8 + ci * format.count_ones() as usize * 2
-                        }
-                        _ => return Err(t.bad(p)),
-                    };
-                    let (v, _) = value(t, q, format)?;
-                    apply(&mut items[i].g, v)?;
-                    break;
-                }
-                if kind == 2 {
-                    let pair_format = t.u16(p)?;
-                    if !matches!(pair_format, 1 | 2) {
-                        return Err(t.bad(p));
-                    }
-                    let candidate = match direction {
-                        Direction::LeftToRight => {
-                            (i + 1..items.len()).find(|&j| flags & 8 == 0 || !items[j].mark)
-                        }
-                        Direction::RightToLeft => {
-                            (0..i).rev().find(|&j| flags & 8 == 0 || !items[j].mark)
-                        }
-                    };
-                    let Some(j) = candidate else {
-                        continue;
-                    };
-                    let f1 = t.u16(p + 4)?;
-                    let f2 = t.u16(p + 6)?;
-                    if pair_format == 2 {
-                        let a = t.class(t.offset(p, p + 8)?, items[i].g.glyph_id)?;
-                        let b = t.class(t.offset(p, p + 10)?, items[j].g.glyph_id)?;
-                        let n1 = usize::from(t.u16(p + 12)?);
-                        let n2 = usize::from(t.u16(p + 14)?);
-                        if n1.checked_mul(n2).is_none_or(|n| n > 1_000_000) {
-                            return Err(error(ShapeErrorKind::BudgetExceeded));
-                        }
-                        if a >= n1 || b >= n2 {
-                            return Err(t.bad(p));
-                        }
-                        let size = (f1.count_ones() + f2.count_ones()) as usize * 2;
-                        let q = p + 16 + (a * n2 + b) * size;
-                        let (v, next) = value(t, q, f1)?;
-                        let (w, _) = value(t, next, f2)?;
-                        apply(&mut items[i].g, v)?;
-                        apply(&mut items[j].g, w)?;
-                        break;
-                    }
-                    if ci >= usize::from(t.u16(p + 8)?) {
-                        return Err(t.bad(p));
-                    }
-                    let set = t.offset(p, p + 10 + ci * 2)?;
-                    let mut q = set + 2;
-                    let mut found = false;
-                    for _ in 0..t.u16(set)? {
-                        spend(fuel)?;
-                        let gid = t.u16(q)?;
-                        let (a, next) = value(t, q + 2, f1)?;
-                        let (b, next) = value(t, next, f2)?;
-                        q = next;
-                        if gid == items[j].g.glyph_id {
-                            apply(&mut items[i].g, a)?;
-                            apply(&mut items[j].g, b)?;
-                            found = true;
-                            break;
-                        }
-                    }
-                    if found {
-                        break;
-                    }
-                    continue;
-                }
-                if t.u16(p)? != 1 {
-                    return Err(t.bad(p));
-                }
-                if !items[i].mark {
-                    return Err(t.bad(p));
-                }
-                let candidate = match direction {
-                    Direction::LeftToRight => (0..i).rev().find(|&j| items[j].mark == (kind == 6)),
-                    Direction::RightToLeft => {
-                        (i + 1..items.len()).find(|&j| items[j].mark == (kind == 6))
-                    }
-                };
-                let Some(j) = candidate else {
-                    continue;
-                };
-                if kind == 6 && items[j.min(i) + 1..j.max(i)].iter().any(|v| !v.mark) {
-                    continue;
-                }
-                let Some(bi) = t.coverage(t.offset(p, p + 4)?, items[j].g.glyph_id)? else {
-                    continue;
-                };
-                let classes = usize::from(t.u16(p + 6)?);
-                if classes > 256 {
-                    return Err(error(ShapeErrorKind::BudgetExceeded));
-                }
-                let marks = t.offset(p, p + 8)?;
-                let bases = t.offset(p, p + 10)?;
-                if ci >= usize::from(t.u16(marks)?) || bi >= usize::from(t.u16(bases)?) {
-                    return Err(t.bad(p));
-                }
-                let class = usize::from(t.u16(marks + 2 + ci * 4)?);
-                if class >= classes {
-                    return Err(t.bad(marks));
-                }
-                let ma = t.anchor(t.offset(marks, marks + 4 + ci * 4)?)?;
-                let anchor_slot = bases + 2 + (bi * classes + class) * 2;
-                if t.u16(anchor_slot)? == 0 {
-                    continue;
-                }
-                let ba = t.anchor(t.offset(bases, anchor_slot)?)?;
-                let delta = if j < i {
-                    -items[j..i]
-                        .iter()
-                        .map(|v| i64::from(v.g.x_advance))
-                        .sum::<i64>()
-                } else {
-                    items[i..j]
-                        .iter()
-                        .map(|v| i64::from(v.g.x_advance))
-                        .sum::<i64>()
-                };
-                items[i].g.x_offset = i32::try_from(
-                    delta + i64::from(items[j].g.x_offset) + i64::from(ba.0) - i64::from(ma.0),
-                )
-                .map_err(|_| error(ShapeErrorKind::BudgetExceeded))?;
-                items[i].g.y_offset = i32::try_from(
-                    i64::from(items[j].g.y_offset) + i64::from(ba.1) - i64::from(ma.1),
-                )
-                .map_err(|_| error(ShapeErrorKind::BudgetExceeded))?;
-                items[i].positioned = true;
-                break;
-            }
-        }
-    }
-    Ok(())
-}
 /// Shared allowance for OpenType layout work across script/style fragments,
 /// physical lines and speculative fits. Neither failed shaping nor a new font
 /// restores spent work. Per-run source and cluster limits apply separately.
@@ -797,9 +693,9 @@ impl Font {
                 // Bidi resolves Arabic-Indic numbers to an even level. Only
                 // numbers and common punctuation belong to this LTR profile;
                 // Arabic letters/marks still require a correctly resolved RTL run.
-                matches!(cp,0x20..=0x40|0x5b..=0x60|0x7b..=0x7e|0x0660..=0x0669)
+                matches!(cp,0x20..=0x40|0x5b..=0x60|0x7b..=0x7e|0x060c|0x0660..=0x0669)
             } else if arabic {
-                matches!(cp,0x20..=0x40|0x5b..=0x60|0x7b..=0x7e|0x0620..=0x064a|0x0660..=0x0669)
+                matches!(cp,0x20..=0x40|0x5b..=0x60|0x7b..=0x7e|0x060c|0x061b|0x061f|0x0620..=0x064a|0x0660..=0x0669)
                     || mark
             } else {
                 matches!(cp,0x20..=0x024f|0x0300..=0x036f)
@@ -864,6 +760,7 @@ impl Font {
                     _ => *b"isol",
                 };
             }
+            let (combining_class, modifier_combining_mark) = arabic_marks::properties(ch);
             items.push(Item {
                 g: ShapedGlyph {
                     glyph_id: gid,
@@ -876,8 +773,19 @@ impl Font {
                 mark,
                 positioned: false,
                 form,
+                ligature_id: 0,
+                ligature_components: 0,
+                ligature_component: 0,
+                combining_class,
+                modifier_combining_mark,
             });
         }
+        if arabic {
+            arabic_marks::reorder(&mut items, &mut budget.fuel)?;
+        }
+        let gdef = table(self, *b"GDEF", &budget.reads)?
+            .map(Gdef::parse)
+            .transpose()?;
         let gsub = table(self, *b"GSUB", &budget.reads)?;
         let gpos = table(self, *b"GPOS", &budget.reads)?;
         let gs = if let Some(t) = gsub {
@@ -912,6 +820,7 @@ impl Font {
                 return Err(error(ShapeErrorKind::UnsupportedFeature));
             }
         }
+        let mut next_ligature_id = 1;
         if let Some(t) = gsub {
             for tag in [
                 *b"ccmp", *b"locl", *b"isol", *b"fina", *b"medi", *b"init", *b"rlig", *b"liga",
@@ -927,7 +836,15 @@ impl Font {
                     } else {
                         None
                     };
-                    substitute(t, ids, &mut items, form, &mut budget.fuel)?;
+                    substitute(
+                        t,
+                        ids,
+                        &mut items,
+                        form,
+                        gdef,
+                        &mut next_ligature_id,
+                        &mut budget.fuel,
+                    )?;
                 }
             }
         }
@@ -949,7 +866,7 @@ impl Font {
                 if enabled(opts, tag)
                     && let Some(ids) = gp.get(&tag)
                 {
-                    position(t, ids, &mut items, opts.direction, &mut budget.fuel)?;
+                    position(t, ids, &mut items, opts.direction, gdef, &mut budget.fuel)?;
                 }
             }
         }

@@ -308,7 +308,9 @@ export function viewportOptions(value) {
   if (value.token !== undefined) out.token = token(value.token);
   return out;
 }
-export function validateViewportPage(value, options, expected) {
+// Native direct/worker sessions retain the default profile. Canvas alone may
+// opt into its separately declared host-positioned provider contract.
+export function validateViewportPage(value, options, expected, shapingProfile = "bundled-simple-ltr") {
   const query = viewportOptions(options);
   const wanted = token(expected);
   try {
@@ -316,7 +318,7 @@ export function validateViewportPage(value, options, expected) {
       !value ||
       value.schemaVersion !== 1 ||
       value.queryKind !== "viewport-v1" ||
-      value.shapingProfile !== "bundled-simple-ltr" ||
+      value.shapingProfile !== shapingProfile ||
       value.revision !== wanted.revision ||
       value.layoutRevision !== wanted.layoutRevision ||
       value.afterIndex !== query.afterIndex ||

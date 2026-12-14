@@ -1,9 +1,15 @@
 import type {
   FlowGlyphOutlines,
+  FlowGlyph,
+  FlowCluster,
+  FlowFontRun,
   FlowHit,
   FlowIdentity,
   FlowLayoutOptions,
   FlowRect,
+  FlowItem,
+  FlowTextItem,
+  FlowClipItem,
   FlowSnapshot,
   FlowSnapshotOptions,
   FlowToken,
@@ -12,15 +18,49 @@ import type {
   FlowViewportPage,
 } from "./flow.js";
 
-/** Structural subset satisfied by both synchronous and worker flow sessions. */
+/** An explicit provider contract; native bundled Flow remains simple LTR. */
+export const HOST_POSITIONED_HORIZONTAL_PROFILE: "host-positioned-horizontal-v1";
+export type FlowCanvasShapingProfile = "bundled-simple-ltr" | typeof HOST_POSITIONED_HORIZONTAL_PROFILE;
+/** Glyphs retain visual paint order; clusters retain logical source order.
+ * Source ranges must cover item.text exactly in both UTF-8 and UTF-16, with
+ * horizontal nonnegative advances. System origins describe a captured face:
+ * the provider supplies its exact immutable glyph outlines, never a font name. */
+export interface HostPositionedCanvasFontRun extends FlowFontRun {
+  readonly clusters: readonly FlowCluster[];
+  readonly glyphs: readonly FlowGlyph[];
+}
+export interface HostPositionedCanvasTextItem extends FlowTextItem {
+  readonly fontRun: HostPositionedCanvasFontRun;
+  /** Absolute baseline in logical document coordinates, inside bounds. */
+  readonly baselineY: number;
+}
+export type HostPositionedCanvasItem = Exclude<FlowItem, FlowTextItem> | HostPositionedCanvasTextItem;
+export interface HostPositionedCanvasSnapshot extends Omit<FlowSnapshot, "shapingProfile" | "items"> {
+  readonly shapingProfile: typeof HOST_POSITIONED_HORIZONTAL_PROFILE;
+  readonly items: readonly HostPositionedCanvasItem[];
+}
+export interface HostPositionedCanvasViewportPage extends Omit<FlowViewportPage, "shapingProfile" | "items"> {
+  readonly shapingProfile: typeof HOST_POSITIONED_HORIZONTAL_PROFILE;
+  readonly items: readonly (Exclude<HostPositionedCanvasItem, FlowClipItem> & {
+    readonly effectiveClip: FlowRect;
+  })[];
+}
+export type FlowCanvasSnapshot = FlowSnapshot | HostPositionedCanvasSnapshot;
+export type FlowCanvasViewportPage = FlowViewportPage | HostPositionedCanvasViewportPage;
+
+/** Structural subset satisfied by native synchronous/worker Flow sessions and
+ * explicit host-positioned providers. All pages in one paint must declare the
+ * same shaping profile. Providers own layout, source provenance and hit testing;
+ * Canvas never reshapes, reorders or discovers fonts. Host font IDs are immutable
+ * within this provider object, and its outline cache is isolated from others. */
 export interface CanvasFlowSession {
   readonly disposed: boolean;
   readonly token: FlowToken;
   readonly layoutOptions: Required<FlowLayoutOptions>;
   /** Only true enables indexed reads; missing/false preserves legacy snapshots. */
   readonly supportsViewport?: boolean;
-  viewport?(options: FlowViewportOptions): FlowViewportPage | Promise<FlowViewportPage>;
-  snapshot(options?: FlowSnapshotOptions): FlowSnapshot | Promise<FlowSnapshot>;
+  viewport?(options: FlowViewportOptions): FlowCanvasViewportPage | Promise<FlowCanvasViewportPage>;
+  snapshot(options?: FlowSnapshotOptions): FlowCanvasSnapshot | Promise<FlowCanvasSnapshot>;
   glyphOutlines(
     fontId: FlowIdentity,
     glyphIds: readonly number[] | Uint16Array,
@@ -38,6 +78,7 @@ export interface FlowCanvasLimits {
   maxCachedGlyphs?: number; // 2,048
   maxCachedCommands?: number; // 262,144
   maxFrameCommands?: number; // 1,048,576 across distinct glyph outlines and visible display paths.
+  maxSourceTextUnits?: number; // 1,048,576 UTF-16 units in visible-Y host-positioned text.
 }
 export type FlowCanvasColor =
   | "background"
@@ -104,6 +145,8 @@ export interface FlowCanvasFrame extends FlowToken {
   /** Full inventory, including clips omitted by indexed viewport queries. */
   readonly totalItems: number;
   readonly queryMode: "indexed-viewport" | "snapshot";
+  /** Exact profile acknowledged across all pages used by this frame. */
+  readonly shapingProfile: FlowCanvasShapingProfile;
   /** Native leaf visits across queries, or all legacy items. Excludes the
    * native index's initial construction and is not a timing measurement. */
   readonly scannedItems: number;

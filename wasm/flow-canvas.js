@@ -4,6 +4,9 @@
 import { validateOutlineBatch } from "./flow_outlines.mjs";
 import { FlowError, identity, coveringViewport, validateViewportPage } from "./flow_session.mjs";
 
+/** Host-owned horizontal layout with exact glyphs, source clusters and baselines. */
+export const HOST_POSITIONED_HORIZONTAL_PROFILE = "host-positioned-horizontal-v1";
+const BUNDLED_PROFILE = "bundled-simple-ltr";
 const fail = (code, message) => {
   throw new FlowError(code, message);
 };
@@ -16,6 +19,7 @@ const DEFAULT_LIMITS = Object.freeze({
   maxCachedGlyphs: 2048,
   maxCachedCommands: 262144,
   maxFrameCommands: 1048576,
+  maxSourceTextUnits: 1048576,
 });
 const MAX_DISPLAY_PATH_COMMANDS = 65536;
 const MAX_DISPLAY_TOTAL_PATH_COMMANDS = 262144;
@@ -151,6 +155,11 @@ function lineKey(plan) {
 function key(fontId, glyphId) {
   return `${fontId}/${glyphId}`;
 }
+function canvasProfile(value) {
+  if (value !== BUNDLED_PROFILE && value !== HOST_POSITIONED_HORIZONTAL_PROFILE)
+    fail("UNSUPPORTED_DISPLAY_ITEM", "unsupported Canvas shaping profile");
+  return value;
+}
 
 /** Exclusively owns the target's 2D drawing state, not its CSS size or session.
  * One immutable viewport is staged, then blitted after revision checks. Pixels
@@ -164,6 +173,8 @@ export class FlowCanvasRenderer {
   #cache = new Map();
   #cachedCommands = 0;
   #metrics = new Map();
+  #cacheOwner = null;
+  #providerKeys = new WeakMap();
   #abort = null;
   #disposed = false;
   #presented = null;
@@ -333,8 +344,10 @@ export class FlowCanvasRenderer {
     let offset = 0,
       total = null,
       totalBounds = null,
+      shapingProfile = null,
       glyphCount = 0,
       sourceHintUnits = 0,
+      sourceTextUnits = 0,
       frameCommands = 0,
       displayCommands = 0;
     let clips = [], scannedItems = 0, receivedItems = 0;
@@ -342,7 +355,9 @@ export class FlowCanvasRenderer {
       let page, next;
       if (indexed) {
         const query = { viewport, afterIndex: offset, limit: 256, glyphs: true, token: expected };
-        page = validateViewportPage(await read(session.viewport(query)), query, expected);
+        const received = await read(session.viewport(query));
+        const profile = canvasProfile(received?.shapingProfile);
+        page = validateViewportPage(received, query, expected, profile);
         next = page.nextIndex;
         scannedItems += page.visitedEntries;
       } else {
@@ -354,10 +369,14 @@ export class FlowCanvasRenderer {
           fail("INVALID_WASM_RESPONSE", "inconsistent drawing page");
         }
         if (page.total > this.#limits.maxScannedItems) fail("BUDGET_EXCEEDED", "drawing inventory exceeds scan budget");
-        if (page.shapingProfile !== "bundled-simple-ltr") fail("UNSUPPORTED_DISPLAY_ITEM", "Canvas currently supports the bundled flow profile");
         next = page.nextOffset;
         scannedItems += page.items.length;
       }
+      const profile = canvasProfile(page.shapingProfile);
+      if (shapingProfile !== null && profile !== shapingProfile)
+        fail("INVALID_WASM_RESPONSE", "drawing shaping profile changed between pages");
+      shapingProfile = profile;
+      const positioned = profile === HOST_POSITIONED_HORIZONTAL_PROFILE;
       if (scannedItems > this.#limits.maxScannedItems) fail("BUDGET_EXCEEDED", "drawing query exceeds scan budget");
       const boundsForPage = rect(page.totalBounds);
       if ((total !== null && page.total !== total) || (totalBounds !== null
@@ -400,7 +419,8 @@ export class FlowCanvasRenderer {
           fail("BUDGET_EXCEEDED", "too many visible drawing items");
         if (item.kind === "text") {
           const planning = textPlan(item, bounds, clip, this.#limits.maxGlyphs - glyphCount,
-            MAX_SOURCE_HINT_UNITS - sourceHintUnits);
+            MAX_SOURCE_HINT_UNITS - sourceHintUnits, positioned,
+            this.#limits.maxSourceTextUnits - sourceTextUnits);
           let part = planning.next();
           while (!part.done) {
             const pause = checkpoint(part.value);
@@ -410,6 +430,7 @@ export class FlowCanvasRenderer {
           const plan = part.value;
           glyphCount += plan.glyphs.length;
           sourceHintUnits += plan.sourceHintUnits;
+          sourceTextUnits += plan.sourceTextUnits;
           requireFont(plan.fontId);
           for (const glyph of plan.glyphs) {
             requireFont(glyph.fontId);
@@ -479,6 +500,22 @@ export class FlowCanvasRenderer {
       }
       if (next === null) break;
       offset = next;
+    }
+    // Bundled IDs identify immutable font bytes across sessions. Host IDs are
+    // scoped to the exact provider object: a captured system face named "1"
+    // must never reuse a different provider's outline or a bundled-font entry.
+    // A weak key avoids retaining the provider's source/resources after clear().
+    let cacheOwner = null;
+    if (shapingProfile === HOST_POSITIONED_HORIZONTAL_PROFILE) {
+      cacheOwner = this.#providerKeys.get(session);
+      if (!cacheOwner) {
+        cacheOwner = Object.freeze({});
+        this.#providerKeys.set(session, cacheOwner);
+      }
+    }
+    if (cacheOwner !== this.#cacheOwner) {
+      this.clearCache();
+      this.#cacheOwner = cacheOwner;
     }
     const retain = (id, glyphId, entry) => {
       const k = key(id, glyphId);
@@ -680,6 +717,7 @@ export class FlowCanvasRenderer {
       totalBounds,
       totalItems: total,
       queryMode: indexed ? "indexed-viewport" : "snapshot",
+      shapingProfile,
       scannedItems,
       receivedItems,
       visibleItems: plans.length,
@@ -729,13 +767,13 @@ export class FlowCanvasRenderer {
   }
 }
 
-function* textPlan(item, bounds, clip, glyphBudget, sourceHintBudget) {
-  const run = item.fontRun;
+function* textPlan(item, bounds, clip, glyphBudget, sourceHintBudget, positioned, sourceTextBudget) {
+  const run = positioned ? capturePositionedRun(item, glyphBudget, sourceTextBudget) : item.fontRun;
   if (
     !run ||
     run.coordinateSpace !== "fragment-utf8-and-utf16" ||
-    run.fontOrigin !== "bundled" ||
-    run.direction !== "ltr" ||
+    (positioned ? !["bundled", "system"].includes(run.fontOrigin) : run.fontOrigin !== "bundled") ||
+    (positioned ? !["ltr", "rtl"].includes(run.direction) : run.direction !== "ltr") ||
     !Array.isArray(run.glyphs) ||
     !Array.isArray(run.clusters) ||
     run.glyphCount !== run.glyphs.length ||
@@ -745,18 +783,27 @@ function* textPlan(item, bounds, clip, glyphBudget, sourceHintBudget) {
   ) {
     fail(
       "INVALID_WASM_RESPONSE",
-      "complete bundled LTR glyph/cluster data is required; request glyphs:true",
+      positioned ? "complete horizontal positioned glyph/cluster data is required"
+        : "complete bundled LTR glyph/cluster data is required; request glyphs:true",
     );
   }
   if (run.glyphs.length > glyphBudget) fail("BUDGET_EXCEEDED", "too many visible glyphs");
-  const size = number(item.fontSize, "font size", 1000000);
+  const bad = () => fail("INVALID_WASM_RESPONSE", "invalid positioned text data");
+  const size = number(positioned ? dataField(item, "fontSize", bad) : item.fontSize, "font size", 1000000);
   if (size <= 0 || size !== run.fontSize) fail("INVALID_WASM_RESPONSE", "font sizes disagree");
   const primaryFontId = identity(run.fontId), fontIds = new Set([primaryFontId]);
   const color = item.colorRole;
   const badFill = () => fail("INVALID_WASM_RESPONSE", "invalid text fill");
   const rawFill = dataField(item, "fill", badFill);
   const fill = rawFill === undefined ? null : rgba(rawFill, badFill);
-  const { baselineY, mathFallback } = textPlacement(item, bounds);
+  const { baselineY, mathFallback } = textPlacement(positioned ? {
+    baselineY: dataField(item, "baselineY", bad), mathFallback: dataField(item, "mathFallback", bad),
+  } : item, bounds);
+  if (positioned && baselineY === null)
+    fail("INVALID_WASM_RESPONSE", "host-positioned text requires an explicit baseline");
+  const totalAdvance = positioned ? number(run.totalAdvance, "total advance") : null;
+  if (positioned && (totalAdvance < 0 || !equalAdvance(bounds.width, totalAdvance)))
+    fail("INVALID_WASM_RESPONSE", "positioned text width differs from its run advance");
   const glyphs = new Array(run.glyphs.length);
   const plan = {
     kind: "text",
@@ -771,14 +818,18 @@ function* textPlan(item, bounds, clip, glyphBudget, sourceHintBudget) {
     baselineY,
     mathFallback,
     sourceHintUnits: 0,
+    sourceTextUnits: positioned ? run.text.length : 0,
   };
   if (run.clusters.length === 1 && glyphs.length === 0) {
-    plan.sourceHintUnits = yield* sourceHintPlan(item.text, run, bounds, primaryFontId, sourceHintBudget);
+    if (positioned) run.clusters[0] = capturePositionedCluster(run.clusters[0]);
+    plan.sourceHintUnits = yield* sourceHintPlan(positioned ? run.text : item.text, run, bounds, primaryFontId, sourceHintBudget);
     return plan;
   }
-  let count = 0;
+  const rtl = run.direction === "rtl";
+  let count = 0, sourceByteEnd = 0, sourceUtf16End = 0,
+    glyphEdge = rtl ? glyphs.length : 0, visualEdge = rtl ? totalAdvance : 0;
   for (let index = 0; index < run.clusters.length; index++) {
-    const cluster = run.clusters[index],
+    const cluster = positioned ? capturePositionedCluster(run.clusters[index]) : run.clusters[index],
       range = cluster?.glyphs;
     if (cluster?.index !== index || !Array.isArray(range) || range.length !== 2)
       fail("INVALID_WASM_RESPONSE", "invalid glyph cluster");
@@ -789,14 +840,24 @@ function* textPlan(item, bounds, clip, glyphBudget, sourceHintBudget) {
       advance = 0;
     const right = number(cluster.xEnd, "cluster end");
     if (x < 0 || right < x) fail("INVALID_WASM_RESPONSE", "reversed cluster geometry");
+    if (positioned) {
+      if ((rtl ? end : start) !== glyphEdge || !equalAdvance(rtl ? right : x, visualEdge))
+        fail("INVALID_WASM_RESPONSE", "positioned clusters do not follow their declared direction");
+      glyphEdge = rtl ? start : end;
+      visualEdge = rtl ? x : right;
+      ({ sourceByteEnd, sourceUtf16End } = yield* positionedSourceCluster(
+        run.text, cluster, sourceByteEnd, sourceUtf16End));
+    }
     const id = identity(cluster.fontId);
     fontIds.add(id);
     for (let j = start; j < end; j++) {
-      const glyph = run.glyphs[j];
+      const glyph = positioned ? capturePositionedGlyph(run.glyphs[j]) : run.glyphs[j];
       if (glyphs[j] || glyph?.clusterIndex !== index || glyph.fontId !== id)
         fail("INVALID_WASM_RESPONSE", "glyph ownership mismatch");
       const step = number(glyph.xAdvance, "glyph advance"),
         yOffset = number(glyph.yOffset, "glyph y offset");
+      if (positioned && step < 0)
+        fail("INVALID_WASM_RESPONSE", "positioned glyph advances must be nonnegative");
       if (glyph.yAdvance !== 0)
         fail("UNSUPPORTED_DISPLAY_ITEM", "vertical glyph advances require vertical layout");
       glyphs[j] = {
@@ -812,13 +873,83 @@ function* textPlan(item, bounds, clip, glyphBudget, sourceHintBudget) {
       count++;
       if (count % 128 === 0) yield 128;
     }
-    if (Math.abs(advance - (right - x)) > 0.02 + Math.abs(advance) * 0.00001)
+    if (!equalAdvance(right - x, advance))
       fail("INVALID_WASM_RESPONSE", "glyph advances disagree with cluster geometry");
   }
   if (count % 128) yield count % 128;
   if (count !== glyphs.length)
     fail("INVALID_WASM_RESPONSE", "glyphs are missing cluster ownership");
+  if (positioned && (sourceUtf16End !== run.text.length || glyphEdge !== (rtl ? 0 : glyphs.length)
+      || !equalAdvance(visualEdge, rtl ? 0 : totalAdvance)))
+    fail("INVALID_WASM_RESPONSE", "positioned clusters do not cover the complete run");
   return plan;
+}
+
+function equalAdvance(a, b) {
+  return Math.abs(a - b) <= 0.02 + Math.abs(b) * 0.00001;
+}
+
+// Capture bounded array membership and scalar metadata before cooperative
+// source/glyph admission yields. Later borrowed objects still pass validation;
+// already admitted geometry never reads mutable provider fields again.
+function capturePositionedRun(item, glyphBudget, sourceTextBudget) {
+  const bad = () => fail("INVALID_WASM_RESPONSE", "invalid positioned text data");
+  const raw = dataField(item, "fontRun", bad), text = dataField(item, "text", bad);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof text !== "string") bad();
+  if (text.length > sourceTextBudget) fail("BUDGET_EXCEEDED", "positioned source text exceeds the frame budget");
+  const run = { text };
+  for (const name of ["coordinateSpace", "fontId", "fontSize", "direction", "fontOrigin",
+    "totalAdvance", "glyphCount", "clusterCount"])
+    run[name] = dataField(raw, name, bad);
+  const glyphs = dataField(raw, "glyphs", bad), clusters = dataField(raw, "clusters", bad);
+  if (!Array.isArray(glyphs) || !Array.isArray(clusters)) bad();
+  if (glyphs.length > glyphBudget) fail("BUDGET_EXCEEDED", "too many visible glyphs");
+  run.glyphs = dataArray(glyphs, glyphBudget, bad);
+  run.clusters = dataArray(clusters, Math.max(glyphBudget, 1), bad);
+  return run;
+}
+
+function capturePositionedCluster(raw) {
+  const bad = () => fail("INVALID_WASM_RESPONSE", "invalid positioned source cluster");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) bad();
+  const cluster = {};
+  for (const name of ["index", "xStart", "xEnd", "fontId"])
+    cluster[name] = dataField(raw, name, bad);
+  for (const name of ["bytes", "utf16", "glyphs"])
+    cluster[name] = dataArray(dataField(raw, name, bad), 2, bad, 2);
+  return cluster;
+}
+
+function capturePositionedGlyph(raw) {
+  const bad = () => fail("INVALID_WASM_RESPONSE", "invalid positioned glyph");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) bad();
+  const glyph = {};
+  for (const name of ["glyphId", "clusterIndex", "fontId", "xAdvance", "yAdvance", "xOffset", "yOffset"])
+    glyph[name] = dataField(raw, name, bad);
+  return glyph;
+}
+
+function* positionedSourceCluster(text, cluster, sourceByteEnd, sourceUtf16End) {
+  const bad = () => fail("INVALID_WASM_RESPONSE", "positioned source clusters must cover exact Unicode boundaries");
+  const [byteStart, byteEnd] = cluster.bytes, [start, end] = cluster.utf16;
+  if (start !== sourceUtf16End || byteStart !== sourceByteEnd
+      || !Number.isSafeInteger(end) || end <= start || end > text.length
+      || !Number.isSafeInteger(byteEnd) || byteEnd <= byteStart || byteEnd > text.length * 3) bad();
+  let bytes = byteStart, work = 0;
+  for (let i = start; i < end; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (++i >= end) bad();
+      const low = text.charCodeAt(i);
+      if (!(low >= 0xdc00 && low <= 0xdfff)) bad();
+      bytes += 4;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) bad();
+    else bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
+    if (++work % 128 === 0) yield 128;
+  }
+  if (work % 128) yield work % 128;
+  if (bytes !== byteEnd) bad();
+  return { sourceByteEnd: byteEnd, sourceUtf16End: end };
 }
 
 // A hint-only fragment retains exact source coordinates without invented ink.

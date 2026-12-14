@@ -24,6 +24,9 @@ const endpoint = {
     if (workerData === "bad-query" && page?.queryKind === "viewport-v1") {
       page.viewport = { ...page.viewport, y: page.viewport.y + 1 };
     }
+    if (workerData === "host-profile" && page?.queryKind === "viewport-v1") {
+      page.shapingProfile = "host-positioned-horizontal-v1";
+    }
     parentPort.postMessage(message, transfer);
   },
 };

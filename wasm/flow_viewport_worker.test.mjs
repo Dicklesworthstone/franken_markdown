@@ -114,6 +114,12 @@ test("forged worker viewport echo closes the session before returning a page", a
   await assert.rejects(session.snapshot(), { code: "SESSION_DISPOSED" });
 });
 
+test("native worker viewport replies cannot negotiate a host-positioned Canvas profile", async (t) => {
+  const session = await create(t, "host-profile");
+  await assert.rejects(session.viewport({ viewport }), { code: "WORKER_PROTOCOL_ERROR" });
+  assert.equal(session.disposed, true);
+});
+
 test("queued cancellation remains recoverable and releases query budgets", async (t) => {
   const session = await create(t, "delayed");
   const active = session.viewport({ viewport });

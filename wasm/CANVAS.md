@@ -67,13 +67,98 @@ be an explicitly present, finite number with absolute value at most
 100,000,000. Filled contours must begin with M and close with Z. Empty glyphs,
 multiple contours, requested order and duplicate glyph IDs remain supported.
 
-Cubic support extends the outline-provider contract. Canvas providers still
-use the existing `bundled-simple-ltr` display profile, bundled font origins,
-LTR runs and measured cluster geometry. The native `createFlowSession` and
+Cubic support extends both supported outline-provider contracts. The native
+`bundled-simple-ltr` profile continues to require bundled font origins and LTR
+runs. The native `createFlowSession` and
 `createWorkerFlowSession` constructors select their existing bundled faces;
 they do not acquire a caller-font constructor through this protocol extension.
 Providers own the association between immutable font IDs, metrics and exact
 glyphs. Previously supported quadratic batches retain their format.
+
+### Host-positioned horizontal providers
+
+`HOST_POSITIONED_HORIZONTAL_PROFILE` is the exported literal
+`"host-positioned-horizontal-v1"`. A `CanvasFlowSession` provider may declare it
+on every snapshot or indexed viewport page to paint already positioned LTR and
+RTL text. This connects native `BidiLine`/`OwnedTextRun` output and captured host
+layout to the same Canvas backend. It requires no generated WASM package when
+the host supplies those snapshots and outlines itself.
+
+The provider owns shaping, wrapping, bidi resolution, source provenance and hit
+testing. Canvas consumes its immutable geometry. Each text item must have a
+finite `baselineY` inside its bounds, a complete `fontRun`, and a width matching
+`totalAdvance`. Glyph advances must be horizontal and nonnegative; marks may
+have zero advance and retain signed x/y offsets. Both `"bundled"` and `"system"`
+font origins are accepted only through this explicit profile. A system origin
+means an already captured face with exact provider-owned outlines and metrics;
+it does not request browser font selection or promise cross-platform shaping.
+
+Glyphs remain in visual paint order. Clusters remain in logical source order,
+with contiguous UTF-8 and UTF-16 coverage of `item.text`. Their glyph ranges and
+horizontal intervals must follow the declared `"ltr"` or `"rtl"` direction.
+Canvas validates surrogate boundaries and UTF-8 byte counts, then uses the
+existing glyph indices and positions without reversing them. For example, an
+RTL run for `بَب` can retain these two logical clusters:
+
+| Logical cluster | UTF-8 bytes | UTF-16 units | Visual glyph indices | Horizontal interval |
+| --- | --- | --- | --- | --- |
+| `بَ` | `[0, 4)` | `[0, 2)` | `[1, 3)` | `[5, 10]` |
+| `ب` | `[4, 6)` | `[2, 3)` | `[0, 1)` | `[0, 5]` |
+
+For a mixed-direction `BidiLine`, emit one text item per visual run at its native
+`origin_x`. Keep run-local source coordinates in `fontRun`; retain original
+source spans and the provider's line-level hit/selection API separately. A
+logical selection may have several visual rectangles. Pass those rectangles
+unchanged to `render(..., { selection })`; `hitTest` forwards document coordinates
+and the displayed token to the provider. Canvas never converts a cluster-local
+offset into a Markdown position.
+
+The public `HostPositionedCanvasSnapshot`, `HostPositionedCanvasViewportPage`
+and `HostPositionedCanvasTextItem` types describe the required shapes. Supply
+the same provider methods used by a native session:
+
+```js
+import {
+  FlowCanvasRenderer, HOST_POSITIONED_HORIZONTAL_PROFILE,
+} from "@franken-suite/franken-markdown/flow-canvas";
+
+// host owns an immutable layout snapshot, exact font inventory and hit service.
+const provider = {
+  get disposed() { return host.disposed; },
+  get token() { return host.token; },
+  get layoutOptions() { return host.layoutOptions; },
+  snapshot(query) {
+    return host.readSnapshot(query); // shapingProfile must equal the exported literal
+  },
+  glyphOutlines(fontId, glyphIds) { return host.readOutlines(fontId, glyphIds); },
+  hitTest(x, y, token) { return host.hitTest(x, y, token); },
+};
+const painter = new FlowCanvasRenderer(canvas);
+const frame = await painter.render(provider, { width: 640, height: 480 });
+console.assert(frame.shapingProfile === HOST_POSITIONED_HORIZONTAL_PROFILE);
+```
+
+Methods may return promises, including requests to a host-owned worker. For
+indexed reads, also supply `supportsViewport: true` and `viewport(query)` with
+the existing sparse cursor, exact query echo, effective clips and visit counts.
+Every page in one paint must declare the same profile. The bundled native
+direct/worker viewport facades continue to admit only their bundled profile;
+host transport is supplied independently through `CanvasFlowSession`.
+
+Host font IDs identify immutable captured faces within one provider object.
+The renderer isolates that provider's outline/metric cache from other providers
+and bundled sessions; switching owners clears the bounded cache. Reuse a provider
+object to retain warm paths, and assign a new font ID whenever captured font data
+changes. The cache uses weak provider keys and retains no source through them.
+Unknown profiles, malformed source/cluster geometry, missing baselines and
+unsupported vertical advances fail before publication. Existing revision fences,
+selection ownership, staging, cancellation and path/glyph budgets still apply.
+
+Host text admission additionally limits visible-Y text to 1,048,576 UTF-16 units
+per frame, lowered with `limits.maxSourceTextUnits`. Source scanning cooperates
+with the existing work scheduler. Array membership and scalar metadata are
+captured before yielding; later objects are validated when read, while admitted
+coordinates and source ranges cannot be changed by a provider during a yield.
 
 Direct facades and worker servers validate outlines before returning them.
 Worker clients also check the returned font identity, glyph IDs and complete
@@ -101,7 +186,7 @@ links and decorations retain the same native layout. A supplied baseline must
 be finite and lie within the line bounds, allowing only native f32 edge-rounding
 error. Invalid placement rejects the paint before publication.
 
-When `baselineY` is absent or null, Canvas preserves the existing presentation
+For bundled pages, when `baselineY` is absent or null, Canvas preserves the existing presentation
 policy: fragments sharing the same line top and height share a baseline derived
 from the largest actual-face ascent and descent, with remaining leading split
 above and below. Fragments across snapshot-page boundaries share that baseline.
@@ -281,6 +366,24 @@ contour fill, immutable caching, command budgets and failed-paint preservation.
 Its control coordinates come from the independent Source Sans 3 O reference in
 `tests/svg_cff_fonts_test.rs`; display runs, metrics and the recording Canvas
 are test fixtures. It proves consumer behavior, not native CFF decoding.
+
+`node --test wasm/flow_canvas_positioned.test.mjs` checks the explicit provider
+profile, RTL mark placement, exact UTF-8/UTF-16 coverage, captured system origins,
+cache isolation, limits and cancellation. Its native providers and recording
+surfaces are fixtures. The actual native producer/replay is a separate required
+invocation, never a missing-artifact skip:
+
+```sh
+cargo run -p fmd-font --no-default-features --example flow_canvas_provider > /tmp/flow-bidi.json
+node wasm/flow_canvas_positioned_smoke.mjs /tmp/flow-bidi.json
+```
+
+The replay consumes real `BidiLine` output and decoded outlines for the original
+test face, with independent HarfBuzz glyph/placement expectations. It exercises
+both paragraph directions, dense/indexed pages, direct and actual worker
+transport, disjoint native selections and exact hit forwarding. The recording
+Canvas proves consumer geometry and publication, not browser pixels or automatic
+Arabic support in bundled Markdown Flow.
 
 `python wasm/tests/run_flow_canvas.py --chromium /path/to/chromium` uses installed
 Python Playwright and Chromium to exercise the production Canvas renderer with

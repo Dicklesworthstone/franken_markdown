@@ -36,7 +36,7 @@ impl BrowserFlowSession {
             return Err(FlowLayoutError::BudgetExceeded("glyph outline batch").into());
         }
         let bytes = self.font_bytes(font_id)?;
-        let font = Font::parse(bytes.to_vec())
+        let font = Font::parse_static(bytes)
             .map_err(|error| FlowLayoutError::Shaping(error.to_string()))?;
         if font.units_per_em == 0 || font.ascent <= font.descent {
             return Err(FlowLayoutError::InvalidShapedRun.into());

@@ -24,8 +24,13 @@ const fallbackReason: string | undefined = literalFormula.mathFallback;
 literalFormula.baselineY = 12;
 // @ts-expect-error Fallback reasons are source metadata, never a boolean rendering switch.
 const invalidFallback: FlowTextItem = { ...literalFormula, mathFallback: true };
-// @ts-expect-error Display paths do not expand the narrower glyph outline protocol.
 const glyphCubic: FlowPathCommand = cubic;
+// @ts-expect-error Cubic glyph commands require two controls and one endpoint.
+const shortCubic: FlowPathCommand = ["C", 0, 1, 2, 3, 4];
+// @ts-expect-error Cubic glyph coordinates are numbers.
+const stringCubic: FlowPathCommand = ["C", 0, 1, "2", 3, 4, 5];
+// @ts-expect-error Glyph commands retain immutable control coordinates.
+glyphCubic[1] = 7;
 // @ts-expect-error Display commands cannot be mutated through the public type.
 mathPath.commands[0] = ["Z"];
 // @ts-expect-error Explicit color channels are immutable.
@@ -44,7 +49,7 @@ sync.glyphOutlines(123, [1]);
 new FlowCanvasRenderer(new OffscreenCanvas(1, 1), { fillText: true });
 // @ts-expect-error Complete immutable token required for explicit selection.
 await paint.render(b, { selection: { rectangles: [] } });
-void [path, remote, hit, mathReading, glyphCubic, baseline, fallbackReason, invalidFallback];
+void [path, remote, hit, mathReading, glyphCubic, shortCubic, stringCubic, baseline, fallbackReason, invalidFallback];
 paint.dispose();
 worker.dispose();
 sync.dispose();

@@ -1,5 +1,6 @@
 import { decodeFlowPdfVerification, encodeFlowPdfVerification, validateFlowExportBatchResult, validateFlowExportResult } from "./flow_export.mjs";
 import { sourceText, validateFlowPage, validateFlowSessionPolicy, validateFlowSourcePolicy, validateViewportPage } from "./flow_session.mjs";
+import { validateOutlineBatch } from "./flow_outlines.mjs";
 import {
   acknowledgedState,
   fields,
@@ -386,6 +387,19 @@ export async function createWorkerFlowSessionWith(factory, source, options = {},
               );
             }
           });
+        if (method === "glyphOutlines")
+          return pending.then((result) => {
+            try {
+              return validateOutlineBatch(result, normalized[0], normalized[1]);
+            } catch (error) {
+              rpc.dispose();
+              throw new FlowWorkerError(
+                "WORKER_PROTOCOL_ERROR",
+                "glyph outlines do not match the requested font and glyphs",
+                { cause: error },
+              );
+            }
+          });
         const pageKey = { snapshot: "items", readingOrder: "nodes", pendingAssets: "requests" }[method];
         if (pageKey || method === "hitTest" || method === "selectText")
           return pending.then((result) => {
@@ -721,7 +735,9 @@ export function installFlowWorker(endpoint, createSession) {
       }
       const state = { token: session.token, layout: session.layoutOptions };
       let transfer = [];
-      if (method === "verifyPdf") {
+      if (method === "glyphOutlines") {
+        validateOutlineBatch(value, normalized[0], normalized[1]);
+      } else if (method === "verifyPdf") {
         if (state.token.revision !== normalized[1].revision || state.token.layoutRevision !== normalized[1].layoutRevision)
           throw new FlowWorkerError("INVALID_WASM_RESPONSE", "verification result mismatched the current session");
         value = encodeFlowPdfVerification(value, normalized[1], normalized[0].maxOutputBytes, profile, normalized[0].appearance, smartPunctuation);

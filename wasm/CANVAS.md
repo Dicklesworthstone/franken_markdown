@@ -1,7 +1,9 @@
 # Measured flow to Canvas
 
-`./flow-canvas` draws the flow engine's actual glyph IDs through the existing
-Rust TrueType outline decoder. It does not use `fillText`, `measureText`, browser
+`./flow-canvas` draws exact glyph outlines for the flow engine's measured glyph
+IDs, or a compatible `CanvasFlowSession` provider. Bundled Flow sessions use the
+existing Rust TrueType outline decoder; providers may also supply cubic paths.
+It does not use `fillText`, `measureText`, browser
 font selection, another Markdown parser, or another shaping engine. Kerning,
 ligatures, source clusters, inline styles, and fallback font identities come
 from the existing display list. Both `./flow` and `./flow-worker` expose the
@@ -52,11 +54,32 @@ surface. This is a presentation backend, not a complete editor widget.
 
 ## Geometry and text fidelity
 
-Font outlines are M/L/Q/Z contours in baseline-relative, y-up font design units
+Font outlines are M/L/Q/C/Z contours in baseline-relative, y-up font design units
 with nonzero winding. Glyph positions use the display run's cluster geometry,
 advances and offsets, never an outline's nominal advance. Every actual glyph
 font ID is resolved independently, so a fallback face cannot be drawn with the
 primary face's metrics. No fonts are installed in the DOM.
+
+The cubic tuple is `["C", c1x, c1y, c2x, c2y, x, y]`: both control points
+and the endpoint are retained exactly and drawn with `bezierCurveTo`.
+Quadratic tuples continue to use `quadraticCurveTo`. Every coordinate must
+be an explicitly present, finite number with absolute value at most
+100,000,000. Filled contours must begin with M and close with Z. Empty glyphs,
+multiple contours, requested order and duplicate glyph IDs remain supported.
+
+Cubic support extends the outline-provider contract. Canvas providers still
+use the existing `bundled-simple-ltr` display profile, bundled font origins,
+LTR runs and measured cluster geometry. The native `createFlowSession` and
+`createWorkerFlowSession` constructors select their existing bundled faces;
+they do not acquire a caller-font constructor through this protocol extension.
+Providers own the association between immutable font IDs, metrics and exact
+glyphs. Previously supported quadratic batches retain their format.
+
+Direct facades and worker servers validate outlines before returning them.
+Worker clients also check the returned font identity, glyph IDs and complete
+path grammar against the captured request. Malformed provider responses and
+mismatched worker replies terminate that worker session; a typed request
+refusal such as `UNKNOWN_FONT` retains the existing recoverable behavior.
 
 Authored prose break hints retain source coordinates even when they paint no
 glyph. A hint-only fragment is admitted only when its complete nonempty text
@@ -248,7 +271,16 @@ both count toward `maxFrameCommands`, and both count toward `maxDrawCommands`.
 ## Tests
 
 `node --test wasm/flow_outlines.test.mjs` checks the native-wire boundary and a
-real worker round trip over an explicitly synthetic native provider.
+real worker round trip over an explicitly synthetic native provider. It covers
+exact cubic controls, mixed quadratic/cubic batches, every coordinate position,
+the command ceiling, and altered replies at both sides of the worker boundary.
+
+`node --test wasm/flow_canvas_cubic.test.mjs` checks cubic provider geometry
+through both snapshot and viewport reads, baseline/offset transforms, nonzero
+contour fill, immutable caching, command budgets and failed-paint preservation.
+Its control coordinates come from the independent Source Sans 3 O reference in
+`tests/svg_cff_fonts_test.rs`; display runs, metrics and the recording Canvas
+are test fixtures. It proves consumer behavior, not native CFF decoding.
 
 `python wasm/tests/run_flow_canvas.py --chromium /path/to/chromium` uses installed
 Python Playwright and Chromium to exercise the production Canvas renderer with

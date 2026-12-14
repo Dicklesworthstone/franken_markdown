@@ -58,15 +58,14 @@ export function validateOutlineBatch(batch, fontId, requested) {
     for (const command of glyph.commands) {
       if (!Array.isArray(command)) bad();
       const op = command[0];
-      const size = op === "M" || op === "L" ? 3 : op === "Q" ? 5 : op === "Z" ? 1 : 0;
-      if (
-        !size ||
-        command.length !== size ||
-        !command
-          .slice(1)
-          .every((n) => typeof n === "number" && Number.isFinite(n) && Math.abs(n) <= 100000000)
-      )
-        bad();
+      const size = op === "M" || op === "L" ? 3 : op === "Q" ? 5 : op === "C" ? 7 : op === "Z" ? 1 : 0;
+      if (!size || command.length !== size) bad();
+      // Visit every coordinate: sparse arrays must not skip numeric admission.
+      for (let coordinate = 1; coordinate < size; coordinate++) {
+        const n = command[coordinate];
+        if (!Object.hasOwn(command, coordinate) ||
+          typeof n !== "number" || !Number.isFinite(n) || Math.abs(n) > 100000000) bad();
+      }
       if (op === "M") {
         if (open) bad();
         open = true;

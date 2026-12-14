@@ -491,11 +491,13 @@ export function createFlowSession(
   options?: FlowCreateOptions,
 ): Promise<FlowSession>;
 
-/** Baseline-relative y-up font design units, filled with nonzero winding. */
+/** Baseline-relative y-up font design units, filled with nonzero winding.
+ * Providers may retain exact quadratic or cubic curves from their source face. */
 export type FlowPathCommand =
   | readonly ["M", number, number]
   | readonly ["L", number, number]
   | readonly ["Q", number, number, number, number]
+  | readonly ["C", number, number, number, number, number, number]
   | readonly ["Z"];
 export interface FlowGlyphOutline {
   readonly glyphId: number;

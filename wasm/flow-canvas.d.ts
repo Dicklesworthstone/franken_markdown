@@ -113,7 +113,7 @@ export interface FlowCanvasFrame extends FlowToken {
   readonly glyphs: number;
   readonly missingImages: number;
 }
-/** Draw exact bundled glyph outlines and native filled paths. The caller owns
+/** Draw exact quadratic/cubic glyph outlines and native filled paths. The caller owns
  * the session, CSS dimensions, scrolling, accessibility DOM and navigation.
  * Async/preparation failures preserve the prior frame. A browser allocation or
  * final blit failure cannot be rolled back. Dispose/clear revoke shown pixels.

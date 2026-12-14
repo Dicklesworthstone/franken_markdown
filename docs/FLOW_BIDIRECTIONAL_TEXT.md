@@ -57,6 +57,42 @@ Explicit table alignment remains physical left, center or right. Unspecified
 alignment follows the paragraph base direction. Table column measurement and
 final cell layout use the same directed shaper and shared work allowance.
 
+## Transactional editing
+
+`dep_invalidation::BidirectionalFlowSession` combines this layout path with
+the existing editor's source, asset and revision transactions. Construct it
+with `new` or `new_with_source_options`, an explicit base direction and the
+same five-argument shaping callback. `base_direction()` remains fixed for the
+session. Read-only source, display, dependency, asset and revision queries are
+available through the existing `FlowSession` interface.
+
+`edit`, `edit_many`, `replace_source`, `reflow`, `provide_asset`,
+`provide_assets`, `reload_assets` and `set_code_highlighting` all require a
+directed callback and preserve the selected rendering mode. The wrapper does
+not expose mutable access to an ordinary session, so a resize or asset
+completion cannot accidentally replace a directional display with an
+undirected one. Source options and optional syntax highlighting survive the
+same operations. The immutable base direction can be changed by constructing
+a new session from the desired source and resources.
+
+Every fallible layout completes before the new source, display, options,
+assets and revision are published. Stale revisions, invalid edits, bad asset
+batches, missing glyphs, unsupported text and budget failures preserve the
+previous snapshot. A caller's shaping callback still owns its own external
+side effects and font/resource lifetime; the session cannot roll those back.
+Asset reuse retains the existing explicit host authorization contract.
+
+For non-session callers, `to_bidirectional_highlighted_display_list` applies
+the same bounded syntax paint after directional layout. Highlighting does not
+reshape or reorder glyphs. Enabling smart punctuation preserves the source
+option through edits, but a generated character outside the admitted text
+profile is still refused.
+
+`tests/flow_bidi_session.rs` exercises actual parsing, shaping and display
+publication through edits, batches, resizes, image completion/reload and
+highlighting. It checks that failed operations preserve the complete prior
+snapshot and that successful updates match a fresh directional layout.
+
 ## Admission and current limits
 
 The profile admits the same Latin/basic Arabic letters and attached marks,

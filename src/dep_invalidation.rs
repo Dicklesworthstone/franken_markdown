@@ -22,7 +22,10 @@ mod matching;
 pub use edits::{FlowEdit, FlowEditBatchError, MAX_FLOW_EDITS};
 
 pub mod session;
-pub use session::{FlowAssetRemap, FlowAssetReuse, FlowSession, FlowSessionError, FlowUpdate};
+pub use session::{
+    BidirectionalFlowSession, FlowAssetRemap, FlowAssetReuse, FlowSession, FlowSessionError,
+    FlowUpdate,
+};
 
 /// A conservative lexical dependency candidate, not a second Markdown parser.
 #[derive(Clone, Debug, Eq, PartialEq)]

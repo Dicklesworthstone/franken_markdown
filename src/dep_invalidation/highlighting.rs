@@ -3,7 +3,7 @@
 
 use super::{
     DisplayList, FlowInlineStyle, FlowLayoutOptions, FlowSession, FlowSessionError, FlowTextRole,
-    OwnedTextRun, ResumableFlowDisplay, next_revision,
+    OwnedTextRun, ResumableFlowDisplay, SessionRenderer, next_revision, styled_renderer,
 };
 
 impl FlowSession {
@@ -33,39 +33,34 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.set_highlighting_rendered(enabled, &mut styled_renderer(shape))
+    }
+
+    pub(super) fn set_highlighting_rendered(
+        &mut self,
+        enabled: bool,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<(), FlowSessionError> {
         if enabled == self.code_highlighting {
             return Ok(());
         }
         let revision = next_revision(self.layout_revision)?;
-        let display = if enabled {
-            self.engine
-                .to_highlighted_display_list(self.options, shape)?
-        } else {
-            self.engine.to_styled_display_list(self.options, shape)?
-        };
+        let display = render(&self.engine, self.options, enabled)?;
         self.display = display;
         self.code_highlighting = enabled;
         self.layout_revision = revision;
         Ok(())
     }
 
-    // All session publication paths must pass here. Initial construction alone
-    // uses the old renderer directly because its mode is always false.
-    pub(super) fn render_candidate<F>(
+    // Session mutations preserve the chosen renderer and highlighting mode.
+    // Initial construction invokes that renderer with highlighting disabled.
+    pub(super) fn render_candidate(
         &self,
         engine: &ResumableFlowDisplay,
         options: FlowLayoutOptions,
-        shape: F,
-    ) -> Result<DisplayList, FlowSessionError>
-    where
-        F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
-    {
-        let display = if self.code_highlighting {
-            engine.to_highlighted_display_list(options, shape)?
-        } else {
-            engine.to_styled_display_list(options, shape)?
-        };
-        Ok(display)
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<DisplayList, FlowSessionError> {
+        Ok(render(engine, options, self.code_highlighting)?)
     }
 }
 

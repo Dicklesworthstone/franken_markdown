@@ -18,8 +18,29 @@ use std::fmt;
 
 #[path = "asset_batch.rs"]
 mod asset_batch;
+#[path = "bidirectional.rs"]
+mod bidirectional;
 #[path = "highlighting.rs"]
 mod highlighting;
+pub use bidirectional::BidirectionalFlowSession;
+
+pub(super) type SessionRenderer<'a> = dyn FnMut(&ResumableFlowDisplay, FlowLayoutOptions, bool) -> Result<DisplayList, FlowLayoutError>
+    + 'a;
+
+pub(super) fn styled_renderer<F>(
+    mut shape: F,
+) -> impl FnMut(&ResumableFlowDisplay, FlowLayoutOptions, bool) -> Result<DisplayList, FlowLayoutError>
+where
+    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+{
+    move |engine, options, highlighted| {
+        if highlighted {
+            engine.to_highlighted_display_list(options, &mut shape)
+        } else {
+            engine.to_styled_display_list(options, &mut shape)
+        }
+    }
+}
 
 /// Reusing an unchanged URL is unsafe unless the host also knows its bytes and
 /// authorization are unchanged. The conservative default discards all assets.
@@ -158,8 +179,28 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        Self::new_rendered(
+            source,
+            batch_size,
+            limits,
+            options,
+            profile,
+            smart_punctuation,
+            &mut styled_renderer(shape),
+        )
+    }
+
+    fn new_rendered(
+        source: &str,
+        batch_size: usize,
+        limits: FlowDisplayLimits,
+        options: FlowLayoutOptions,
+        profile: Option<crate::Profile>,
+        smart_punctuation: bool,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<Self, FlowSessionError> {
         let engine = completed(source, batch_size, 1, limits, profile, smart_punctuation)?;
-        let display = engine.to_styled_display_list(options, shape)?;
+        let display = render(&engine, options, false)?;
         let graph = DependencyGraph::scan_with_source_options(source, profile, smart_punctuation);
         Ok(Self {
             engine,
@@ -221,6 +262,23 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.edit_rendered(
+            expected_revision,
+            span,
+            replacement,
+            reuse,
+            &mut styled_renderer(shape),
+        )
+    }
+
+    pub(super) fn edit_rendered(
+        &mut self,
+        expected_revision: u64,
+        span: SourceSpan,
+        replacement: &str,
+        reuse: FlowAssetReuse,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<FlowUpdate, FlowSessionError> {
         self.check_revision(expected_revision)?;
         let current = span
             .slice(self.source())
@@ -243,7 +301,7 @@ impl FlowSession {
         source.push_str(&self.source()[..span.start]);
         source.push_str(replacement);
         source.push_str(&self.source()[span.end..]);
-        self.replace_source(expected_revision, &source, reuse, shape)
+        self.replace_source_rendered(expected_revision, &source, reuse, render)
     }
 
     /// Atomically replace source and its fully shaped display. References are
@@ -259,6 +317,21 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.replace_source_rendered(
+            expected_revision,
+            source,
+            reuse,
+            &mut styled_renderer(shape),
+        )
+    }
+
+    pub(super) fn replace_source_rendered(
+        &mut self,
+        expected_revision: u64,
+        source: &str,
+        reuse: FlowAssetReuse,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<FlowUpdate, FlowSessionError> {
         self.check_revision(expected_revision)?;
         if source == self.source() {
             return Ok(self.no_change());
@@ -285,7 +358,7 @@ impl FlowSession {
         } else {
             Vec::new()
         };
-        let display = self.render_candidate(&candidate, self.options, shape)?;
+        let display = self.render_candidate(&candidate, self.options, render)?;
         // The only publication point. Every fallible operation preceded it.
         self.engine = candidate;
         self.graph = graph;
@@ -311,8 +384,16 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.reflow_rendered(options, &mut styled_renderer(shape))
+    }
+
+    pub(super) fn reflow_rendered(
+        &mut self,
+        options: FlowLayoutOptions,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<(), FlowSessionError> {
         let revision = next_revision(self.layout_revision)?;
-        let display = self.render_candidate(&self.engine, options, shape)?;
+        let display = self.render_candidate(&self.engine, options, render)?;
         self.display = display;
         self.options = options;
         self.layout_revision = revision;
@@ -346,6 +427,14 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.reload_assets_rendered(expected_revision, &mut styled_renderer(shape))
+    }
+
+    pub(super) fn reload_assets_rendered(
+        &mut self,
+        expected_revision: u64,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<(), FlowSessionError> {
         self.check_revision(expected_revision)?;
         let revision = next_revision(self.revision())?;
         let layout_revision = next_revision(self.layout_revision)?;
@@ -357,7 +446,7 @@ impl FlowSession {
             self.profile(),
             self.smart_punctuation(),
         )?;
-        let display = self.render_candidate(&candidate, self.options, shape)?;
+        let display = self.render_candidate(&candidate, self.options, render)?;
         self.engine = candidate;
         self.display = display;
         self.layout_revision = layout_revision;

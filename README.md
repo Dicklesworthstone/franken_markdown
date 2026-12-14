@@ -188,6 +188,9 @@ the exact script and direction for each shaped fragment. Headings, lists, quotes
 and tables share the same bounded layout path. Applications supply their own
 qualified fonts; the bundled browser profile keeps its existing coverage. See
 [Flow bidirectional text](docs/FLOW_BIDIRECTIONAL_TEXT.md) for the API and limits.
+`BidirectionalFlowSession` preserves the same direction and shaping contract
+through edits, resizes, image completion and syntax highlighting, publishing
+each update only after the complete layout succeeds.
 
 ### Portable Flow projects
 

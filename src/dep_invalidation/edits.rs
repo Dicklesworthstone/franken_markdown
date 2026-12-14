@@ -1,5 +1,6 @@
 //! Atomic multi-range editor transactions in pre-edit UTF-8 coordinates.
 
+use super::session::{SessionRenderer, styled_renderer};
 use super::{FlowAssetReuse, FlowSession, FlowSessionError, FlowUpdate};
 use crate::flow_display::{FlowInlineStyle, FlowTextRole};
 use crate::span::SourceSpan;
@@ -85,6 +86,16 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.edit_many_rendered(expected_revision, edits, reuse, &mut styled_renderer(shape))
+    }
+
+    pub(super) fn edit_many_rendered(
+        &mut self,
+        expected_revision: u64,
+        edits: &[FlowEdit<'_>],
+        reuse: FlowAssetReuse,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<FlowUpdate, FlowEditBatchError> {
         if expected_revision != self.revision() {
             return Err(FlowSessionError::StaleRevision {
                 expected: self.revision(),
@@ -99,10 +110,10 @@ impl FlowSession {
         )?;
         match source {
             Some(source) => self
-                .replace_source(expected_revision, &source, reuse, shape)
+                .replace_source_rendered(expected_revision, &source, reuse, render)
                 .map_err(Into::into),
             None => self
-                .edit(expected_revision, SourceSpan::new(0, 0), "", reuse, shape)
+                .edit_rendered(expected_revision, SourceSpan::new(0, 0), "", reuse, render)
                 .map_err(Into::into),
         }
     }

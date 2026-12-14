@@ -3,12 +3,12 @@
 
 use super::{AccessibleReadingRole, DisplayItem, DisplayList, DisplayRect, DisplayTextRun};
 use crate::flow_display::{
-    DisplayBlock, FlowInlineStyle, FlowLayoutError, FlowLayoutOptions, FlowTextRole,
-    ResumableFlowDisplay,
+    DisplayBlock, FlowInlineStyle, FlowLayoutError, FlowLayoutOptions, FlowShapingContext,
+    FlowTextRole, ResumableFlowDisplay,
 };
 use crate::highlight::{self, Span, Tok};
 use crate::span::SourceSpan;
-use crate::text::{OwnedTextRun, RunGlyph, TextCluster};
+use crate::text::{Direction, OwnedTextRun, RunGlyph, TextCluster};
 use std::collections::HashSet;
 
 #[path = "code_hosts.rs"]
@@ -44,6 +44,35 @@ impl ResumableFlowDisplay {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.check_highlighting_budget(options)?;
+        let list = self.to_styled_display_list(options, shape)?;
+        paint(self.blocks(), list, options.max_items)
+    }
+
+    /// Apply the same bounded code paint to a paragraph-resolved display.
+    /// Directional layout, logical source and existing glyph clusters remain
+    /// authoritative; syntax coloring never reshapes or reorders code.
+    pub fn to_bidirectional_highlighted_display_list<F>(
+        &self,
+        options: FlowLayoutOptions,
+        direction: Direction,
+        shape: F,
+    ) -> Result<DisplayList, FlowLayoutError>
+    where
+        F: FnMut(
+            &str,
+            f32,
+            FlowTextRole,
+            FlowInlineStyle,
+            FlowShapingContext,
+        ) -> Result<OwnedTextRun, String>,
+    {
+        self.check_highlighting_budget(options)?;
+        let list = self.to_bidirectional_display_list(options, direction, shape)?;
+        paint(self.blocks(), list, options.max_items)
+    }
+
+    fn check_highlighting_budget(&self, options: FlowLayoutOptions) -> Result<(), FlowLayoutError> {
         let mut bytes = 0usize;
         for block in self.blocks() {
             if let DisplayBlock::CodeBlock {
@@ -63,8 +92,7 @@ impl ResumableFlowDisplay {
                     .ok_or(FlowLayoutError::BudgetExceeded("total syntax source bytes"))?;
             }
         }
-        let list = self.to_styled_display_list(options, shape)?;
-        paint(self.blocks(), list, options.max_items)
+        Ok(())
     }
 }
 

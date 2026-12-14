@@ -4,7 +4,7 @@
 
 use super::{
     AssetResult, FlowDisplayError, FlowInlineStyle, FlowSession, FlowSessionError, FlowTextRole,
-    OwnedTextRun, completed, next_revision,
+    OwnedTextRun, SessionRenderer, completed, next_revision, styled_renderer,
 };
 use std::collections::HashSet;
 
@@ -36,6 +36,14 @@ impl FlowSession {
     where
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
+        self.provide_assets_rendered(results, &mut styled_renderer(shape))
+    }
+
+    pub(super) fn provide_assets_rendered(
+        &mut self,
+        results: Vec<AssetResult>,
+        render: &mut SessionRenderer<'_>,
+    ) -> Result<(), FlowSessionError> {
         if results.is_empty() {
             return Ok(());
         }
@@ -75,7 +83,7 @@ impl FlowSession {
         for result in results {
             candidate.provide_asset(result)?;
         }
-        let display = self.render_candidate(&candidate, self.options, shape)?;
+        let display = self.render_candidate(&candidate, self.options, render)?;
         self.engine = candidate;
         self.display = display;
         self.layout_revision = revision;

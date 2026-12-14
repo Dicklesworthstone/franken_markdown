@@ -61,6 +61,9 @@ impl BrowserFlowError {
             }
             Self::Session(FlowSessionError::SourceBudgetExceeded { .. })
             | Self::Session(FlowSessionError::Input(FlowDisplayError::BudgetExceeded(_)))
+            | Self::Session(FlowSessionError::Layout(FlowLayoutError::Bidirectional(
+                crate::text::text_run::bidi::LineError::BudgetExceeded,
+            )))
             | Self::Session(FlowSessionError::Layout(FlowLayoutError::BudgetExceeded(_))) => {
                 "BUDGET_EXCEEDED"
             }

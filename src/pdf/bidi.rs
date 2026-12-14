@@ -14,8 +14,10 @@ use std::sync::Arc;
 mod breaking;
 mod cells;
 mod detection;
+mod toc;
 
 pub(super) use cells::layout_cell;
+pub(super) use toc::layout_title as layout_toc_title;
 
 /// Paragraph resolution and shaping need only the actual faces and link
 /// identities. Keeping this separate lets measured cells reuse the same
@@ -52,7 +54,7 @@ pub(super) fn check(faces: &Faces) -> Result<()> {
 pub(super) fn validate_unretained(text: &str) -> Result<()> {
     if needed(text) {
         Err(RenderError::InvalidInput(failure(
-            "this text container has no paragraph-aware layout; use a prose paragraph, heading, list item, table cell or running text",
+            "this text container has no paragraph-aware layout; use a prose paragraph, heading, list item, table cell, table of contents or running text",
         )))
     } else {
         Ok(())

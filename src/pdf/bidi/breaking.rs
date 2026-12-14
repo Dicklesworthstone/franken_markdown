@@ -164,7 +164,8 @@ pub(super) fn layout(
             link_targets: &cx.links.targets,
         },
         &mut budget,
-    )?;
+    )
+    .map_err(FitError::message)?;
     let mut lines: Vec<_> = fitted
         .into_iter()
         .map(|fitted| Line {
@@ -208,6 +209,30 @@ pub(super) struct FittedLine {
     pub(super) width: f32,
 }
 
+/// Only geometric failure admits a wider TOC retry. Font, script and work
+/// budget errors remain transactional refusals at the original source.
+pub(super) enum FitError {
+    ClusterExceedsMeasure,
+    Invalid(String),
+}
+
+impl From<String> for FitError {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
+impl FitError {
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::ClusterExceedsMeasure => {
+                failure("a single shaped cluster exceeds its available measure")
+            }
+            Self::Invalid(reason) => reason,
+        }
+    }
+}
+
 /// Keep the table's greedy packing policy, using the same word/cluster items
 /// as prose. The shared final fitting pass checks the actual contextual glyphs
 /// after every break, so neither Arabic joining nor a ligature/mark cluster is
@@ -218,12 +243,12 @@ pub(super) fn cell_layout(
     width: f32,
     size: f32,
     cx: ShapingCx<'_>,
-) -> std::result::Result<Vec<FittedLine>, String> {
+    budget: &mut ShapeBudget,
+) -> std::result::Result<Vec<FittedLine>, FitError> {
     if !width.is_finite() || width <= 0.0 {
-        return Err(failure("a table cell needs a finite positive measure"));
+        return Err(failure("a wrapped line needs a finite positive measure").into());
     }
-    let mut budget = ShapeBudget::new();
-    let items = build(source, paragraph, width, size, cx, &mut budget)?;
+    let items = build(source, paragraph, width, size, cx, budget)?;
     let mut ranges = Vec::new();
     let mut start = None;
     let mut end = 0;
@@ -272,7 +297,7 @@ pub(super) fn cell_layout(
         false,
         false,
         cx,
-        &mut budget,
+        budget,
     )
 }
 
@@ -289,7 +314,7 @@ fn fit_ranges(
     align_right: bool,
     cx: ShapingCx<'_>,
     budget: &mut ShapeBudget,
-) -> std::result::Result<Vec<FittedLine>, String> {
+) -> std::result::Result<Vec<FittedLine>, FitError> {
     let mut lines = Vec::new();
     let paragraph_end = source.text.trim_end_matches(' ').len();
     let mut source_cursor = 0;
@@ -298,7 +323,7 @@ fn fit_ranges(
             source_cursor += 1;
         }
         if range.start != source_cursor {
-            return Err(failure("line breaking changed the retained logical source"));
+            return Err(failure("line breaking changed the retained logical source").into());
         }
         source_cursor = range.end;
         let mut start = range.start;
@@ -343,9 +368,7 @@ fn fit_ranges(
                 end = word_end
                     .or(candidate)
                     .filter(|&at| at > start)
-                    .ok_or_else(|| {
-                        failure("a single shaped cluster exceeds its available measure")
-                    })?;
+                    .ok_or(FitError::ClusterExceedsMeasure)?;
                 while source.text.as_bytes().get(end.saturating_sub(1)) == Some(&b' ') {
                     end -= 1;
                 }
@@ -401,9 +424,7 @@ fn fit_ranges(
         }
     }
     if !source.text[source_cursor..].chars().all(|ch| ch == ' ') {
-        return Err(failure(
-            "line layout did not consume the complete logical paragraph",
-        ));
+        return Err(failure("line layout did not consume the complete logical paragraph").into());
     }
     Ok(lines)
 }

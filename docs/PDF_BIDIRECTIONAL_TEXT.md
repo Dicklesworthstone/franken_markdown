@@ -1,7 +1,7 @@
 # Bidirectional text in PDF
 
 The PDF renderer recognizes directional text in prose, headings, list items,
-blockquotes, table cells and running headers/footers. It uses the bounded
+blockquotes, table cells, table-of-contents titles and running headers/footers. It uses the bounded
 Latin/basic Arabic paragraph profile from `fmd-font` and resolves the complete
 logical paragraph before line breaking, then shapes and visually reorders each
 final line. An authored hard break keeps
@@ -97,6 +97,26 @@ source must pass script, font and shaping admission before truncation, so an
 unsupported suffix cannot disappear behind an ellipsis. Retained glyph ink is
 checked against the available running margins and rule clearance.
 
+### Table of contents
+
+Generated TOC titles use the same paragraph resolution, contextual shaping and
+cluster-safe wrapping as directional table cells. The complete title keeps its
+original base direction across continuation lines, with retained glyph ink
+included in line heights before pagination. Chapter titles in book tables of
+contents use this path too.
+
+Title indentation, dot leaders and the page-number column keep their physical
+positions. Each title line, its leaders and its page label link to the original
+heading or chapter. Logical text keeps the title before its page label, including
+a separator on narrow rows that have no room for dot leaders.
+
+If the page-number column leaves too little room for an intact title cluster,
+the title retries across the full available width. A page label that still
+cannot share the final title line receives its own baseline, counted during
+pagination and TOC page-number convergence. Both fitting attempts share one
+shaping budget. Only geometric overflow permits this retry; unsupported source,
+fonts and exhausted budgets remain errors.
+
 ## Current boundaries
 
 This is a bounded native paragraph adapter, not full Unicode script support.
@@ -107,7 +127,7 @@ shaping budgets remain errors.
 The paragraph limit is 65,536 scalars; each shaped word and physical line
 also obeys the narrower 4,096-scalar shaping limit.
 
-Directional fenced code, table-of-contents entries and SVG text do not yet have
+Directional fenced code and SVG text do not yet have
 paragraph-aware integration and are explicitly refused. Within directional prose, inline images, formulas,
 discretionary controls and generated superscript footnote citations remain
 outside the profile, including inside directional cells. An Arabic word must
@@ -144,6 +164,11 @@ also checks Noto Kufi and Naskh geometry inside table cells.
 physical alignment, per-page template expansion, artifact isolation, emission
 parity, cluster-safe truncation and complete-source admission. Production Kufi
 and Naskh references also run independently in both headers and footers.
+
+`tests/pdf_bidi_toc.rs` exercises real generated TOC titles, retained glyphs,
+wrapped source, page links and strict admission. The production-font consumer
+suite compares TOC title positions with eighteen saved Kufi and Naskh cases,
+isolating title glyphs from body headings, dot leaders and page labels.
 
 `tests/production_arabic_consumers.rs` also renders nine independent HarfBuzz
 cases with each complete production Kufi and Naskh face. It checks actual PDF

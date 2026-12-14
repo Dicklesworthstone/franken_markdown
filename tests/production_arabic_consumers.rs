@@ -381,6 +381,102 @@ fn production_arabic_running_footers_paint_independent_glyph_positions_and_logic
     assert_pdf_consumer_geometry(PdfConsumer::Footer);
 }
 
+/// Select the complete TOC row's ActualText scope. Body headings use the same
+/// source at a different size; leaders and page labels use ordinary TJ shows.
+fn toc_title_positions(stream: &str, logical_row: &str) -> Vec<(f32, f32)> {
+    let actual = actual_text(logical_row);
+    let encoded = actual.strip_prefix("/ActualText ").unwrap();
+    let mut scopes = Vec::new();
+    let mut matching_scopes = 0;
+    let mut labels = 0;
+    let mut matrix = [0.0; 6];
+    let mut painted = Vec::new();
+    for operation in pdf_content::operations(stream) {
+        match operation.operator {
+            "BDC" | "BMC" => {
+                let matching = operation
+                    .operands
+                    .windows(2)
+                    .any(|pair| pair == ["/ActualText", encoded]);
+                matching_scopes += usize::from(matching);
+                scopes.push(matching || scopes.last().copied().unwrap_or(false));
+            }
+            "EMC" => {
+                scopes.pop().expect("balanced marked content");
+            }
+            "Tm" => matrix = std::array::from_fn(|i| operation.operands[i].parse().unwrap()),
+            "Tj" if scopes.last() == Some(&true) => {
+                let ids = pdf_content::glyph_ids(&operation);
+                assert_eq!(
+                    ids.len(),
+                    1,
+                    "retained title glyphs have individual matrices"
+                );
+                assert_ne!(ids[0], 0, "production Arabic must not paint .notdef");
+                painted.push((matrix[4], matrix[5]));
+            }
+            "TJ" if scopes.last() == Some(&true) => labels += 1,
+            _ => {}
+        }
+    }
+    assert!(scopes.is_empty());
+    assert_eq!(matching_scopes, 1, "one logical TOC row");
+    assert!(labels >= 1, "the TOC row includes its page label");
+    painted
+}
+
+#[test]
+fn production_arabic_toc_titles_paint_independent_glyph_positions_and_logical_text() {
+    for &(bytes, oracle) in FACES {
+        for case in references(oracle) {
+            let options = pdf_options(bytes);
+            let source = format!("# {}\n\n[[TOC]]\n", case.source);
+            let pdf = render_pdf(&source, &options).unwrap();
+            let streams = pdf_content::page_content_streams(&pdf);
+            assert_eq!(streams.len(), 1);
+            let layer = verification_text_layer(&parse_markdown(&source), &options).unwrap();
+            let rows = layer.pages[0]
+                .runs
+                .iter()
+                .filter(|run| run.kind == "paragraph" && run.text.starts_with(case.source))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "{}", case.name);
+            near(rows[0].size, SIZE, case.name);
+            let suffix = rows[0].text.strip_prefix(case.source).unwrap();
+            assert_eq!(suffix.replace([' ', '.'], ""), "1");
+            assert!(
+                suffix.starts_with(' '),
+                "the page label is separated from its title"
+            );
+            let painted = toc_title_positions(&streams[0], &rows[0].text);
+            let mut pen = 0.0;
+            let expected = case
+                .glyphs
+                .iter()
+                .map(|glyph| {
+                    let position = (
+                        (pen + glyph[5] as f32) * SIZE / 1000.0,
+                        glyph[6] as f32 * SIZE / 1000.0,
+                    );
+                    pen += glyph[3] as f32;
+                    position
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(painted.len(), expected.len(), "{}", case.name);
+            for (painted, expected) in normalized(painted).into_iter().zip(normalized(expected)) {
+                near(painted.0, expected.0, case.name);
+                near(painted.1, expected.1, case.name);
+            }
+            assert!(
+                layer.pages[0]
+                    .runs
+                    .iter()
+                    .all(|run| run.overshoot.is_none())
+            );
+        }
+    }
+}
+
 #[test]
 fn production_arabic_editor_keeps_joined_marks_through_edits_and_wrapping() {
     for &(bytes, oracle) in FACES {

@@ -4094,35 +4094,46 @@ fn layout_pdf_toc(max_depth: Option<u8>, indent: f32, out: &mut Vec<Line>, cx: &
         let mut toks = Vec::new();
         push_text_tokens(&title, F_BODY, false, None, &mut toks);
         apply_symbol_fallback(&mut toks, cx.faces);
-        let wrap = |width: f32| {
-            wrap_cell_styled(&toks, width.max(1.0), font_size, cx.faces, &cx.width_cache)
-        };
-        let mut wrapped = wrap(title_width);
-        // A hanging list can leave less than one intact title glyph beside
-        // the page label. Reflow the title across the actual available width.
-        // If the last baseline still cannot accommodate both, count the label
-        // as its own row during pagination and TOC page-number convergence.
-        if wrapped.iter().any(|row| row.width > title_width + 0.01) {
-            wrapped = wrap(right_x - left_x);
-            if wrapped
-                .last()
-                .is_some_and(|row| row.width > title_width + 0.01)
-            {
-                wrapped.push(CellWrapLine {
-                    runs: Vec::new(),
-                    width: 0.0,
-                });
+        let (wrapped, directional) = if let Some(wrapped) =
+            bidi::layout_toc_title(&toks, title_width, right_x - left_x, font_size, cx.faces)
+        {
+            (wrapped, true)
+        } else {
+            let wrap = |width: f32| {
+                wrap_cell_styled(&toks, width.max(1.0), font_size, cx.faces, &cx.width_cache)
+            };
+            let mut wrapped = wrap(title_width);
+            // A hanging list can leave less than one intact title glyph beside
+            // the page label. Reflow the title across the actual available width.
+            // If the last baseline still cannot accommodate both, count the label
+            // as its own row during pagination and TOC page-number convergence.
+            if wrapped.iter().any(|row| row.width > title_width + 0.01) {
+                wrapped = wrap(right_x - left_x);
+                if wrapped
+                    .last()
+                    .is_some_and(|row| row.width > title_width + 0.01)
+                {
+                    wrapped.push(CellWrapLine {
+                        runs: Vec::new(),
+                        width: 0.0,
+                    });
+                }
             }
-        }
+            (wrapped, false)
+        };
         let count = wrapped.len();
         let group = cx.alloc_flow();
+        let entry_start = out.len();
         for (index, row) in wrapped.into_iter().enumerate() {
             let last = index + 1 == count;
             let mut x = left_x;
             let mut segs = Vec::with_capacity(row.runs.len() + 2);
             for run in row.runs {
                 segs.push(Seg {
-                    x,
+                    x: run
+                        .positioned
+                        .as_ref()
+                        .map_or(x, |positioned| left_x + positioned.x),
                     slot: run.slot,
                     text_hash: seg_text_hash(&run.text),
                     text: run.text,
@@ -4134,13 +4145,19 @@ fn layout_pdf_toc(max_depth: Option<u8>, indent: f32, out: &mut Vec<Line>, cx: &
                     note_spans: crate::pdf::note_tags::Spans::default(),
                     width: run.width,
                     expansion_permille: 0,
-                    positioned: None,
+                    positioned: run.positioned.map(|positioned| positioned.run),
                 });
                 x += run.width;
             }
             if last {
                 // A label-only row has no title to connect with dot leaders.
-                let title_end = if segs.is_empty() { right_x } else { x };
+                let title_end = if segs.is_empty() {
+                    right_x
+                } else if directional {
+                    left_x + row.width
+                } else {
+                    x
+                };
                 append_pdf_toc_page(
                     &mut segs, &target, title_end, right_x, &page_str, font_size, cx,
                 );
@@ -4185,6 +4202,9 @@ fn layout_pdf_toc(max_depth: Option<u8>, indent: f32, out: &mut Vec<Line>, cx: &
                 image: None,
             });
         }
+        if directional {
+            text_positioning::stamp_lines(&mut out[entry_start..], cx.faces);
+        }
     }
     gap(out, 10.0);
 }
@@ -4211,7 +4231,7 @@ fn append_pdf_toc_page(
         cached_shaped_width(cx.faces, &cx.width_cache, F_BODY, page_str, fs).to_points_f32();
     let avail_dots = (right_x - title_end - page_w - 2.0 * space_w).max(0.0);
 
-    let (dots_str, dots_w) = if avail_dots > (dot_w + space_w) * 2.0 {
+    let (mut dots_str, mut dots_w) = if avail_dots > (dot_w + space_w) * 2.0 {
         let step = (dot_w + space_w).max(1.0);
         let count = ((avail_dots / step).floor() as usize).max(2);
         let s = " .".repeat(count);
@@ -4220,6 +4240,15 @@ fn append_pdf_toc_page(
     } else {
         (String::new(), 0.0)
     };
+
+    if segs.iter().any(|segment| segment.positioned.is_some()) {
+        // Logical ActualText needs a separator before its page number even
+        // when the physical gap cannot hold dot leaders. The reserved gap
+        // includes this trailing space, leaving visible dots and digits fixed.
+        dots_str.push(' ');
+        dots_w =
+            cached_shaped_width(cx.faces, &cx.width_cache, F_BODY, &dots_str, fs).to_points_f32();
+    }
 
     if !dots_str.is_empty() {
         let dots_seg = Seg {

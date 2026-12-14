@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Bidirectional PDF tables of contents:** generated heading and chapter titles
+  retain contextual Arabic glyphs, mark positions and logical reading text
+  through wrapping, font subsetting and painting. Physical indentation, leaders,
+  page-number columns and destination links stay aligned. Narrow titles can use
+  the full width and place the page label on its own baseline, with both fitting
+  attempts sharing one shaping budget and participating in page convergence.
 - **Bidirectional PDF running headers and footers:** expanded titles, chapter
   and section names, and page templates retain contextual Arabic glyphs and
   logical text inside pagination artifacts. Physical slot alignment uses shaped

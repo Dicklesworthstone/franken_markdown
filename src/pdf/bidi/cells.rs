@@ -33,6 +33,7 @@ fn layout_inner(
 ) -> std::result::Result<Vec<CellWrapLine>, String> {
     let source = Source::new(tokens)?;
     let paragraph = BidiParagraph::with_auto_direction(&source.text).map_err(failure)?;
+    let mut budget = ShapeBudget::new();
     let lines = breaking::cell_layout(
         &source,
         &paragraph,
@@ -44,7 +45,17 @@ fn layout_inner(
             // resolves it. Shaping still enforces source link boundaries.
             link_targets: &[],
         },
-    )?;
+        &mut budget,
+    )
+    .map_err(breaking::FitError::message)?;
+    into_cell_lines(&source, lines)
+}
+
+/// Cell-style consumers retain logical ownership independently of visual x.
+pub(super) fn into_cell_lines(
+    source: &Source,
+    lines: Vec<breaking::FittedLine>,
+) -> std::result::Result<Vec<CellWrapLine>, String> {
     lines
         .into_iter()
         .map(|line| {
@@ -54,10 +65,10 @@ fn layout_inner(
                 .map(|(at, segment)| {
                     let owner = source
                         .owner(at)
-                        .ok_or_else(|| failure("missing table cluster source"))?;
+                        .ok_or_else(|| failure("missing wrapped cluster source"))?;
                     let run = segment
                         .positioned
-                        .ok_or_else(|| failure("missing retained table glyphs"))?;
+                        .ok_or_else(|| failure("missing retained wrapped glyphs"))?;
                     Ok(CellRun {
                         slot: segment.slot,
                         text: segment.text,

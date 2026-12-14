@@ -43,6 +43,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 mod baseline_grid;
+mod bidi;
 mod cell_fit;
 pub(crate) mod chapters;
 mod data_uri;
@@ -317,6 +318,8 @@ struct Seg {
     /// 0 = no scaling (default). +15 = 1.5% stretch, -15 = 1.5% shrink.
     /// Deterministic: computed from the line's justification needs.
     expansion_permille: i16,
+    /// Exact paragraph-resolved glyphs; source order and visual positions are separate.
+    positioned: Option<std::sync::Arc<text_positioning::Run>>,
 }
 
 /// Deterministic text fill color class. This enum, rather than raw floats, lets
@@ -2103,6 +2106,7 @@ struct Faces {
     /// Images placed inside running text, decoded once per render by
     /// [`layout`] (see [`inline_image::prepare`]).
     inline_images: inline_image::InlineImageTable,
+    bidi_failure: RefCell<Option<String>>,
 }
 
 /// Sanitized page geometry derived from the shared theme model.
@@ -2253,6 +2257,7 @@ impl Faces {
             cjk: std::cell::OnceCell::new(),
             emoji: Face::load_bundled_emoji()?,
             inline_images: Default::default(),
+            bidi_failure: RefCell::new(None),
         })
     }
 
@@ -2948,10 +2953,9 @@ impl RenderWarning {
             Self::MathFallback { source, reason } => format!(
                 "equation {source:?} could not be typeset: {reason}; rendered as TeX source"
             ),
-            Self::DiagramFallback {
-                source_excerpt,
-                error,
-            } => format!("diagram {source_excerpt:?} retained as source: {error}"),
+            Self::DiagramFallback { source_excerpt, error } => format!(
+                "diagram {source_excerpt:?} retained as source: {error}"
+            ),
             Self::TextShapingUnsupported { source, reason }
             | Self::TextShapingLimit { source, reason } => format!(
                 "text {source:?} could not use Latin mark positioning in its source context: \
@@ -4130,6 +4134,7 @@ fn layout_pdf_toc(max_depth: Option<u8>, indent: f32, out: &mut Vec<Line>, cx: &
                     note_spans: crate::pdf::note_tags::Spans::default(),
                     width: run.width,
                     expansion_permille: 0,
+                    positioned: None,
                 });
                 x += run.width;
             }
@@ -4230,6 +4235,7 @@ fn append_pdf_toc_page(
             note_spans: crate::pdf::note_tags::Spans::default(),
             width: dots_w,
             expansion_permille: 0,
+            positioned: None,
         };
         segs.push(dots_seg);
     }
@@ -4247,6 +4253,7 @@ fn append_pdf_toc_page(
         note_spans: crate::pdf::note_tags::Spans::default(),
         width: page_w,
         expansion_permille: 0,
+        positioned: None,
     };
     segs.push(page_seg);
 }
@@ -4329,8 +4336,11 @@ fn layout_with_languages(
         };
         let mut out = Vec::with_capacity(blocks.len().checked_mul(3).unwrap_or(blocks.len()));
         layout_blocks(blocks, 0.0, &mut out, &mut cx);
+        bidi::check(faces)?;
         baseline_grid::apply(&mut out, opts.theme.page.baseline_grid, faces);
         layout_pdf_notes(blocks, &mut out, &mut cx);
+        bidi::check(faces)?;
+        bidi::validate_lines(&out, faces)?;
         baseline_grid::apply(&mut out, opts.theme.page.baseline_grid, faces);
         figure_fit::apply(&mut out, page, faces);
         let report = joint_pagination::apply(&mut out, page, &cx.paragraph_candidates);
@@ -4430,6 +4440,8 @@ fn layout_with_languages(
         }
         baseline_grid::apply(&mut out, opts.theme.page.baseline_grid, faces);
         layout_pdf_notes(blocks, &mut out, &mut cx);
+        bidi::check(faces)?;
+        bidi::validate_lines(&out, faces)?;
         baseline_grid::apply(&mut out, opts.theme.page.baseline_grid, faces);
         figure_fit::apply(&mut out, page, faces);
         let report = joint_pagination::apply(&mut out, page, &cx.paragraph_candidates);
@@ -5830,6 +5842,7 @@ fn layout_block_content(block: &Block, indent: f32, out: &mut Vec<Line>, cx: &mu
                     note_spans: crate::pdf::note_tags::Spans::default(),
                     width: 0.0,
                     expansion_permille: 0,
+                    positioned: None,
                 });
                 out.push(Line {
                     size: code_size,
@@ -19845,6 +19858,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                         note_spans: run.note_spans.clone(),
                         width: run.width,
                         expansion_permille: 0,
+                        positioned: None,
                     });
                     cols.push(k as u32);
                     x += run.width;
@@ -20180,6 +20194,7 @@ fn layout_list(list: &List, indent: f32, out: &mut Vec<Line>, cx: &mut LayoutCx<
             note_spans: crate::pdf::note_tags::Spans::default(),
             width: marker.width,
             expansion_permille: 0,
+            positioned: None,
         };
         let group = cx.alloc_flow();
         let item_start_line = out.len();
@@ -21897,6 +21912,9 @@ fn layout_inlines(
     flow: FlowSpec,
 ) {
     let indent = list_geometry::contained_indent(indent, size, cx);
+    if bidi::layout(&toks, indent, size, gap_after, flow, out, cx) {
+        return;
+    }
     let start = out.len();
     let left = cx.page.left + indent;
     let fs = font_size_of(size);
@@ -22174,6 +22192,20 @@ fn layout_prefixed_inlines(
     cx: &mut LayoutCx<'_>,
 ) {
     let start = out.len();
+    if bidi::layout(
+        &toks,
+        spec.content_indent,
+        spec.size,
+        spec.gap_after,
+        spec.flow,
+        out,
+        cx,
+    ) {
+        if let Some(first) = out.get_mut(start) {
+            first.segs.insert(0, marker);
+        }
+        return;
+    }
     let left = cx.page.left + spec.content_indent;
     let fs = font_size_of(spec.size);
     let content_w = inline_paragraph_measure(&toks, cx.page, spec.content_indent);
@@ -22901,6 +22933,7 @@ impl<'a> SegRunShaper<'a> {
     /// reseed the general path when the ASCII eligibility check first fails).
     fn append(&mut self, chunk: &str, run_text: &str) {
         if matches!(self.mode, SegRunMode::Combining(_))
+            || bidi::needed(chunk)
             || (!chunk.is_ascii() && chunk.chars().any(text_composition::is_mark))
         {
             self.mode = SegRunMode::Combining(self.face.shaped_width(run_text, self.size));
@@ -23198,6 +23231,7 @@ fn build_segs_adjusted(
                 note_spans: note_tags::Spans::tokens(&toks[i..end]),
                 width: width.max(0.0),
                 expansion_permille: 0,
+                positioned: None,
             });
             i = end;
             continue;
@@ -23268,6 +23302,7 @@ fn build_segs_adjusted(
             note_spans: note_tags::Spans::tokens(&toks[i..end]),
             width,
             expansion_permille: 0,
+            positioned: None,
         });
         i = end;
     }
@@ -23334,6 +23369,7 @@ fn build_single_adjusted_seg(
         note_spans: note_tags::Spans::tokens(toks),
         width,
         expansion_permille: 0,
+        positioned: None,
     })
 }
 
@@ -23890,6 +23926,7 @@ fn code_frags_to_segs(
                 note_spans: crate::pdf::note_tags::Spans::default(),
                 width,
                 expansion_permille: 0,
+                positioned: None,
             });
             x += width;
         }
@@ -23930,6 +23967,7 @@ fn code_line_number_seg(
         note_spans: crate::pdf::note_tags::Spans::default(),
         width,
         expansion_permille: 0,
+        positioned: None,
     }
 }
 
@@ -23947,6 +23985,7 @@ fn empty_code_seg(x: f32) -> Seg {
         note_spans: crate::pdf::note_tags::Spans::default(),
         width: 0.0,
         expansion_permille: 0,
+        positioned: None,
     }
 }
 
@@ -24262,6 +24301,15 @@ fn serialize(
                         positioned: shaped.positioned,
                     });
                 }
+            }
+        }
+        for &(text, run) in &slot_refs.positioned {
+            segment_count += 1;
+            text_bytes += text.len();
+            chars.extend(text.chars());
+            shaped_glyphs.extend(run.glyphs.iter().map(|glyph| glyph.id));
+            for (glyph, source) in &run.unicode {
+                lig_src_uni.entry(*glyph).or_insert_with(|| source.clone());
             }
         }
         profiler.record_since(
@@ -25591,6 +25639,19 @@ fn generate_page_content(
                 stroke.x2,
             );
         }
+        let bidi_source = line
+            .segs
+            .iter()
+            .any(|segment| segment.positioned.is_some())
+            .then(|| {
+                line.segs
+                    .iter()
+                    .map(|segment| segment.text.as_str())
+                    .collect::<String>()
+            });
+        if let Some(source) = &bidi_source {
+            append_actual_text_start(&mut body, source);
+        }
         if line.rule {
             // A page-note separator is the short rule printed books use.
             let x2 = if line.flow.note == NOTE_SEPARATOR {
@@ -26241,6 +26302,9 @@ fn generate_page_content(
             if text_open {
                 body.push_str("EMC\n");
             }
+        }
+        if bidi_source.is_some() {
+            body.push_str("EMC\n");
         }
     }
 
@@ -27131,17 +27195,20 @@ fn collect_svg_pdf_images(svg: &PdfSvgImage, by_key: &mut BTreeMap<String, PdfIm
 
 struct FontSlotTextRefs<'a> {
     texts: Vec<&'a str>,
+    positioned: Vec<(&'a str, &'a text_positioning::Run)>,
 }
 
 impl FontSlotTextRefs<'_> {
     fn is_empty(&self) -> bool {
-        self.texts.is_empty()
+        self.texts.is_empty() && self.positioned.is_empty()
     }
 }
 
 fn collect_font_slot_text_refs(lines: &[Line]) -> [FontSlotTextRefs<'_>; SLOTS.len()] {
-    let mut refs: [FontSlotTextRefs<'_>; SLOTS.len()] =
-        std::array::from_fn(|_| FontSlotTextRefs { texts: Vec::new() });
+    let mut refs: [FontSlotTextRefs<'_>; SLOTS.len()] = std::array::from_fn(|_| FontSlotTextRefs {
+        texts: Vec::new(),
+        positioned: Vec::new(),
+    });
     for line in lines {
         if line.image.as_ref().is_some_and(|image| image.formula) {
             refs[0].texts.push(math::TEXT_ANCHOR);
@@ -27154,7 +27221,11 @@ fn collect_font_slot_text_refs(lines: &[Line]) -> [FontSlotTextRefs<'_>; SLOTS.l
                 // An inline formula is outlines plus an invisible body anchor.
                 refs[0].texts.push(math::TEXT_ANCHOR);
             } else if let Some(slot_idx) = pdf_font_slot_index(seg.slot) {
-                refs[slot_idx].texts.push(seg.text.as_str());
+                if let Some(run) = &seg.positioned {
+                    refs[slot_idx].positioned.push((seg.text.as_str(), run));
+                } else {
+                    refs[slot_idx].texts.push(seg.text.as_str());
+                }
             }
         }
     }
@@ -27226,6 +27297,7 @@ mod font_slot_text_refs_tests {
             note_spans: crate::pdf::note_tags::Spans::default(),
             width: 0.0,
             expansion_permille: 0,
+            positioned: None,
         }
     }
 
@@ -32099,14 +32171,26 @@ fn draw_seg(
     };
     let source = faces.get(seg.slot);
     let fallback;
-    let (run, cached_tj) =
+    let (run, cached_tj) = if let Some(positioned) = &seg.positioned {
+        fallback = ShapedRun {
+            text: seg.text.clone(),
+            glyphs: positioned.glyphs.iter().map(|glyph| glyph.id).collect(),
+            ligatures: Vec::new(),
+            pdf_tj: String::new(),
+            positioned: Some(positioned.clone()),
+            // The enclosing physical line retains complete logical ActualText.
+            requires_actual_text: false,
+        };
+        (&fallback, None)
+    } else {
         match shaped_run_lookup(&shaped_cache[slot_idx], &seg.text, seg.text_hash) {
             Some(run) => (run, Some(run.pdf_tj.as_str())),
             None => {
                 fallback = shape_run(faces.face(seg.slot), &seg.text);
                 (&fallback, None)
             }
-        };
+        }
+    };
     let shaped = run.glyphs.as_slice();
     if run.requires_actual_text {
         append_actual_text_start(body, &seg.text);
@@ -33774,6 +33858,7 @@ mod keep_with_next_tests {
             note_spans: crate::pdf::note_tags::Spans::default(),
             width: 1.0,
             expansion_permille: 0,
+            positioned: None,
         });
         line
     }
@@ -37716,6 +37801,7 @@ mod pdf_writer_tests {
                     note_spans: crate::pdf::note_tags::Spans::default(),
                     width: 0.0,
                     expansion_permille: 0,
+                    positioned: None,
                 })
                 .collect(),
             page_break_before: false,
@@ -39892,6 +39978,7 @@ mod pdf_writer_tests {
                 note_spans: crate::pdf::note_tags::Spans::default(),
                 width,
                 expansion_permille: 0,
+                positioned: None,
             }
         }
 
@@ -40402,6 +40489,7 @@ mod pdf_writer_tests {
                         note_spans: crate::pdf::note_tags::Spans::default(),
                         width: 6.0,
                         expansion_permille: 0,
+                        positioned: None,
                     },
                     Seg {
                         x: 20.0,
@@ -40416,6 +40504,7 @@ mod pdf_writer_tests {
                         note_spans: crate::pdf::note_tags::Spans::default(),
                         width: 6.0,
                         expansion_permille: 0,
+                        positioned: None,
                     },
                     Seg {
                         x: 40.0,
@@ -40430,6 +40519,7 @@ mod pdf_writer_tests {
                         note_spans: crate::pdf::note_tags::Spans::default(),
                         width: 6.0,
                         expansion_permille: 0,
+                        positioned: None,
                     },
                 ],
                 page_break_before: false,
@@ -41393,6 +41483,7 @@ mod pdf_writer_tests {
                         note_spans: crate::pdf::note_tags::Spans::default(),
                         width: advance,
                         expansion_permille: 0,
+                        positioned: None,
                     });
                 }
             }
@@ -43073,6 +43164,7 @@ mod pdf_writer_tests {
             note_spans: crate::pdf::note_tags::Spans::default(),
             width: 15.0,
             expansion_permille: 0,
+            positioned: None,
         };
         let mut out = String::new();
         let palette = Palette::from_theme(&Theme::default());
@@ -47434,8 +47526,12 @@ fn line_overshoot(line: &Line, page: &PageGeom) -> Option<f32> {
     // `line.right_protrusion` records the exact optical-margin credit applied
     // by the line breaker and justifier.
     let right_edge = page.width - page.right + line.right_protrusion;
-    let last = line.segs.last()?;
-    let overshoot = last.x + last.width - right_edge;
+    let painted_right = line
+        .segs
+        .iter()
+        .map(|seg| seg.x + seg.width)
+        .reduce(f32::max)?;
+    let overshoot = painted_right - right_edge;
     if overshoot > VERIFY_OVERSHOOT_TOLERANCE_PT {
         Some(overshoot)
     } else {
@@ -47822,6 +47918,7 @@ mod plass_pagination_tests {
             note_spans: Default::default(),
             width: formula.advance,
             expansion_permille: 0,
+            positioned: None,
         });
         assert_eq!(row.text_ink, (0.0, 0.0));
         let guard = split_footnotes::body_bottom_guard(&row);

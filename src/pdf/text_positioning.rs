@@ -1,10 +1,12 @@
-//! Supported Latin mark positioning, shared by PDF measurement and painting.
+//! Retained text positioning, shared by PDF measurement and painting.
 //!
 //! Canonically composable clusters keep the historical PDF path. Remaining
 //! marks use the existing strict OpenType shaper in their actual face. Words
 //! are separate shaping units: adding unrelated words to a painted segment
 //! cannot exhaust a previously admitted word's budget or make a failed word
-//! disable positioning in its neighbours. This is not a bidi/script engine.
+//! disable positioning in its neighbours. Directional text delegates to the
+//! strict paragraph adapter in `bidi`; final directional glyphs are retained
+//! on their segments rather than reconstructed from isolated painted text.
 
 use super::{Face, FontSize, LayoutUnit, Line, RenderWarning, text_composition};
 use crate::text::shaping::{Direction, ShapeErrorKind, ShapeOptions};
@@ -39,7 +41,7 @@ pub(super) struct Glyph {
 pub(super) struct Run {
     pub glyphs: Vec<Glyph>,
     pub unicode: Vec<(u16, String)>,
-    denominator: i64,
+    pub(super) denominator: i64,
 }
 
 impl Run {
@@ -134,17 +136,35 @@ pub(super) struct Cache {
 }
 
 pub(super) fn prepare(face: &Face, source: &str) -> Prepared {
-    if source.is_ascii() || !source.chars().any(text_composition::is_mark) {
+    let directional = super::bidi::needed(source);
+    if !directional && (source.is_ascii() || !source.chars().any(text_composition::is_mark)) {
         return Prepared::default();
     }
     if let Some(prepared) = face.positioned.borrow().entries.get(source) {
         return prepared.clone();
     }
     let text = text_composition::glyph_text(source, &face.font);
-    if !text.chars().any(text_composition::is_mark) {
+    if !directional && !text.chars().any(text_composition::is_mark) {
         return Prepared::default();
     }
-    let prepared = prepare_uncached(face, &text);
+    let prepared = if directional {
+        match super::bidi::measure(face, source) {
+            Ok(run) => Prepared {
+                run: Some(Arc::new(run)),
+                failures: Vec::new(),
+            },
+            Err(reason) => Prepared {
+                run: None,
+                failures: vec![Failure {
+                    limit: reason.contains("budget"),
+                    source: source.chars().take(80).collect(),
+                    reason,
+                }],
+            },
+        }
+    } else {
+        prepare_uncached(face, &text)
+    };
     let failure_bytes = prepared.failures.iter().fold(0usize, |bytes, failure| {
         bytes
             .saturating_add(std::mem::size_of::<Failure>())
@@ -429,7 +449,11 @@ pub(super) fn stamp_lines(lines: &mut [Line], faces: &super::Faces) {
             if super::is_inline_object(seg.slot) {
                 continue;
             }
-            if let Some(run) = prepare(faces.face(seg.slot), &seg.text).run {
+            if let Some(run) = seg
+                .positioned
+                .clone()
+                .or_else(|| prepare(faces.face(seg.slot), &seg.text).run)
+            {
                 let (above, below) = run.ink(super::font_size_of(line.size));
                 line.text_ink.0 = line.text_ink.0.max(above);
                 line.text_ink.1 = line.text_ink.1.max(below);
@@ -538,6 +562,7 @@ pub(super) fn append_fitted_line(
                 note_spans: run.note_spans,
                 width,
                 expansion_permille: 0,
+                positioned: None,
             });
             x += width;
         }

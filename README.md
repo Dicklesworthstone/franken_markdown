@@ -192,6 +192,16 @@ qualified fonts; the bundled browser profile keeps its existing coverage. See
 through edits, resizes, image completion and syntax highlighting, publishing
 each update only after the complete layout succeeds.
 
+### Bidirectional prose in PDF
+
+PDF prose, headings, lists and blockquotes can retain paragraph direction,
+shaped Arabic glyphs, mark placement and mixed Latin/Arabic reading order
+through line breaking, font subsetting and final painting. Applications supply
+fonts that satisfy the bounded shaper profile. Unsupported scripts, font
+lookups and text containers return explicit errors. See
+[PDF bidirectional text](docs/PDF_BIDIRECTIONAL_TEXT.md) for font requirements,
+supported composition and the tested boundaries.
+
 ### Portable Flow projects
 
 The browser workspace can save an editable `.fmdflow.bundle.json` project with

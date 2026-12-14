@@ -486,6 +486,7 @@ mod tests {
             note_spans: Default::default(),
             width: 1.0,
             expansion_permille: 0,
+            positioned: None,
         });
         lines.extend((0..10).map(|index| {
             let mut line = measured(FlowKind::Paragraph, 4, 10.0);

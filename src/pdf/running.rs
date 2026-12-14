@@ -299,12 +299,16 @@ impl ChromePages {
         faces: &Faces,
         page: PageGeom,
     ) -> crate::Result<()> {
+        for svg in self.images().filter_map(|image| image.vector.as_ref()) {
+            super::bidi::validate_svg(svg)?;
+        }
         let size = font_size_of(self.size);
         for band in self.pages.iter_mut().flatten() {
             let mut positioned = false;
             let mut above = 0.0_f32;
             let mut below = 0.0_f32;
             for (slot, text, _) in band.runs.iter().flat_map(|run| &run.pieces) {
+                super::bidi::validate_unretained(text)?;
                 if let Some(run) = text_positioning::prepare(faces.face(*slot), text).run {
                     positioned = true;
                     let ink = run.ink(size);
@@ -1286,6 +1290,7 @@ pub(super) fn draw_page(
                     note_spans: crate::pdf::note_tags::Spans::default(),
                     width: *width,
                     expansion_permille: 0,
+                    positioned: None,
                 };
                 draw_seg(
                     body,

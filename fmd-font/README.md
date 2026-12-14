@@ -164,6 +164,12 @@ Coverage is deliberately bounded:
 - `arab` RTL: basic letters U+0620–U+064A, U+064B–U+065F and U+0670
   marks, Arabic-Indic digits, and ASCII punctuation. Unicode 17 joining types
   choose isolated/initial/medial/final forms; required ligatures then apply.
+- `arab` LTR: Arabic-Indic U+0660–U+0669 digits, ASCII digits and common
+  ASCII punctuation. This numerical profile preserves numeral order and
+  applies the font's Arabic layout tables; Arabic letters and marks remain
+  restricted to RTL runs.
+- RTL ASCII `()[]{}<>` select their mirrored counterpart glyphs. Logical text
+  and source-cluster ranges retain the original characters and offsets.
 - GSUB single and ligature substitutions, including extension wrappers.
 - GPOS single positioning, pair positioning (glyph and class formats),
   mark-to-base, and mark-to-mark, with format-1 anchors.
@@ -184,12 +190,19 @@ consecutive marks, bounded layout reads, and checked positioning arithmetic.
 
 Use `text_run::bidi::BidiLine::shape` for a single horizontal line of Latin and
 basic Arabic. Pass the paragraph base direction explicitly. The line resolves
-marks, spaces, ASCII digits and supported punctuation, then shapes runs in
-visual order. `directional_spans` exposes the same segmentation without a font.
+marks, spaces, ASCII and Arabic-Indic digits, and ASCII punctuation, then shapes
+runs in visual order. Parentheses, square brackets and braces use Unicode 17
+BD16/N0 pairing, including nested, unmatched and mismatched brackets. The
+comparison signs `<` and `>` mirror at odd levels but do not form bracket pairs.
+`directional_spans` exposes the maximal directional ranges without a font;
+shaping can further split an even-level range between Latin and Arabic numbers.
 Logical UTF-8 and UTF-16 positions, caret affinity, visual movement and
 selection rectangles remain available across directional boundaries.
-The profile rejects explicit bidi controls, paired brackets, unsupported
-scripts and oversized inputs. The caller still owns wrapping and font selection.
+The profile rejects explicit bidi controls, non-ASCII brackets, unsupported
+scripts and oversized inputs. Marks still require a preceding supported letter.
+The caller still owns wrapping and font selection. The 63-entry bracket stack
+follows Unicode 17's rule to discard all pairings on overflow; ordinary neutral
+resolution then applies. The 256-run ceiling also includes script subdivisions.
 
 Both `OwnedTextRun` and `BidiLine` expose `visit_outlines` and `rasterize`.
 The resolver must return the actual face for each glyph ID. The engine
@@ -223,8 +236,11 @@ TrueType bytecode requests return `UnsupportedHinting`. Supply your own
 Budgets span the whole line, including every directional run. Limits include
 4,096 glyphs, 262,144 path commands, a 2,048-pixel dimension, 16 MiB of
 mask storage and separate decode and scan-conversion allowances. Run
-`cargo test -p fmd-font --test bidi_line --test raster_test` to check the
-mixed-direction cases and the FreeType coverage references.
+`cargo test -p fmd-font --test bidi_line --test bidi_punctuation --test raster_test`
+to check mixed-direction interaction, bracket/numeral output and the FreeType
+coverage references. [`fonts/test-bidi`](fonts/test-bidi/README.md) records the
+independent FriBidi and HarfBuzz expectations, including the documented
+bracket-depth difference between FriBidi 1.0.16 and the Unicode 17 rule.
 
 ## Independent verification
 

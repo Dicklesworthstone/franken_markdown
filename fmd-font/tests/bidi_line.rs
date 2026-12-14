@@ -195,7 +195,7 @@ fn all_visual_cluster_hits_round_trip_in_both_base_directions() {
 
 #[test]
 fn unsupported_text_missing_glyphs_and_excess_work_fail_with_line_context() {
-    for scalar in ['א', 'ह', '中', '\u{2067}', '\u{202b}', '\n', '('] {
+    for scalar in ['א', 'ह', '中', '\u{2067}', '\u{202b}', '\n', '〈'] {
         let text = format!("ب{scalar}a");
         assert_eq!(
             shape(&text, Ltr, 10.0),

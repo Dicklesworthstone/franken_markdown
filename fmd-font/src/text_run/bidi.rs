@@ -1,9 +1,11 @@
 //! One horizontal paragraph on one physical line, with an explicit base
 //! direction. This profile admits Latin and basic Arabic letters, attached
-//! marks, ASCII digits, spaces and non-mirrored ASCII punctuation. Refuse
-//! controls, paired brackets and other scripts before emitting any runs.
+//! marks, ASCII/Arabic-Indic digits, spaces and ASCII punctuation. Paired
+//! parentheses, square brackets and braces follow Unicode's bracket rules;
+//! odd-level punctuation uses mirrored glyphs while retaining source text.
+//! Refuse controls and other scripts before emitting any runs.
 //! This is a bounded subset of Unicode bidi, without explicit embeddings,
-//! isolates, bracket matching, normalization, wrapping or font fallback.
+//! isolates, normalization, wrapping or font fallback.
 
 use super::{
     CaretAffinity, CaretPosition, Direction, FontId, FontOrigin, HitTestResult, OwnedTextRun,
@@ -49,8 +51,9 @@ impl std::fmt::Display for LineError {
 
 impl std::error::Error for LineError {}
 
-/// A maximal range of equal embedding level. Offsets always address the
-/// original logical text, including when spans are returned in visual order.
+/// A range of equal embedding level. `directional_spans` returns maximal
+/// ranges; shaped runs may split an even-level range at a script transition.
+/// Offsets always address the original logical text, including visual order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectionalSpan {
     pub byte_range: Range<usize>,
@@ -95,11 +98,12 @@ fn classify(byte: usize, scalar: char, previous: Option<Class>) -> Result<Class,
         '\u{300}'..='\u{36f}' if previous == Some(L) => L,
         '\u{64b}'..='\u{65f}' | '\u{670}' if previous == Some(Al) => Al,
         '0'..='9' => En,
+        '\u{660}'..='\u{669}' => An,
         '+' | '-' => Es,
         '#' | '$' | '%' => Et,
         ',' | '.' | '/' | ':' => Cs,
-        ' ' | '!' | '"' | '&' | '\'' | '*' | ';' | '=' | '?' | '@' | '\\' | '^' | '_' | '`'
-        | '|' | '~' => Neutral,
+        ' ' | '!' | '"' | '&' | '\'' | '(' | ')' | '*' | ';' | '<' | '=' | '>' | '?' | '@'
+        | '[' | '\\' | ']' | '^' | '_' | '`' | '{' | '|' | '}' | '~' => Neutral,
         _ => return Err(LineError::Unsupported { byte, scalar }),
     })
 }
@@ -156,6 +160,82 @@ fn weak(classes: &mut [Class], base: Class) {
     }
 }
 
+fn strong(class: Class) -> Option<Class> {
+    match class {
+        Class::L => Some(Class::L),
+        Class::R | Class::En | Class::An => Some(Class::R),
+        _ => None,
+    }
+}
+
+fn brackets(text: &str, classes: &mut [Class], base: Class) {
+    // Unicode 17 UAX #9 BD16. Only ()[]{} have Bidi_Paired_Bracket_Type
+    // in the admitted ASCII repertoire. <> mirror under L4 but are not pairs.
+    // All source is one isolating run sequence because controls are refused.
+    let mut stack = Vec::with_capacity(63);
+    let mut pairs = Vec::new();
+    for (index, scalar) in text.chars().enumerate() {
+        if classes[index] != Class::Neutral {
+            continue;
+        }
+        let closing = match scalar {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '{' => Some('}'),
+            _ => None,
+        };
+        if let Some(closing) = closing {
+            // BD16 discards ALL pairings on the 64th unmatched opener.
+            // Resolve only after collecting pairs, so no partial N0 survives.
+            if stack.len() == 63 {
+                return;
+            }
+            stack.push((closing, index));
+        } else if matches!(scalar, ')' | ']' | '}')
+            && let Some(found) = stack.iter().rposition(|&(close, _)| close == scalar)
+        {
+            pairs.push((stack[found].1, index));
+            stack.truncate(found);
+        }
+    }
+    pairs.sort_unstable_by_key(|&(open, _)| open);
+    // N0 visits outer openers before their nested pairs. The preceding strong
+    // context advances only once, and sees already-resolved opening brackets.
+    // Interior scans are bounded by the 63-level nesting limit.
+    let mut before = base;
+    let mut cursor = 0;
+    for (open, close) in pairs {
+        for &class in &classes[cursor..open] {
+            if let Some(direction) = strong(class) {
+                before = direction;
+            }
+        }
+        cursor = open;
+        let mut opposite = false;
+        let mut same = false;
+        for &class in &classes[open + 1..close] {
+            if let Some(direction) = strong(class) {
+                if direction == base {
+                    same = true;
+                    break;
+                }
+                opposite = true;
+            }
+        }
+        let resolved = if same {
+            base
+        } else if opposite {
+            before
+        } else {
+            continue;
+        };
+        classes[open] = resolved;
+        classes[close] = resolved;
+        // The profile admits marks only after letters, so NSMs immediately
+        // following a bracket have already failed admission in classify().
+    }
+}
+
 /// Resolve supported single-line text to spans in left-to-right paint order.
 /// The result is independent of font coverage and can drive a caller's own
 /// shaping service. Unsupported source and over-budget lines fail atomically.
@@ -177,6 +257,7 @@ pub fn directional_spans(
         classes.push(classify(byte, scalar, classes.last().copied())?);
     }
     weak(&mut classes, base);
+    brackets(text, &mut classes, base);
     // N1 and N2. Numbers act like R on either side of neutral sequences.
     // The end-of-line sentinel also resets trailing spaces to the base (L1).
     let mut before = base;
@@ -224,6 +305,72 @@ pub fn directional_spans(
     Ok(spans)
 }
 
+fn shaping_spans(
+    text: &str,
+    spans: Vec<DirectionalSpan>,
+) -> Result<Vec<(DirectionalSpan, [u8; 4])>, LineError> {
+    let mut result = Vec::with_capacity(spans.len());
+    let mut push = |span, script| {
+        if result.len() == MAX_LINE_RUNS {
+            return Err(LineError::BudgetExceeded);
+        }
+        result.push((span, script));
+        Ok(())
+    };
+    for span in spans {
+        if span.direction() == Direction::RightToLeft {
+            push(span, *b"arab")?;
+            continue;
+        }
+        // Latin and Arabic numbers can share level 2 in an RTL paragraph.
+        // Itemize their actual scripts without changing their visual order.
+        // Common punctuation inherits the preceding script; a leading common
+        // prefix inherits the first definite script (Latin if there is none).
+        let mut script = None;
+        let mut start = span.byte_range.start;
+        let mut first_unit = span.utf16_range.start;
+        let mut unit = first_unit;
+        for (relative, scalar) in text[span.byte_range.clone()].char_indices() {
+            let next = match scalar {
+                '\u{660}'..='\u{669}' => Some(*b"arab"),
+                'A'..='Z'
+                | 'a'..='z'
+                | '\u{c0}'..='\u{d6}'
+                | '\u{d8}'..='\u{f6}'
+                | '\u{f8}'..='\u{24f}'
+                | '\u{300}'..='\u{36f}' => Some(*b"latn"),
+                _ => None,
+            };
+            if let Some(next) = next {
+                if let Some(previous) = script.filter(|&previous| previous != next) {
+                    let end = span.byte_range.start + relative;
+                    push(
+                        DirectionalSpan {
+                            byte_range: start..end,
+                            utf16_range: first_unit..unit,
+                            level: span.level,
+                        },
+                        previous,
+                    )?;
+                    start = end;
+                    first_unit = unit;
+                }
+                script = Some(next);
+            }
+            unit += scalar.len_utf16();
+        }
+        push(
+            DirectionalSpan {
+                byte_range: start..span.byte_range.end,
+                utf16_range: first_unit..span.utf16_range.end,
+                level: span.level,
+            },
+            script.unwrap_or(*b"latn"),
+        )?;
+    }
+    Ok(result)
+}
+
 /// One positioned run. Its glyph and cluster indices remain run-local, as
 /// do its own carets. Add the origin once when painting.
 #[derive(Clone, Debug, PartialEq)]
@@ -268,19 +415,15 @@ impl BidiLine {
         if !font_size.is_finite() || font_size <= 0.0 {
             return Err(LineError::InvalidGeometry);
         }
-        let spans = directional_spans(text, direction)?;
+        let spans = shaping_spans(text, directional_spans(text, direction)?)?;
         let mut visual = Vec::with_capacity(spans.len());
         let mut pen = 0.0;
         let mut budget = ShapeBudget::new();
-        for span in spans {
+        for (span, script) in spans {
             let direction = span.direction();
             let options = ShapeOptions {
                 direction,
-                script: if direction == Direction::RightToLeft {
-                    *b"arab"
-                } else {
-                    *b"latn"
-                },
+                script,
                 ..ShapeOptions::default()
             };
             let shaped = font

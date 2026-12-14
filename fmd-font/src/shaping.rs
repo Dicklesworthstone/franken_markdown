@@ -1,6 +1,8 @@
 //! Deterministic shaping of caller-segmented runs. No bidi segmentation,
 //! normalization, font fallback, or host discovery occurs here. Coverage is
 //! Latin and basic Arabic (U+0620..U+064A plus declared combining marks).
+//! Arabic-number runs can be explicitly LTR. RTL runs mirror ASCII glyphs
+//! without modifying the original text or its source-cluster coordinates.
 //! GSUB single/ligature and GPOS single/pair/mark-to-base/mark-to-mark are supported;
 //! selected unsupported lookups are refused rather than silently skipped.
 use crate::{Font, be_i16, be_u16, be_u32, find_table_full};
@@ -230,6 +232,21 @@ struct Item {
 }
 fn is_mark(c: char) -> bool {
     matches!(c as u32,0x0300..=0x036f|0x064b..=0x065f|0x0670)
+}
+fn mirror_ascii(c: char) -> char {
+    // Unicode 17 BidiMirroring.txt, the complete ASCII mirrored repertoire.
+    // Select the counterpart's glyph, never replace bytes in the logical text.
+    match c {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        '<' => '>',
+        '>' => '<',
+        _ => c,
+    }
 }
 fn joining(c: char) -> u8 {
     // Unicode 17 ArabicShaping.txt: basic Arabic right/dual joining repertoire.
@@ -731,11 +748,10 @@ impl Font {
         if opts.script != *b"latn" && !arabic {
             return Err(error(ShapeErrorKind::UnsupportedScript));
         }
-        if (arabic && opts.direction != Direction::RightToLeft)
-            || (!arabic && opts.direction != Direction::LeftToRight)
-        {
+        if !arabic && opts.direction != Direction::LeftToRight {
             return Err(error(ShapeErrorKind::UnsupportedScript));
         }
+        let arabic_numbers = arabic && opts.direction == Direction::LeftToRight;
         if text.len() > 65536 {
             return Err(error(ShapeErrorKind::BudgetExceeded));
         }
@@ -756,7 +772,12 @@ impl Font {
         for (i, &(offset, ch)) in chars.iter().enumerate() {
             let cp = ch as u32;
             let mark = is_mark(ch);
-            let covered = if arabic {
+            let covered = if arabic_numbers {
+                // Bidi resolves Arabic-Indic numbers to an even level. Only
+                // numbers and common punctuation belong to this LTR profile;
+                // Arabic letters/marks still require a correctly resolved RTL run.
+                matches!(cp,0x20..=0x40|0x5b..=0x60|0x7b..=0x7e|0x0660..=0x0669)
+            } else if arabic {
                 matches!(cp,0x20..=0x40|0x5b..=0x60|0x7b..=0x7e|0x0620..=0x064a|0x0660..=0x0669)
                     || mark
             } else {
@@ -768,7 +789,12 @@ impl Font {
                     ..error(ShapeErrorKind::UnsupportedScript)
                 });
             }
-            let gid = self.glyph_index(ch);
+            let mapped = if opts.direction == Direction::RightToLeft {
+                mirror_ascii(ch)
+            } else {
+                ch
+            };
+            let gid = self.glyph_index(mapped);
             if gid == 0 {
                 return Err(ShapeError {
                     text_offset: Some(offset),

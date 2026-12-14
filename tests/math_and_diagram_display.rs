@@ -304,3 +304,68 @@ x -> y
     assert_eq!(diagram_blocks[1].language, "d2");
     assert!(diagram_blocks[1].source.contains("x -> y"));
 }
+
+#[test]
+fn math_adapter_keeps_the_paint_order_color_and_source_of_drawn_arrows() {
+    let engine = bundled_engine();
+    let source = r"\color{red}\cancelto{0}{x}";
+    let items = math_to_display(source, &engine, 11.0, 19.0, 16.0, 200).unwrap();
+    let [
+        DisplayItem::Text(body),
+        DisplayItem::Path(arrow),
+        DisplayItem::Text(target),
+    ] = items.as_slice()
+    else {
+        panic!("lost or reordered cancellation ink: {items:?}")
+    };
+    assert_eq!(body.text, "x");
+    assert_eq!(target.text, "0");
+    assert!(arrow.is_valid());
+    assert_eq!(arrow.fill, Some([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(body.fill, arrow.fill);
+    assert_eq!(target.fill, arrow.fill);
+    assert_eq!(
+        &source[arrow.source_span.start - 200..arrow.source_span.end - 200],
+        r"\cancelto{0}{x}"
+    );
+    assert!(arrow.bounds.x < body.bounds.x && arrow.bounds.right() < target.bounds.x);
+    assert!(target.bounds.bottom() < body.bounds.bottom());
+    let struck = math_to_display(r"\cancel{x}", &engine, 11.0, 19.0, 16.0, 200).unwrap();
+    let DisplayItem::Path(path) = &struck[0] else {
+        panic!("missing curved stroke")
+    };
+    assert!(path.is_valid());
+    assert!(path.commands.iter().any(|c| matches!(
+        c,
+        franken_markdown::display::DisplayPathCommand::QuadTo { .. }
+    )));
+}
+
+#[test]
+fn math_column_adapter_keeps_a_single_right_hand_label_when_fitting() {
+    let source = r"\sideset{_a^b}{_c^d}\sum_i^n\cancelto{0}{x}\tag*{7}";
+    let engine = bundled_engine();
+    let descriptor = franken_markdown::MathDisplay::new(source, 30).unwrap();
+    for width in [72.0, 360.0] {
+        let items = descriptor
+            .in_column(&engine, 10.0, 20.0, 16.0, width)
+            .unwrap();
+        assert_eq!(items.len(), 11);
+        let Some(DisplayItem::Text(label)) = items.last() else {
+            panic!("label must follow body")
+        };
+        assert_eq!(label.text, "7");
+        assert_eq!(label.source_span.start, 30 + source.find('7').unwrap());
+        assert!(label.bounds.x < 10.0 + width && label.bounds.x > 10.0 + width * 0.75);
+        assert!(
+            items[..10]
+                .iter()
+                .all(|item| item.bounds().right() < label.bounds.x)
+        );
+    }
+    assert!(
+        descriptor
+            .in_column(&engine, 0.0, 0.0, 16.0, f32::NAN)
+            .is_err()
+    );
+}

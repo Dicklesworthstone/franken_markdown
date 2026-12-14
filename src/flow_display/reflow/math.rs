@@ -351,46 +351,18 @@ impl Formula {
         }
         let mut paths = Vec::with_capacity(self.paths.len());
         for path in &self.paths {
-            let mut left = f32::INFINITY;
-            let mut right = f32::NEG_INFINITY;
-            let mut top = f32::INFINITY;
-            let mut bottom = f32::NEG_INFINITY;
-            let mut point = |x: f64, y: f64| {
-                let x = (origin_x + (x - self.bounds.left) * scale) as f32;
-                let y = (origin_y + (self.bounds.top - y) * scale) as f32;
-                left = left.min(x);
-                right = right.max(x);
-                top = top.min(y);
-                bottom = bottom.max(y);
-                (x, y)
-            };
-            let mut commands = Vec::with_capacity(path.command_count);
-            for contour in &path.contours {
-                let (x, y) = point(contour.start.0, contour.start.1);
-                commands.push(DisplayPathCommand::MoveTo { x, y });
-                for segment in &contour.segments {
-                    commands.push(match *segment {
-                        PathSeg::Line { to } => {
-                            let (x, y) = point(to.0, to.1);
-                            DisplayPathCommand::LineTo { x, y }
-                        }
-                        PathSeg::Quad { ctrl, to } => {
-                            let (cx, cy) = point(ctrl.0, ctrl.1);
-                            let (x, y) = point(to.0, to.1);
-                            DisplayPathCommand::QuadTo { cx, cy, x, y }
-                        }
-                    });
-                }
-                commands.push(DisplayPathCommand::Close);
-            }
-            let path = DisplayPath {
-                stroke: None,
-                bounds: DisplayRect::new(left, top, right - left, bottom - top),
-                commands,
-                color_role: "math".to_owned(),
-                fill: path.color,
-                source_span: span,
-            };
+            let path = crate::math_display::display_math_path(
+                &path.contours,
+                path.command_count,
+                path.color,
+                span,
+                |x, y| {
+                    (
+                        (origin_x + (x - self.bounds.left) * scale) as f32,
+                        (origin_y + (self.bounds.top - y) * scale) as f32,
+                    )
+                },
+            );
             if !path.is_valid() {
                 return Err("math engine returned invalid outline geometry".to_owned());
             }

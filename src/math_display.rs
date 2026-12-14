@@ -18,12 +18,11 @@
 //!   capability explanation.
 
 use crate::display::{
-    DisplayItem, DisplayRect, DisplaySemanticAnchor, DisplayTextRun, DisplayVectorPath,
-    VectorShapeType,
+    DisplayItem, DisplayPath, DisplayPathCommand, DisplayRect, DisplaySemanticAnchor,
+    DisplayTextRun, DisplayVectorPath, MAX_DISPLAY_PATH_COMMANDS, VectorShapeType,
 };
 use crate::span::SourceSpan;
-use fmd_math::Engine;
-use fmd_math::Layout;
+use fmd_math::{Color, Engine, Layout, PathContour, PathSeg, Placed};
 
 // ---------------------------------------------------------------------------
 // Math Display Types & Bridge
@@ -67,12 +66,47 @@ impl MathDisplay {
     /// The math is parsed eagerly to validate; parse errors are surfaced
     /// immediately rather than during rendering.
     pub fn new(source: &str, offset: usize) -> Result<Self, MathDisplayError> {
-        let _node =
-            fmd_math::parse(source).map_err(|e| MathDisplayError::ParseError(e.to_string()))?;
+        let _node = fmd_math::parse_display(source)
+            .map_err(|e| MathDisplayError::ParseError(e.to_string()))?;
         Ok(Self {
             source: source.to_owned(),
             source_offset: offset,
         })
+    }
+
+    /// Lay out a complete standalone formula with a real host column.
+    /// Explicit tags remain attached when a narrow column requires the
+    /// whole display to shrink. Width and font size are in points.
+    pub fn in_column(
+        &self,
+        engine: &Engine,
+        origin_x: f32,
+        origin_y: f32,
+        font_size: f32,
+        width: f32,
+    ) -> Result<Vec<DisplayItem>, MathDisplayError> {
+        if !font_size.is_finite() || font_size <= 0.0 || !width.is_finite() || width <= 0.0 {
+            return Err(MathDisplayError::LayoutError(
+                "invalid math column dimensions".to_owned(),
+            ));
+        }
+        let layout = engine
+            .typeset_display(&self.source, f64::from(width) / f64::from(font_size))
+            .map_err(|e| MathDisplayError::LayoutError(e.to_string()))?;
+        let scale = if layout.width > 0.0 {
+            f64::from(font_size).min(f64::from(width) / layout.width)
+        } else {
+            f64::from(font_size)
+        };
+        let left = f64::from(origin_x) + (f64::from(width) - layout.width * scale) * 0.5;
+        Ok(layout_to_display(
+            &layout,
+            &self.source,
+            left as f32,
+            origin_y,
+            scale as f32,
+            self.source_offset,
+        ))
     }
 
     /// The byte length of the math source text.
@@ -117,53 +151,142 @@ pub fn layout_to_display(
     font_size: f32,
     source_offset: usize,
 ) -> Vec<DisplayItem> {
-    let mut items = Vec::new();
-
-    // Glyphs → text runs.
-    for glyph in &layout.glyphs {
-        let dx = (origin_x + (glyph.x as f32) * font_size).round();
-        // Y-flip: fmd-math uses y-up from baseline; display uses y-down
-        // from top-left.
-        let dy = (origin_y + font_size - (glyph.y as f32) * font_size).round();
-        let size = ((glyph.size as f32) * font_size).round().max(1.0);
-
-        let span = source_offset_span(source_offset, glyph.span.start, glyph.span.end);
-        let text_run = DisplayTextRun {
-            fill: None,
-            baseline_y: None,
-            math_fallback: None,
-            bounds: glyph_bounds(dx, dy, glyph.ch, size),
-            text: glyph.ch.to_string(),
-            font_run: None, // host supplies resolved font runs
-            color_role: "math".to_string(),
-            source_span: span,
-            font_size: size,
-        };
-        items.push(DisplayItem::Text(text_run));
+    let mut items =
+        Vec::with_capacity(layout.glyphs.len() + layout.rules.len() + layout.paths.len());
+    let rgba = |color: Color| [color.r as f32, color.g as f32, color.b as f32, 1.0];
+    let project = |x: f64, y: f64| {
+        (
+            origin_x + x as f32 * font_size,
+            origin_y + font_size - y as f32 * font_size,
+        )
+    };
+    // Manually assembled, un-ordered layouts retain the original per-kind order.
+    // Engine layouts always carry their paint order (including color overlays).
+    let mut emit = |placed: Placed| match placed {
+        Placed::Glyph(index) => {
+            let Some(glyph) = layout.glyphs.get(index) else {
+                return;
+            };
+            let (x, y) = project(glyph.x, glyph.y);
+            let size = ((glyph.size as f32) * font_size).round().max(1.0);
+            items.push(DisplayItem::Text(DisplayTextRun {
+                fill: glyph.color.map(rgba),
+                baseline_y: Some(y.round()),
+                math_fallback: None,
+                bounds: glyph_bounds(x.round(), y.round(), glyph.ch, size),
+                text: glyph.ch.to_string(),
+                font_run: None,
+                color_role: "math".to_string(),
+                source_span: source_offset_span(source_offset, glyph.span.start, glyph.span.end),
+                font_size: size,
+            }));
+        }
+        Placed::Rule(index) => {
+            let Some(rule) = layout.rules.get(index) else {
+                return;
+            };
+            let (x, y) = project(rule.x, rule.y);
+            let w = ((rule.width as f32) * font_size).round().max(1.0);
+            let h = ((rule.height as f32) * font_size).round().max(1.0);
+            items.push(DisplayItem::Vector(DisplayVectorPath {
+                bounds: DisplayRect {
+                    x: x.round(),
+                    y: y.round() - h,
+                    width: w,
+                    height: h,
+                },
+                shape: VectorShapeType::HorizontalRule,
+                stroke_width: h,
+                color_role: "math".to_string(),
+                source_span: source_offset_span(source_offset, rule.span.start, rule.span.end),
+            }));
+        }
+        Placed::Path(index) => {
+            let Some(path) = layout.paths.get(index) else {
+                return;
+            };
+            let count = path.contours.iter().fold(0usize, |n, c| {
+                n.saturating_add(2).saturating_add(c.segments.len())
+            });
+            if count == 0 || count > MAX_DISPLAY_PATH_COMMANDS {
+                return;
+            }
+            let display = display_math_path(
+                &path.contours,
+                count,
+                path.color.map(rgba),
+                source_offset_span(source_offset, path.span.start, path.span.end),
+                project,
+            );
+            if display.is_valid() {
+                items.push(DisplayItem::Path(display));
+            }
+        }
+    };
+    if layout.order.is_empty() {
+        for placed in (0..layout.glyphs.len())
+            .map(Placed::Glyph)
+            .chain((0..layout.rules.len()).map(Placed::Rule))
+            .chain((0..layout.paths.len()).map(Placed::Path))
+        {
+            emit(placed);
+        }
+    } else {
+        for &placed in &layout.order {
+            emit(placed);
+        }
     }
-
-    // Rules → vector paths (horizontal fraction bars, radical overbars).
-    for rule in &layout.rules {
-        let dx = (origin_x + (rule.x as f32) * font_size).round();
-        let dy = (origin_y + font_size - (rule.y as f32) * font_size).round();
-        let w = ((rule.width as f32) * font_size).round().max(1.0);
-        let h = ((rule.height as f32) * font_size).round().max(1.0);
-        let span = source_offset_span(source_offset, rule.span.start, rule.span.end);
-        items.push(DisplayItem::Vector(DisplayVectorPath {
-            bounds: DisplayRect {
-                x: dx,
-                y: dy - h,
-                width: w,
-                height: h,
-            },
-            shape: VectorShapeType::HorizontalRule,
-            stroke_width: h,
-            color_role: "math".to_string(),
-            source_span: span,
-        }));
-    }
-
     items
+}
+
+/// Project a bounded family of contours as one filled outline. Both the
+/// glyph-based bridge and Flow use the identical Bézier control hull.
+pub(crate) fn display_math_path(
+    contours: &[PathContour],
+    command_count: usize,
+    fill: Option<[f32; 4]>,
+    span: SourceSpan,
+    project: impl Fn(f64, f64) -> (f32, f32),
+) -> DisplayPath {
+    let mut left = f32::INFINITY;
+    let mut right = f32::NEG_INFINITY;
+    let mut top = f32::INFINITY;
+    let mut bottom = f32::NEG_INFINITY;
+    let mut point = |x: f64, y: f64| {
+        let (x, y) = project(x, y);
+        left = left.min(x);
+        right = right.max(x);
+        top = top.min(y);
+        bottom = bottom.max(y);
+        (x, y)
+    };
+    let mut commands = Vec::with_capacity(command_count);
+    for contour in contours {
+        let (x, y) = point(contour.start.0, contour.start.1);
+        commands.push(DisplayPathCommand::MoveTo { x, y });
+        for segment in &contour.segments {
+            commands.push(match *segment {
+                PathSeg::Line { to } => {
+                    let (x, y) = point(to.0, to.1);
+                    DisplayPathCommand::LineTo { x, y }
+                }
+                PathSeg::Quad { ctrl, to } => {
+                    let (cx, cy) = point(ctrl.0, ctrl.1);
+                    let (x, y) = point(to.0, to.1);
+                    DisplayPathCommand::QuadTo { cx, cy, x, y }
+                }
+            });
+        }
+        commands.push(DisplayPathCommand::Close);
+    }
+    DisplayPath {
+        stroke: None,
+        bounds: DisplayRect::new(left, top, right - left, bottom - top),
+        commands,
+        color_role: "math".to_owned(),
+        fill,
+        source_span: span,
+    }
 }
 
 /// Add a semantic anchor for the entire math region.
@@ -1099,8 +1222,8 @@ fn ch_width(ch: char, size: f32) -> f32 {
 
 fn source_offset_span(source_offset: usize, start: usize, end: usize) -> SourceSpan {
     SourceSpan {
-        start: source_offset + start,
-        end: source_offset + end,
+        start: source_offset.saturating_add(start),
+        end: source_offset.saturating_add(end),
     }
 }
 

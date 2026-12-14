@@ -369,3 +369,49 @@ fn pdf_fallback_keeps_the_entire_rejected_pair_grid_as_visible_text() {
         );
     }
 }
+
+#[test]
+fn operator_attachments_and_cancellation_survive_narrow_tagged_displays() {
+    let formula = r"\sideset{_a^b}{_c^d}\sum_i^n\cancelto{0}{x}\tag*{7}";
+    let source = markdown(formula);
+    let document = parse_markdown(&source);
+    let html = render_html(&source, &HtmlOptions::default()).unwrap();
+    assert_mathml_well_formed(&html);
+    for element in [
+        "<mmultiscripts>",
+        "<mprescripts>",
+        "<munderover>",
+        r#"<menclose notation="updiagonalarrow">"#,
+        r#"class="fmd-equation-tag""#,
+    ] {
+        assert_eq!(html.matches(element).count(), 1, "{element}");
+    }
+    let browser = franken_markdown::wasm::render_html(&source, &Default::default()).unwrap();
+    assert_eq!(browser.bytes, html.as_bytes());
+    assert!(render_warnings(&document, &PdfOptions::default()).is_empty());
+    for width in [100.0, 420.0] {
+        pdf_formula_bounds(formula, width);
+    }
+    let pdf = render_pdf(&source, &PdfOptions::default()).unwrap();
+    let browser = franken_markdown::wasm::render_pdf(&source, &Default::default()).unwrap();
+    assert_eq!(browser.bytes, pdf);
+    let (svg, report, warnings) =
+        franken_markdown::svg::render_svg_with_diagnostics(&document, &Default::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // Four side scripts, one sum, two limits, x, zero and one tag.
+    assert_eq!(report.glyphs_drawn, 10);
+    assert_eq!(
+        String::from_utf8(svg)
+            .unwrap()
+            .matches("<use href=")
+            .count(),
+        10
+    );
+    for width in [160.0, 500.0] {
+        let session = flow(&source, width);
+        let painted = paths(&session);
+        assert_eq!(painted.len(), 11, "ten glyphs and one arrow");
+        assert!(painted.iter().all(|path| path.is_valid()));
+        assert_eq!(session.display().reading_order()[0].text, formula);
+    }
+}

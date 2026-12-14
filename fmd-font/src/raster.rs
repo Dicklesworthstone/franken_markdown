@@ -5,8 +5,12 @@
 //! A font resolver must return the exact face used for each glyph, including
 //! fallback glyphs. No host font lookup or implicit substitution takes place.
 
+use crate::text_run::bidi::BidiLine;
 use crate::{Font, FontId, OwnedTextRun, SubsetError, cff, outline};
 use core::fmt;
+
+mod grayscale;
+pub use grayscale::Grayscale;
 
 /// Hard ceilings apply even when the caller supplies a larger allowance.
 pub const MAX_GLYPHS: usize = 4096;
@@ -182,10 +186,13 @@ impl Path<'_> {
         face: &Font,
         gid: u16,
         remaining: &mut usize,
+        decode_work: &mut usize,
     ) -> Result<[f64; 2], RasterError> {
         use PathCommand::*;
         if face.has_glyf_outlines() {
-            let glyph = face.glyph_outline(gid).map_err(RasterError::Quadratic)?;
+            let glyph = face
+                .glyph_outline_budgeted(gid, decode_work)
+                .map_err(RasterError::Quadratic)?;
             for contour in glyph.contours {
                 *remaining = remaining
                     .checked_sub(contour.segments.len() + 2)
@@ -208,7 +215,9 @@ impl Path<'_> {
                 f64::from(glyph.rsb) * self.scale,
             ])
         } else {
-            let glyph = face.cff_outline(gid).map_err(RasterError::Cubic)?;
+            let glyph = face
+                .cff_outline_budgeted(gid, decode_work)
+                .map_err(RasterError::Cubic)?;
             *remaining = remaining
                 .checked_sub(glyph.commands.len())
                 .ok_or(RasterError::CommandLimit)?;
@@ -264,39 +273,108 @@ impl OwnedTextRun {
     pub fn visit_outlines<'a>(
         &self,
         options: RasterOptions,
-        mut face_for: impl FnMut(FontId) -> Option<&'a Font>,
-        mut visit: impl FnMut(&DeviceOutline<'_>) -> Result<(), RasterError>,
+        face_for: impl FnMut(FontId) -> Option<&'a Font>,
+        visit: impl FnMut(&DeviceOutline<'_>) -> Result<(), RasterError>,
     ) -> Result<(), RasterError> {
-        if options.hinting == Hinting::TrueTypeBytecode {
-            return Err(RasterError::UnsupportedHinting);
-        }
-        if self.glyphs.len() > MAX_GLYPHS {
-            return Err(RasterError::GlyphLimit);
-        }
-        let scale = options.scale;
-        let ppem = f64::from(self.context.font_size) * scale;
-        let [left, baseline] = options.origin;
-        if !(scale > 0.0 && ppem > 0.0 && ppem <= MAX_COORD) {
+        visit_runs([(self, 0.0, 0)], options, face_for, visit)
+    }
+
+    /// Rasterize in glyph array order, retaining blank glyphs and source
+    /// cluster identity. No masks are published on failure.
+    pub fn rasterize<'a>(
+        &self,
+        options: RasterOptions,
+        face_for: impl FnMut(FontId) -> Option<&'a Font>,
+        backend: &mut (impl MaskRasterizer + ?Sized),
+    ) -> Result<Vec<GlyphMask>, RasterError> {
+        paint_runs([(self, 0.0, 0)], options, face_for, backend)
+    }
+}
+
+impl BidiLine {
+    /// Visit the entire line in visual order with line-relative logical cluster IDs.
+    /// Earlier visits stand if a later glyph fails. For all-or-nothing
+    /// coverage publication use [Self::rasterize].
+    pub fn visit_outlines<'a>(
+        &self,
+        options: RasterOptions,
+        face_for: impl FnMut(FontId) -> Option<&'a Font>,
+        visit: impl FnMut(&DeviceOutline<'_>) -> Result<(), RasterError>,
+    ) -> Result<(), RasterError> {
+        visit_runs(
+            self.visual_runs()
+                .iter()
+                .map(|r| (&r.run, r.origin_x, r.first_cluster)),
+            options,
+            face_for,
+            visit,
+        )
+    }
+
+    /// Rasterize in visual order with shared budgets across all runs, retaining logical
+    /// cluster identity. No masks are published on failure.
+    pub fn rasterize<'a>(
+        &self,
+        options: RasterOptions,
+        face_for: impl FnMut(FontId) -> Option<&'a Font>,
+        backend: &mut (impl MaskRasterizer + ?Sized),
+    ) -> Result<Vec<GlyphMask>, RasterError> {
+        paint_runs(
+            self.visual_runs()
+                .iter()
+                .map(|r| (&r.run, r.origin_x, r.first_cluster)),
+            options,
+            face_for,
+            backend,
+        )
+    }
+}
+
+fn visit_runs<'a, 'run>(
+    runs: impl IntoIterator<Item = (&'run OwnedTextRun, f32, usize)>,
+    options: RasterOptions,
+    mut face_for: impl FnMut(FontId) -> Option<&'a Font>,
+    mut visit: impl FnMut(&DeviceOutline<'_>) -> Result<(), RasterError>,
+) -> Result<(), RasterError> {
+    if options.hinting == Hinting::TrueTypeBytecode {
+        return Err(RasterError::UnsupportedHinting);
+    }
+    let scale = options.scale;
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err(RasterError::InvalidPlacement);
+    }
+    let [x, baseline] = options.origin;
+    valid(x)?;
+    valid(baseline)?;
+    let snap = options.hinting == Hinting::SnapVerticalMetrics;
+    let baseline = if snap { baseline.round() } else { baseline };
+    let mut commands = Vec::new();
+    let mut remaining = options.max_commands.min(MAX_COMMANDS);
+    let mut bytes = options.max_bytes.min(MAX_RUN_BYTES);
+    let mut glyphs = MAX_GLYPHS;
+    let mut decode_work = 4_194_304;
+    for (run, x_offset, first_cluster) in runs {
+        glyphs = glyphs
+            .checked_sub(run.glyphs.len())
+            .ok_or(RasterError::GlyphLimit)?;
+        let left = valid(x + f64::from(x_offset) * scale)?;
+        let ppem = f64::from(run.context.font_size) * scale;
+        if !(ppem > 0.0 && ppem <= MAX_COORD) {
             return Err(RasterError::InvalidPlacement);
         }
-        valid(left)?;
-        valid(baseline)?;
-        let snap = options.hinting == Hinting::SnapVerticalMetrics;
-        let baseline = if snap { baseline.round() } else { baseline };
-        let mut commands = Vec::new();
-        let mut remaining = options.max_commands.min(MAX_COMMANDS);
-        let mut bytes = options.max_bytes.min(MAX_RUN_BYTES);
         let mut pen = [0.0, 0.0];
         let mut cluster_end = 0;
 
-        for (i, g) in self.glyphs.iter().enumerate() {
-            let cluster = self
+        for (i, g) in run.glyphs.iter().enumerate() {
+            let cluster = run
                 .clusters
                 .get(g.cluster_index)
                 .ok_or(RasterError::InvalidPlacement)?;
             if !cluster.glyph_range.contains(&i)
-                || cluster.glyph_range.end > self.glyphs.len()
+                || cluster.glyph_range.end > run.glyphs.len()
                 || g.x_advance < 0.0
+                || !cluster.x_end.is_finite()
+                || cluster.x_end < cluster.x_start
                 || cluster.cluster_index != g.cluster_index
             {
                 return Err(RasterError::InvalidPlacement);
@@ -310,7 +388,7 @@ impl OwnedTextRun {
                 cluster_end = cluster.glyph_range.end;
                 pen[0] = valid(left + f64::from(cluster.x_start) * scale)?;
             } else if cluster.glyph_range.end != cluster_end
-                || self.glyphs[i - 1].cluster_index != g.cluster_index
+                || run.glyphs[i - 1].cluster_index != g.cluster_index
             {
                 return Err(RasterError::InvalidPlacement);
             }
@@ -343,7 +421,7 @@ impl OwnedTextRun {
                 max: [f64::NEG_INFINITY; 2],
             };
             let [left_side_bearing, right_side_bearing] =
-                path.decode(face, g.glyph_id, &mut remaining)?;
+                path.decode(face, g.glyph_id, &mut remaining, &mut decode_work)?;
             let bounds = path.bounds()?;
             bytes = bytes
                 .checked_sub(bounds.width * bounds.height)
@@ -351,7 +429,7 @@ impl OwnedTextRun {
             let placement = Placement {
                 glyph_id: g.glyph_id,
                 font_id: g.font_id,
-                cluster_index: g.cluster_index,
+                cluster_index: first_cluster + g.cluster_index,
                 origin,
                 advance,
                 pixels_per_unit,
@@ -370,37 +448,34 @@ impl OwnedTextRun {
                 commands: &commands,
             })?;
         }
+    }
+    Ok(())
+}
+fn paint_runs<'a, 'run>(
+    runs: impl IntoIterator<Item = (&'run OwnedTextRun, f32, usize)>,
+    options: RasterOptions,
+    face_for: impl FnMut(FontId) -> Option<&'a Font>,
+    backend: &mut (impl MaskRasterizer + ?Sized),
+) -> Result<Vec<GlyphMask>, RasterError> {
+    let mut masks = Vec::new();
+    let mut work = RasterWork(128 * 1024 * 1024);
+    visit_runs(runs, options, face_for, |outline| {
+        let placement = outline.placement;
+        let bounds = placement.bounds;
+        let len = bounds.width * bounds.height;
+        let mut coverage = Vec::new();
+        coverage
+            .try_reserve_exact(len)
+            .map_err(|_| RasterError::MaskLimit)?;
+        coverage.resize(len, 0);
+        if len != 0 {
+            backend.paint(outline, &mut coverage, &mut work)?;
+        }
+        masks.push(GlyphMask {
+            placement,
+            coverage,
+        });
         Ok(())
-    }
-
-    /// Rasterize in glyph array order, retaining blank glyphs and source
-    /// cluster identity. No masks are published on failure.
-    pub fn rasterize<'a>(
-        &self,
-        options: RasterOptions,
-        face_for: impl FnMut(FontId) -> Option<&'a Font>,
-        backend: &mut (impl MaskRasterizer + ?Sized),
-    ) -> Result<Vec<GlyphMask>, RasterError> {
-        let mut masks = Vec::new();
-        let mut work = RasterWork(128 * 1024 * 1024);
-        self.visit_outlines(options, face_for, |outline| {
-            let placement = outline.placement;
-            let bounds = placement.bounds;
-            let len = bounds.width * bounds.height;
-            let mut coverage = Vec::new();
-            coverage
-                .try_reserve_exact(len)
-                .map_err(|_| RasterError::MaskLimit)?;
-            coverage.resize(len, 0);
-            if len != 0 {
-                backend.paint(outline, &mut coverage, &mut work)?;
-            }
-            masks.push(GlyphMask {
-                placement,
-                coverage,
-            });
-            Ok(())
-        })?;
-        Ok(masks)
-    }
+    })?;
+    Ok(masks)
 }

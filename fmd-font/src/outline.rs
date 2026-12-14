@@ -218,18 +218,24 @@ impl Font {
     /// [`OutlineError::Malformed`] / [`OutlineError::BudgetExceeded`] for
     /// structurally invalid or hostile glyph data.
     pub fn glyph_outline(&self, gid: u16) -> Result<GlyphOutline, OutlineError> {
+        let mut remaining = usize::MAX;
+        self.glyph_outline_budgeted(gid, &mut remaining)
+    }
+
+    /// Charge raw points and component records, including contours that
+    /// collapse to no visible segments. Per-glyph limits remain independent.
+    pub(crate) fn glyph_outline_budgeted(
+        &self,
+        gid: u16,
+        remaining: &mut usize,
+    ) -> Result<GlyphOutline, OutlineError> {
         if !self.has_glyf_outlines() {
             return Err(OutlineError::NoGlyfOutlines);
         }
         if gid >= self.num_glyphs {
             return Err(OutlineError::BadGlyphId);
         }
-        let mut budget = Budget {
-            points_left: MAX_OUTLINE_POINTS,
-            components_left: MAX_COMPONENTS,
-            work_left: usize::MAX,
-        };
-        let raw = decode_raw(&|id| self.glyph_data(id), gid, 0, &mut budget)?;
+        let raw = decode_budgeted(gid, &|id| self.glyph_data(id), remaining)?;
         let (advance, lsb) = resolve_metrics(self, gid, 0);
         let bbox = self.glyph_bbox(gid);
         let rsb = match bbox {
@@ -248,6 +254,21 @@ impl Font {
     }
 }
 
+fn decode_budgeted<'a>(
+    gid: u16,
+    glyph_data: &impl Fn(u16) -> Option<&'a [u8]>,
+    work_left: &mut usize,
+) -> Result<RawGlyph, OutlineError> {
+    let mut budget = Budget {
+        points_left: MAX_OUTLINE_POINTS,
+        components_left: MAX_COMPONENTS,
+        work_left: *work_left,
+    };
+    let decoded = decode_raw(glyph_data, gid, 0, &mut budget);
+    *work_left = budget.work_left;
+    decoded
+}
+
 /// Reuse the actual transform/point-attachment decoder while a variable font
 /// is being assembled. No temporary sfnt, second parser, or outline-to-contour
 /// allocation is needed. All referenced glyphs must already be instanced.
@@ -257,14 +278,7 @@ pub(crate) fn bounds_from_glyph_data<'a>(
     glyph_data: &impl Fn(u16) -> Option<&'a [u8]>,
     work_left: &mut usize,
 ) -> Result<[i16; 4], OutlineError> {
-    let mut budget = Budget {
-        points_left: MAX_OUTLINE_POINTS,
-        components_left: MAX_COMPONENTS,
-        work_left: *work_left,
-    };
-    let decoded = decode_raw(glyph_data, gid, 0, &mut budget);
-    *work_left = budget.work_left;
-    let raw = decoded?;
+    let raw = decode_budgeted(gid, glyph_data, work_left)?;
     let Some(first) = raw.points.first() else {
         return Ok([0; 4]);
     };
@@ -859,6 +873,25 @@ mod hostile_outline_tests {
         let font = font_with_glyphs(&[triangle_glyph(), composite_glyph(0, 100, -50, false)]);
         let o = font.glyph_outline(1).expect("composite decodes");
         assert_eq!(o.extents(), Some([100.0, -50.0, 600.0, 350.0]));
+    }
+
+    #[test]
+    fn repeated_points_cost_decode_work_even_without_paint_commands() {
+        let mut repeated = triangle_glyph();
+        repeated.truncate(14);
+        repeated.extend_from_slice(&[0x39, 2]); // three copies of (0,0)
+        let font = font_with_glyphs(&[repeated, composite_glyph(0, 0, 0, false)]);
+        let mut remaining = 7;
+        for (gid, expected) in [(1, 3), (0, 0)] {
+            let glyph = font.glyph_outline_budgeted(gid, &mut remaining).unwrap();
+            assert!(glyph.contours.is_empty());
+            assert_eq!(remaining, expected);
+        }
+        assert_eq!(
+            font.glyph_outline_budgeted(0, &mut remaining),
+            Err(OutlineError::BudgetExceeded)
+        );
+        assert!(font.glyph_outline(0).is_ok());
     }
 
     #[test]

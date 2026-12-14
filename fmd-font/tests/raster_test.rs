@@ -228,3 +228,266 @@ fn refusal_precedes_mask_allocation_or_silent_substitution() {
     );
     assert_eq!(backend.calls, 0);
 }
+
+/// The oracle bitmap is independently rendered by FreeType at integer pen
+/// origin with grid fitting off. Compare in absolute device space so that
+/// shifting a mask by one pixel or cropping a counter cannot pass by matching
+/// only dimensions, advances or aggregate darkness.
+#[test]
+fn grayscale_tracks_unhinted_freetype_for_quadratic_composite_cubic_and_mark() {
+    use fmd_font::{
+        PlatformRunGlyph, PlatformShapedOutput, ShapingRouteKind, assemble_platform_run,
+    };
+    let mut backend = Grayscale::default();
+    let mut checked = 0;
+    for row in include_str!("grayscale_reference.tsv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let cells: Vec<_> = row.split('\t').collect();
+        let num = |i: usize| cells[i].parse::<i32>().unwrap();
+        let (data, ch) = match (cells[0], num(1)) {
+            ("plex", 47) => (PLEX, 'O'),
+            ("plex", 255) => (PLEX, 'é'),
+            ("cff", 3) => (CID, '日'),
+            ("mark", 7) => (SIMPLE, '\u{301}'),
+            _ => panic!("unexpected sample"),
+        };
+        let face = Font::parse_static(data).unwrap();
+        let gid = face.glyph_index(ch);
+        assert_eq!(i32::from(gid), num(1));
+        if ch == 'é' {
+            assert!(face.is_composite(gid));
+        }
+        let size = num(2) as f32;
+        let advance = f32::from(face.advance_width(gid)) * size / f32::from(face.units_per_em);
+        let id = FontId::from_font_data(data);
+        let context = TextRunContext {
+            font_id: id,
+            font_size: size,
+            script: *b"latn",
+            language: *b"dflt",
+            direction: Direction::LeftToRight,
+            font_origin: FontOrigin::BundledFace,
+        };
+        let glyph = PlatformRunGlyph {
+            glyph_id: gid,
+            font_id: id,
+            cluster_byte_offset: 0,
+            cluster_byte_len: ch.len_utf8(),
+            x_advance: advance,
+            y_advance: 0.0,
+            x_offset: 0.0,
+            y_offset: 0.0,
+        };
+        let run = assemble_platform_run(
+            context,
+            PlatformShapedOutput {
+                logical_text: ch.to_string(),
+                direction: Direction::LeftToRight,
+                font_size: size,
+                glyphs: vec![glyph],
+                fallback_faces: vec![],
+                route_kind: ShapingRouteKind::SimulatedPlatform,
+            },
+        )
+        .unwrap();
+        let masks = run
+            .rasterize(Default::default(), |_| Some(&face), &mut backend)
+            .unwrap();
+        let actual = &masks[0];
+        assert!((actual.placement.advance[0] * 64.0 - f64::from(num(3))).abs() <= 1.0);
+        let b = actual.placement.bounds;
+        let (left, top, w, h) = (num(4), -num(5), num(6), num(7));
+        if cells[0] == "cff" {
+            // The clockwise cubic has exact signed area -24,000 at 1000 upem.
+            // At 9px, direct FreeType emits 444/255 square pixels, versus
+            // 1.944 analytically. Use both the low-resolution sample's maximum
+            // local error and the box-filtered sample's absolute coverage.
+            let ink = actual.coverage.iter().map(|&v| f64::from(v)).sum::<f64>() / 255.0;
+            assert!(
+                (ink - 0.024 * f64::from(size).powi(2)).abs() < 0.2,
+                "{size} {ink}"
+            );
+        }
+        for (reference, supersampled) in [(cells[8], false), (cells[9], true)] {
+            let expected: Vec<u8> = (0..reference.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&reference[i..i + 2], 16).unwrap())
+                .collect();
+            assert_eq!(expected.len(), (w * h) as usize);
+            let mut total = 0u64;
+            let mut worst = 0u8;
+            for y in top.min(b.top)..(top + h).max(b.top + b.height as i32) {
+                for x in left.min(b.left)..(left + w).max(b.left + b.width as i32) {
+                    let pixel = |pixels: &[u8], x0: i32, y0: i32, width: i32, height: i32| {
+                        if (0..width).contains(&(x - x0)) && (0..height).contains(&(y - y0)) {
+                            pixels[((y - y0) * width + x - x0) as usize]
+                        } else {
+                            0
+                        }
+                    };
+                    let delta = pixel(&expected, left, top, w, h).abs_diff(pixel(
+                        &actual.coverage,
+                        b.left,
+                        b.top,
+                        b.width as i32,
+                        b.height as i32,
+                    ));
+                    total += u64::from(delta);
+                    worst = worst.max(delta);
+                }
+            }
+            let mean = total as f64 / f64::from(w * h);
+            eprintln!("{ch} at {size}px, supersampled={supersampled}, mean {mean:.3}, max {worst}");
+            assert!(
+                if supersampled {
+                    mean < 3.0 && worst <= 12
+                } else {
+                    worst <= 28
+                },
+                "{ch} {size}px mean {mean} peak {worst}"
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 12);
+}
+
+#[test]
+fn same_rtl_run_in_cell_and_document_preserves_cluster_offsets_and_masks() {
+    let face = Font::parse_static(SIMPLE).unwrap();
+    let run = shape(&face, "بَب", 9.0, true);
+    let mut backend = Grayscale::default();
+    let mut render = |origin| {
+        run.rasterize(
+            RasterOptions {
+                origin,
+                ..Default::default()
+            },
+            |_| Some(&face),
+            &mut backend,
+        )
+        .unwrap()
+    };
+    let cell = render([0.25, 9.5]);
+    let document = render([173.25, 214.5]);
+    assert_eq!(cell.len(), 3);
+    for (i, (a, b)) in cell.iter().zip(&document).enumerate() {
+        assert_eq!(a.coverage, b.coverage);
+        assert!(a.coverage.iter().any(|&x| x > 0));
+        assert_eq!(b.placement.bounds.left - a.placement.bounds.left, 173);
+        assert_eq!(b.placement.bounds.top - a.placement.bounds.top, 205);
+        assert_eq!(a.placement.cluster_index, run.glyphs[i].cluster_index);
+    }
+    assert_eq!(cell[1].placement.advance[0], 0.0);
+    assert!(cell[1].placement.origin[1] < cell[2].placement.origin[1]);
+    // A refusal after the first glyph cannot leak partial output.
+    let limit = cell[0].coverage.len();
+    assert_eq!(
+        run.rasterize(
+            RasterOptions {
+                max_bytes: limit,
+                ..Default::default()
+            },
+            |_| Some(&face),
+            &mut backend
+        ),
+        Err(RasterError::MaskLimit)
+    );
+}
+
+#[test]
+fn malformed_glyph_fails_before_the_backend_sees_it() {
+    let mut data = PLEX.to_vec();
+    // Two identical contour ends in the bundled lowercase o.
+    let ends = &mut data[14306..14310];
+    assert_eq!(ends, [0, 19, 0, 33]);
+    ends[1] = 33;
+    let bad = Font::parse(data).unwrap();
+    let mut run = shape(&Font::parse_static(SIMPLE).unwrap(), "a", 12.0, false);
+    run.glyphs[0].glyph_id = bad.glyph_index('o');
+    let mut backend = Consumer::default();
+    assert_eq!(
+        run.rasterize(Default::default(), |_| Some(&bad), &mut backend),
+        Err(RasterError::Quadratic(
+            fmd_font::outline::OutlineError::Malformed
+        ))
+    );
+    assert_eq!(backend.calls, 0);
+}
+
+#[test]
+fn mixed_line_masks_share_logical_cluster_ids_and_one_allocation_budget() {
+    use fmd_font::text_run::bidi::BidiLine;
+    let face = Font::parse_static(SIMPLE).unwrap();
+    let line = BidiLine::shape(
+        &face,
+        "a\u{301}بَبfi",
+        Direction::RightToLeft,
+        FontId(42),
+        FontOrigin::BundledFace,
+        10.0,
+    )
+    .unwrap();
+    let mut backend = Grayscale::default();
+    let opts = RasterOptions {
+        origin: [2.5, 15.0],
+        scale: 2.0,
+        ..Default::default()
+    };
+    let mut commands = 0;
+    line.visit_outlines(
+        opts,
+        |_| Some(&face),
+        |g| {
+            commands += g.commands.len();
+            Ok(())
+        },
+    )
+    .unwrap();
+    let mut render = |o| line.rasterize(o, |id| (id == FontId(42)).then_some(&face), &mut backend);
+    let masks = render(opts).unwrap();
+    assert_eq!(
+        masks
+            .iter()
+            .map(|g| g.placement.cluster_index)
+            .collect::<Vec<_>>(),
+        [3, 2, 1, 1, 0, 0]
+    );
+    assert_eq!(
+        masks
+            .iter()
+            .map(|g| g.placement.glyph_id)
+            .collect::<Vec<_>>(),
+        [6, 14, 21, 12, 2, 7]
+    );
+    assert_eq!(masks[0].placement.origin, [2.5, 15.0]);
+    assert_eq!(masks[1].placement.origin, [12.5, 15.0]);
+    assert_eq!(masks[2].placement.origin, [25.5, 5.0]);
+    assert_eq!(masks[4].placement.origin, [32.5, 15.0]);
+    let bytes = masks.iter().map(|m| m.coverage.len()).sum::<usize>();
+    assert_eq!(
+        render(RasterOptions {
+            max_bytes: bytes - 1,
+            ..opts
+        }),
+        Err(RasterError::MaskLimit)
+    );
+    assert_eq!(
+        render(RasterOptions {
+            max_commands: commands - 1,
+            ..opts
+        }),
+        Err(RasterError::CommandLimit)
+    );
+    assert_eq!(
+        render(RasterOptions {
+            max_commands: commands,
+            max_bytes: bytes,
+            ..opts
+        })
+        .unwrap(),
+        masks
+    );
+}

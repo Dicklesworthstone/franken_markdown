@@ -171,7 +171,7 @@ Coverage is deliberately bounded:
   `mark`, `mkmk`. Explicit unknown features, required disabled features, and
   selected unsupported lookup mechanisms are errors.
 
-**The caller performs bidi segmentation, normalization, and font selection.**
+**For `Font::shape`, the caller performs bidi segmentation, normalization and font selection.**
 This API does not claim universal Arabic/font coverage. Contextual substitutions,
 cursive attachment, mark-to-ligature, variable/device positioning, ZWJ/ZWNJ,
 other scripts, and other directional combinations are outside this version's
@@ -179,6 +179,52 @@ contract. Missing glyphs, unpositioned marks, unsupported mechanisms, and
 malformed fonts are distinct errors. Marks are never silently discarded.
 There is no implicit host-font fallback. Limits are 4,096 input scalars, 64
 consecutive marks, bounded layout reads, and checked positioning arithmetic.
+
+## Mixed-direction lines and device masks
+
+Use `text_run::bidi::BidiLine::shape` for a single horizontal line of Latin and
+basic Arabic. Pass the paragraph base direction explicitly. The line resolves
+marks, spaces, ASCII digits and supported punctuation, then shapes runs in
+visual order. `directional_spans` exposes the same segmentation without a font.
+Logical UTF-8 and UTF-16 positions, caret affinity, visual movement and
+selection rectangles remain available across directional boundaries.
+The profile rejects explicit bidi controls, paired brackets, unsupported
+scripts and oversized inputs. The caller still owns wrapping and font selection.
+
+Both `OwnedTextRun` and `BidiLine` expose `visit_outlines` and `rasterize`.
+The resolver must return the actual face for each glyph ID. The engine
+preserves the shaped advance, even for a zero-advance combining mark.
+
+```rust
+use fmd_font::{Direction, Font, FontId, FontOrigin};
+use fmd_font::text_run::bidi::BidiLine;
+use fmd_font::raster::{Grayscale, RasterOptions};
+# fn example() -> Result<(), Box<dyn std::error::Error>> {
+let bytes = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/test-shaping/FmdShaping.ttf"));
+let id = FontId::from_font_data(bytes);
+let face = Font::parse_static(bytes)?;
+let line = BidiLine::shape(&face, "aبَبb", Direction::LeftToRight, id,
+    FontOrigin::BundledFace, 12.0)?;
+let mut rasterizer = Grayscale::default();
+let options = RasterOptions { origin: [8.25, 24.0], scale: 1.5, ..Default::default() };
+let masks = line.rasterize(options, |key| (key == id).then_some(&face), &mut rasterizer)?;
+assert_eq!(masks.len(), 5);
+# Ok(()) }
+```
+
+Coordinates are absolute device pixels, with positive y down. Place the
+row-major 8-bit coverage at each mask's integer `bounds.left` and `bounds.top`.
+Bounds enclose the control points and can contain transparent padding.
+`Grayscale` uses nonzero winding and unhinted quadratic and cubic geometry.
+`SnapVerticalMetrics` rounds the shared baseline and vertical metrics only.
+TrueType bytecode requests return `UnsupportedHinting`. Supply your own
+`MaskRasterizer` to use a different scan converter.
+
+Budgets span the whole line, including every directional run. Limits include
+4,096 glyphs, 262,144 path commands, a 2,048-pixel dimension, 16 MiB of
+mask storage and separate decode and scan-conversion allowances. Run
+`cargo test -p fmd-font --test bidi_line --test raster_test` to check the
+mixed-direction cases and the FreeType coverage references.
 
 ## Independent verification
 

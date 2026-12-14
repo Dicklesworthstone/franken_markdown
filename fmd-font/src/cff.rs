@@ -275,9 +275,6 @@ impl<'a> Cff<'a> {
         let data = font.data.get(directory.table.clone()).ok_or(malformed(0))?;
         Ok(Self { data, directory })
     }
-    fn outline(&self, font: &Font, gid: u16) -> Result<CffOutline, SubsetError> {
-        self.outline_budget(font, gid, &mut 100_000)
-    }
     fn outline_budget(
         &self,
         font: &Font,
@@ -310,11 +307,12 @@ impl<'a> Cff<'a> {
             stems: 0,
             fuel: initial,
         };
-        let ended = vm.run(program, 0).map_err(|mut e| {
+        let ended = vm.run(program, 0);
+        *budget -= initial - vm.fuel;
+        let ended = ended.map_err(|mut e| {
             e.glyph = Some(gid);
             e
         })?;
-        *budget -= initial - vm.fuel;
         if !ended {
             return Err(SubsetError::new(
                 Kind::Malformed,
@@ -720,7 +718,18 @@ impl Vm<'_> {
 impl Font {
     /// Decode a CFF1 glyph, preserving exact cubic control points. No host APIs.
     pub fn cff_outline(&self, gid: u16) -> Result<CffOutline, SubsetError> {
-        Cff::parse(self)?.outline(self, gid)
+        let mut remaining = usize::MAX;
+        self.cff_outline_budgeted(gid, &mut remaining)
+    }
+
+    /// Share instruction fuel across a sequence of glyphs. Even computation
+    /// that emits no drawing commands is charged to the caller.
+    pub(crate) fn cff_outline_budgeted(
+        &self,
+        gid: u16,
+        remaining: &mut usize,
+    ) -> Result<CffOutline, SubsetError> {
+        Cff::parse(self)?.outline_budget(self, gid, remaining)
     }
 
     /// Ink bounds `[xMin, yMin, xMax, yMax]` of a CFF1 glyph in design units,
@@ -1008,6 +1017,20 @@ mod tests {
 
     fn point(x: f64, y: f64) -> Point {
         Point { x, y }
+    }
+
+    #[test]
+    fn repeated_non_drawing_charstrings_share_instruction_fuel() {
+        let font = program_font(vec![139, 12, 18, 14], &[]); // 0 drop endchar
+        let mut remaining = 5;
+        let glyph = font.cff_outline_budgeted(0, &mut remaining).unwrap();
+        assert!(glyph.commands.is_empty());
+        assert_eq!(remaining, 2);
+        let error = font.cff_outline_budgeted(0, &mut remaining).unwrap_err();
+        assert_eq!(error.kind, Kind::BudgetExceeded);
+        assert_eq!(error.glyph, Some(0));
+        assert_eq!(remaining, 0);
+        assert_eq!(font.cff_outline(0).unwrap(), glyph);
     }
 
     #[test]

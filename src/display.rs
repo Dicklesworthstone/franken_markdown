@@ -16,6 +16,10 @@ use crate::text::OwnedTextRun;
 #[path = "display/code.rs"]
 mod code;
 
+#[path = "display/raster.rs"]
+mod raster;
+pub use raster::DisplayRasterError;
+
 #[path = "display/path.rs"]
 mod path;
 pub use path::{

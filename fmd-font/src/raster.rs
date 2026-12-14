@@ -479,3 +479,55 @@ fn paint_runs<'a, 'run>(
     })?;
     Ok(masks)
 }
+
+impl GlyphMask {
+    /// Composite into a caller-owned gray8 alpha plane using source-over.
+    /// The plane may be a cell, page or tile with an arbitrary device origin.
+    /// Bytes past the visible width in each row are untouched. Invalid sizes
+    /// fail before writing, and a fully clipped glyph is a no-op.
+    pub fn composite_over(
+        &self,
+        tile: MaskBounds,
+        stride: usize,
+        pixels: &mut [u8],
+    ) -> Result<(), RasterError> {
+        let src = self.placement.bounds;
+        if tile.width > stride
+            || stride
+                .checked_mul(tile.height)
+                .is_none_or(|n| n > pixels.len())
+            || src.width > MAX_MASK_DIMENSION
+            || src.height > MAX_MASK_DIMENSION
+            || src.width * src.height != self.coverage.len()
+        {
+            return Err(RasterError::MaskLimit);
+        }
+        // Opposite ends of the i32 coordinate space can differ by u32::MAX.
+        let clip = |from: i32, to: i32, src_len: usize, dst_len: usize| {
+            let delta = i64::from(from) - i64::from(to);
+            let skip_src = (-delta).max(0) as usize;
+            let skip_dst = delta.max(0) as usize;
+            let len = src_len
+                .saturating_sub(skip_src)
+                .min(dst_len.saturating_sub(skip_dst));
+            (skip_src, skip_dst, len)
+        };
+        let (sx, dx, w) = clip(src.left, tile.left, src.width, tile.width);
+        let (sy, dy, h) = clip(src.top, tile.top, src.height, tile.height);
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        for r in 0..h {
+            let from = (sy + r) * src.width + sx;
+            let to = (dy + r) * stride + dx;
+            for (&a, b) in self.coverage[from..from + w]
+                .iter()
+                .zip(&mut pixels[to..to + w])
+            {
+                let alpha = u16::from(a);
+                *b = (alpha + ((255 - alpha) * u16::from(*b) + 127) / 255) as u8;
+            }
+        }
+        Ok(())
+    }
+}

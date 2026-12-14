@@ -234,6 +234,30 @@ fn translate(layout: &mut Layout, x: f64, y: f64) {
     }
 }
 
+/// Tighten an attachment's advance box around both nominal space and
+/// actual ink. Preserve its baseline and translate negative bearings once.
+/// Share the same geometry checks used to reserve an equation label.
+pub(crate) fn enclose(
+    engine: &Engine,
+    mut boxx: crate::mbox::MBox,
+) -> Result<crate::mbox::MBox, MathError> {
+    let mut layout = Layout {
+        width: boxx.width,
+        height: boxx.height,
+        depth: boxx.depth,
+        ..Layout::default()
+    };
+    boxx.flatten_into(0.0, 0.0, &mut layout);
+    let bounds = Bounds::of(engine, &layout)?;
+    for child in &mut boxx.children {
+        child.dx -= bounds.left;
+    }
+    boxx.width = bounds.width();
+    boxx.height = bounds.top;
+    boxx.depth = -bounds.bottom;
+    Ok(boxx)
+}
+
 #[derive(Default)]
 struct Bounds {
     left: f64,

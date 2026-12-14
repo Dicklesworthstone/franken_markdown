@@ -514,6 +514,23 @@ pub enum NodeKind {
         /// The `'` primes, one source span each.
         primes: Vec<Span>,
     },
+    /// A large operator with independent left and right script clusters.
+    /// Ordinary limits may attach to the resulting operator as a whole.
+    SideSet {
+        /// Optional empty-base Scripts on the left.
+        left: Option<Box<Node>>,
+        /// Optional empty-base Scripts on the right.
+        right: Option<Box<Node>>,
+        /// A single BigOp. Its limits mode controls any outer scripts.
+        operator: Box<Node>,
+    },
+    /// A rising cancellation arrow pointing to a mathematical target.
+    CancelTo {
+        /// Superscript-sized result, preserving the first argument's span.
+        target: Box<Node>,
+        /// Struck expression on the original baseline.
+        body: Box<Node>,
+    },
     /// A generalized fraction: `\frac`-family, `\binom`/`\choose`, or an
     /// infix `\over` that split its enclosing list.
     Frac {

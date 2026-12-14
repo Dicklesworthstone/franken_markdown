@@ -224,6 +224,31 @@ fn emit_node(w: &mut Writer, node: &Node, style: Style) {
             w.close("mstyle");
             w.close("menclose");
         }
+        NodeKind::CancelTo { target, body } => {
+            w.open("msup", &[]);
+            w.open("menclose", &[("notation", "updiagonalarrow")]);
+            emit_node(w, body, style);
+            w.close("menclose");
+            emit_child(w, target, style.sup());
+            w.close("msup");
+        }
+        NodeKind::SideSet {
+            left,
+            right,
+            operator,
+        } => {
+            w.open("mmultiscripts", &[]);
+            emit_node(w, operator, style);
+            if let Some(side) = right {
+                emit_side(w, side, style);
+            }
+            if let Some(side) = left {
+                w.open("mprescripts", &[]);
+                w.close("mprescripts");
+                emit_side(w, side, style);
+            }
+            w.close("mmultiscripts");
+        }
         NodeKind::Cancel { kind, body } => {
             let notation = match kind {
                 CancelKind::Rising => "updiagonalstrike",
@@ -554,6 +579,26 @@ fn symbol_tag(ch: char, class: AtomClass) -> &'static str {
     }
 }
 
+fn emit_side(w: &mut Writer, side: &Node, style: Style) {
+    if let NodeKind::Scripts {
+        sub, sup, primes, ..
+    } = &side.kind
+    {
+        if let Some(sub) = sub {
+            emit_child(w, sub, style.sup());
+        } else {
+            w.open("none", &[]);
+            w.close("none");
+        }
+        if sup.is_some() || !primes.is_empty() {
+            emit_superscript(w, sup.as_deref(), primes, style.sup());
+        } else {
+            w.open("none", &[]);
+            w.close("none");
+        }
+    }
+}
+
 fn emit_scripts(
     w: &mut Writer,
     base: Option<&Node>,
@@ -646,6 +691,7 @@ fn scripts_as_limits(base: Option<&Node>, style: Style) -> bool {
             Limits::NoLimits => false,
             Limits::Default => !*integral && matches!(style, Style::Display),
         },
+        NodeKind::SideSet { operator, .. } => scripts_as_limits(Some(operator), style),
         NodeKind::OpName { limits, .. } => *limits && matches!(style, Style::Display),
         _ => false,
     }

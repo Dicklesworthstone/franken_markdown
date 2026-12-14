@@ -21,8 +21,7 @@ use crate::style::Style;
 pub const TIER2_TRACKING: &str = "franken_manim fm-j5t (the tier-2 construct program)";
 
 /// Where the constructs outside the G0-4 corpus that are still refused are
-/// tracked: display numbering, `\sideset` and `\cancelto`, which
-/// fm-tex-constructs-t2-1wfq left with no demand in either ranking corpus.
+/// tracked. Automatic numbering still requires document-wide state.
 pub const OUTSIDE_CORPUS_TRACKING: &str = "franken_manim fm-tex-numbered-displays-bxl9 (numbered displays and the constructs outside the G0-4 corpus still refused)";
 
 /// Where a tier-2 construct is tracked. `\dx` stays with the corpus
@@ -157,6 +156,12 @@ pub(crate) enum Cmd {
     Boxed,
     /// The cancel package's `\cancel`, `\bcancel` or `\xcancel`.
     Cancel(CancelKind),
+    /// A rising cancellation arrow carrying a mathematical target.
+    CancelTo,
+    /// Prescripts and postscripts on a large operator.
+    SideSet,
+    /// A label owned by a complete standalone display.
+    DisplayTag,
     /// amsmath's `\genfrac{ldelim}{rdelim}{thickness}{style}{num}{den}`.
     Genfrac,
     /// amsmath's `\cfrac[pos]{num}{den}`.
@@ -1104,11 +1109,9 @@ pub(crate) fn lookup(name: &str) -> Option<Cmd> {
         // ── Known tier-2 vocabulary (G0-4 `construct_table.tsv`) ────────
         // (`\centering` graduated to a real AlignDecl above.)
         "dx" => Cmd::UnsupportedT2,
-        // Common constructs outside the G0-4 corpus, refused by name until
-        // they land ([`OUTSIDE_CORPUS_TRACKING`]): `\tag` and `\sideset`
-        // need their own layout, and `\cancelto` the cancel package's
-        // arrow and its script.
-        "tag" | "sideset" | "cancelto" => Cmd::UnsupportedT2,
+        "tag" => Cmd::DisplayTag,
+        "sideset" => Cmd::SideSet,
+        "cancelto" => Cmd::CancelTo,
         _ => return None,
     })
 }

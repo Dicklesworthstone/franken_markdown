@@ -482,6 +482,107 @@ impl<'s> Parser<'s> {
         }
     }
 
+    // Geometry-bearing arguments must be complete. Ordinary fragment
+    // semantics would silently synthesize an empty target at end of input.
+    fn required_group(&mut self, what: &str) -> Result<Node, MathError> {
+        self.skip_spaces();
+        let Some(Tok {
+            kind: TokKind::BeginGroup,
+            span,
+            ..
+        }) = self.peek().cloned()
+        else {
+            return Err(MathError::Malformed {
+                what: format!("expected a braced {what}"),
+                at: self.here(),
+            });
+        };
+        self.pos += 1;
+        let (items, reason) = self.descend(span.start, |p| p.math_list(Stops::default()))?;
+        let Reason::EndGroup(close) = reason else {
+            return Err(MathError::Malformed {
+                what: format!("unclosed {what}"),
+                at: span.start,
+            });
+        };
+        Ok(Node::new(NodeKind::List(items), span.union(close)))
+    }
+
+    fn cancel_to(&mut self, span: Span) -> Result<Node, MathError> {
+        let target = self.required_group("target of \\cancelto")?;
+        let body = self.required_group("body of \\cancelto")?;
+        for node in [&target, &body] {
+            if matches!(&node.kind, NodeKind::List(items) if items.is_empty()) {
+                return Err(MathError::Malformed {
+                    what: "\\cancelto needs a target and a body".to_owned(),
+                    at: node.span.start,
+                });
+            }
+        }
+        let whole = span.union(target.span).union(body.span);
+        Ok(Node::new(
+            NodeKind::CancelTo {
+                target: Box::new(target),
+                body: Box::new(body),
+            },
+            whole,
+        ))
+    }
+
+    fn side_scripts(&mut self, what: &str) -> Result<Option<Box<Node>>, MathError> {
+        let group = self.required_group(what)?;
+        if let NodeKind::List(mut items) = group.kind {
+            if items.is_empty() {
+                return Ok(None);
+            }
+            if matches!(
+                items.as_slice(),
+                [Node {
+                    kind: NodeKind::Scripts { base: None, .. },
+                    ..
+                }]
+            ) {
+                return Ok(items.pop().map(Box::new));
+            }
+        }
+        Err(MathError::Malformed {
+            what: format!("{what} must contain only subscript, superscript or prime marks"),
+            at: group.span.start,
+        })
+    }
+
+    fn side_set(&mut self, span: Span) -> Result<Node, MathError> {
+        let left = self.side_scripts("left scripts of \\sideset")?;
+        let right = self.side_scripts("right scripts of \\sideset")?;
+        self.skip_spaces();
+        let at = self.here();
+        let mut operator = if matches!(self.peek().map(|t| t.kind), Some(TokKind::BeginGroup)) {
+            self.required_group("operator of \\sideset")?
+        } else {
+            self.argument("operator of \\sideset")?
+        };
+        let whole = span.union(operator.span);
+        if let NodeKind::List(items) = &mut operator.kind
+            && items.len() == 1
+        {
+            operator = items.remove(0);
+        }
+        if !matches!(operator.kind, NodeKind::BigOp { .. }) {
+            return Err(MathError::Malformed {
+                what: "\\sideset requires a single large operator such as \\sum".to_owned(),
+                at,
+            });
+        }
+        Ok(Node::new(
+            NodeKind::SideSet {
+                left,
+                right,
+                operator: Box::new(operator),
+            },
+            whole,
+        ))
+    }
+
     /// amsmath's dots (amsmath.sty, `\mdots@` through `\dotsc`), which
     /// `\futurelet` the token after them:
     /// - `\dots` is `\cdots` before a binary operator or relation, `\dotsi`
@@ -1316,6 +1417,12 @@ impl<'s> Parser<'s> {
             // not grow (the nesting bound's stack margin).
             Cmd::Boxed => self.boxed(name, span),
             Cmd::Cancel(kind) => self.cancel(name, kind, span),
+            Cmd::DisplayTag => Err(MathError::Malformed {
+                what: "\\tag requires the top level of a standalone display".to_owned(),
+                at: span.start,
+            }),
+            Cmd::CancelTo => self.cancel_to(span),
+            Cmd::SideSet => self.side_set(span),
             Cmd::Genfrac => self.genfrac(name, span),
             Cmd::CFrac => self.cfrac(name, span),
             Cmd::Stack(kind) => {
@@ -2972,6 +3079,7 @@ fn set_limits(last: Option<&mut Node>, mode: Limits) -> bool {
             *limits = matches!(mode, Limits::Limits);
             true
         }
+        Some(NodeKind::SideSet { operator, .. }) => set_limits(Some(operator), mode),
         Some(NodeKind::Scripts {
             base: Some(base), ..
         }) => set_limits(Some(base.as_mut()), mode),

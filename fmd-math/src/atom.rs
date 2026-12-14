@@ -227,7 +227,9 @@ pub const fn char_class(ch: char) -> AtomClass {
 pub fn intrinsic_class(node: &Node) -> Option<AtomClass> {
     match &node.kind {
         NodeKind::Symbol { class, .. } | NodeKind::AmsSymbol { class, .. } => Some(*class),
-        NodeKind::BigOp { .. } | NodeKind::OpName { .. } => Some(AtomClass::Op),
+        NodeKind::BigOp { .. } | NodeKind::OpName { .. } | NodeKind::SideSet { .. } => {
+            Some(AtomClass::Op)
+        }
         NodeKind::Scripts { base, .. } => base
             .as_deref()
             .map_or(Some(AtomClass::Ord), intrinsic_class),
@@ -251,6 +253,7 @@ pub fn intrinsic_class(node: &Node) -> Option<AtomClass> {
         | NodeKind::AlignBlock { .. }
         | NodeKind::Boxed { .. }
         | NodeKind::Cancel { .. }
+        | NodeKind::CancelTo { .. }
         | NodeKind::Logo(_)
         | NodeKind::Environment { .. } => Some(AtomClass::Ord),
         // A choice's branch depends on the style, which classification does

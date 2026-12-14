@@ -187,6 +187,13 @@ impl MathError {
 impl core::fmt::Display for MathError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
+            Self::UnsupportedCommand { name, span } if name == r"\dx" => write!(
+                f,
+                "undefined corpus macro \\dx (tier T2, {}, bytes {}..{}). Define \\dx with \\newcommand before use or supply the original preamble",
+                tier2_tracking(name),
+                span.start,
+                span.end
+            ),
             Self::UnsupportedCommand { name, span } => match construct_status(name) {
                 ConstructStatus::UnsupportedT2 => write!(
                     f,
@@ -245,8 +252,9 @@ mod tests {
         };
         assert_eq!(
             err.to_string(),
-            "`\\dx` is not yet supported; tier T2, tracked at franken_manim fm-j5t \
-             (the tier-2 construct program) (bytes 3..6)"
+            "undefined corpus macro \\dx (tier T2, franken_manim fm-j5t \
+             (the tier-2 construct program), bytes 3..6). Define \\dx with \\newcommand \
+             before use or supply the original preamble"
         );
     }
 

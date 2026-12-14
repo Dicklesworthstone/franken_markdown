@@ -211,6 +211,23 @@ where
                 style_walk(s, ctx.sub(), visit);
             }
         }
+        NodeKind::SideSet {
+            left,
+            right,
+            operator,
+        } => {
+            if let Some(side) = left {
+                style_walk(side, ctx, visit);
+            }
+            style_walk(operator, ctx, visit);
+            if let Some(side) = right {
+                style_walk(side, ctx, visit);
+            }
+        }
+        NodeKind::CancelTo { target, body } => {
+            style_walk(target, ctx.sup(), visit);
+            style_walk(body, StyleCtx::new(ctx.style), visit);
+        }
         NodeKind::Frac { num, den, spec } => {
             let eff = match spec.forced_style {
                 Some(forced) => StyleCtx::new(forced),

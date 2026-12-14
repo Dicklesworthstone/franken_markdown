@@ -1312,6 +1312,12 @@ impl Engine {
             // The class only spaces the atom; the nucleus lays out as itself.
             NodeKind::Classed { body, .. } => self.lay_node(body, ctx),
             NodeKind::Cancel { kind, body } => self.cancel(body, *kind, node.span, ctx),
+            NodeKind::CancelTo { target, body } => self.cancel_to(target, body, node.span, ctx),
+            NodeKind::SideSet {
+                left,
+                right,
+                operator,
+            } => self.side_set(left.as_deref(), right.as_deref(), operator, ctx),
             NodeKind::Logo(kind) => self.logo(*kind, node.span, ctx),
             NodeKind::MathChoice { branches } => {
                 self.lay_node(&branches[ctx.style.style.choice_index()], ctx)
@@ -2001,6 +2007,171 @@ impl Engine {
             italic: 0.0,
             char_glyph: None,
         })
+    }
+
+    /// Draw a single filled arrow from the lower left through the body to
+    /// the target. A single contour also works under an even-odd fill rule.
+    /// Reserve the real ink of both arguments, including negative skips and
+    /// the arrowhead, before returning the box to its surrounding formula.
+    fn cancel_to(
+        &self,
+        target: &Node,
+        body: &Node,
+        span: Span,
+        ctx: LayCtx,
+    ) -> Result<Laid, MathError> {
+        let fresh = LayCtx {
+            style: StyleCtx::new(ctx.style.style),
+            alphabet: None,
+            align_rows: false,
+            ..ctx
+        };
+        let inner = crate::display::enclose(self, self.formula_box(body, fresh)?)?;
+        let label =
+            crate::display::enclose(self, self.formula_box(target, fresh.map(StyleCtx::sup))?)?;
+        let size = ctx.size();
+        let pad = 0.14 * size;
+        let tail = (pad, -inner.depth - pad);
+        let tip = (inner.width + 3.0 * pad, inner.height + pad);
+        let (dx, dy) = (tip.0 - tail.0, tip.1 - tail.1);
+        let length = (dx * dx + dy * dy).sqrt();
+        let (ux, uy) = (dx / length, dy / length);
+        let along = |distance: f64, offset: f64| {
+            (
+                tail.0 + ux * distance - uy * offset,
+                tail.1 + uy * distance + ux * offset,
+            )
+        };
+        let neck = length - (0.24 * size).min(length * 0.45);
+        let pen = 0.02 * size;
+        let wing = 0.09 * size;
+        let arrow = crate::mbox::PathContour {
+            start: along(0.0, -pen),
+            segments: [
+                along(neck, -pen),
+                along(neck, -wing),
+                tip,
+                along(neck, wing),
+                along(neck, pen),
+                along(0.0, pen),
+            ]
+            .into_iter()
+            .map(|to| crate::mbox::PathSeg::Line { to })
+            .collect(),
+        };
+        let label_x = tip.0 + pad;
+        let label_y = tip.1 + label.depth;
+        Ok(Laid {
+            boxx: MBox {
+                kind: BoxKind::Horizontal,
+                width: label_x + label.width,
+                height: (label_y + label.height).max(tip.1 + wing),
+                depth: -tail.1 + wing,
+                children: vec![
+                    Positioned {
+                        dx: 2.0 * pad,
+                        dy: 0.0,
+                        node: MNode::Box(inner),
+                    },
+                    Positioned {
+                        dx: 0.0,
+                        dy: 0.0,
+                        node: MNode::Path {
+                            contours: vec![arrow],
+                            span,
+                        },
+                    },
+                    Positioned {
+                        dx: label_x,
+                        dy: label_y,
+                        node: MNode::Box(label),
+                    },
+                ],
+            },
+            italic: 0.0,
+            char_glyph: None,
+        })
+    }
+
+    /// Size both script columns against the same operator. A zero-width
+    /// nucleus with its measured ascent and descent supplies the rule-18
+    /// drops, without cloning the operator or drawing a phantom copy.
+    fn side_set(
+        &self,
+        left: Option<&Node>,
+        right: Option<&Node>,
+        operator: &Node,
+        ctx: LayCtx,
+    ) -> Result<Laid, MathError> {
+        let op = crate::display::enclose(self, self.formula_box(operator, ctx)?)?;
+        let mut columns = Vec::with_capacity(3);
+        if let Some(side) = left {
+            columns.push(self.side_column(side, &op, true, ctx)?);
+        }
+        let right = right
+            .map(|side| self.side_column(side, &op, false, ctx))
+            .transpose()?;
+        columns.push(op);
+        columns.extend(right);
+        Ok(Laid {
+            boxx: hcat(columns),
+            italic: 0.0,
+            char_glyph: None,
+        })
+    }
+
+    fn side_column(
+        &self,
+        side: &Node,
+        op: &MBox,
+        left: bool,
+        ctx: LayCtx,
+    ) -> Result<MBox, MathError> {
+        let NodeKind::Scripts {
+            base: None,
+            sub,
+            sup,
+            primes,
+        } = &side.kind
+        else {
+            return Err(MathError::Malformed {
+                what: "invalid \\sideset scripts".to_owned(),
+                at: side.span.start,
+            });
+        };
+        let base = Laid {
+            boxx: MBox {
+                height: op.height,
+                depth: op.depth,
+                ..kern_box(0.0)
+            },
+            italic: 0.0,
+            char_glyph: None,
+        };
+        let mut column = self
+            .attach_scripts(
+                base,
+                false,
+                sub.as_deref(),
+                sup.as_deref(),
+                primes,
+                ctx,
+                true,
+            )?
+            .boxx;
+        // The advance from rule 18 includes script space on the right.
+        // Align each pre-script against the operator, retaining that gap.
+        let gap = self.consts_at(&ctx).script_space;
+        for child in column.children.iter_mut().skip(1) {
+            if let MNode::Box(script) = &child.node {
+                child.dx = if left {
+                    column.width - script.width
+                } else {
+                    gap
+                };
+            }
+        }
+        Ok(column)
     }
 
     /// The cancel package's `\cancel`, `\bcancel` and `\xcancel` (cancel.sty
@@ -2813,10 +2984,12 @@ impl Engine {
             && self.limits_active(base_node, ctx)
         {
             let base_laid = self.lay_node(base_node, ctx)?;
-            let upper = sup
-                .map(|n| self.clean_box(n, ctx.map(StyleCtx::sup)))
-                .transpose()?
-                .map(|l| l.boxx);
+            let upper = if primes.is_empty() {
+                sup.map(|n| self.formula_box(n, ctx.map(StyleCtx::sup)))
+                    .transpose()?
+            } else {
+                Some(self.prime_run(primes, ctx)?)
+            };
             let lower = sub
                 .map(|n| self.clean_box(n, ctx.map(StyleCtx::sub)))
                 .transpose()?
@@ -2827,8 +3000,6 @@ impl Engine {
                 char_glyph: None,
             });
         }
-        let size = ctx.size();
-        let c = &self.consts_at(&ctx);
         let base_laid = match base {
             Some(node) => self.lay_node(node, ctx)?,
             None => Laid {
@@ -2852,6 +3023,22 @@ impl Engine {
             return Ok(scripted);
         }
         let base_is_char = base_laid.char_glyph.is_some() || base.is_none();
+        self.attach_scripts(base_laid, base_is_char, sub, sup, primes, ctx, false)
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn attach_scripts(
+        &self,
+        base_laid: Laid,
+        base_is_char: bool,
+        sub: Option<&Node>,
+        sup: Option<&Node>,
+        primes: &[Span],
+        ctx: LayCtx,
+        enclose_ink: bool,
+    ) -> Result<Laid, MathError> {
+        let size = ctx.size();
+        let c = &self.consts_at(&ctx);
         let delta = base_laid.italic;
         // Rule 18a: baseline drops from the base's extremes (zero for
         // single characters), read from the symbol font of the size the
@@ -2885,7 +3072,17 @@ impl Engine {
             b.width += c.script_space;
             b
         };
-        let (sup_box, sub_box) = (sup_box.map(widen), sub_box.map(widen));
+        let prepare = |b: MBox| {
+            if enclose_ink {
+                crate::display::enclose(self, b).map(widen)
+            } else {
+                Ok(widen(b))
+            }
+        };
+        let (sup_box, sub_box) = (
+            sup_box.map(prepare).transpose()?,
+            sub_box.map(prepare).transpose()?,
+        );
         let base_w = base_laid.boxx.width;
         let mut children = vec![Positioned {
             dx: 0.0,
@@ -2977,6 +3174,7 @@ impl Engine {
                 Limits::NoLimits => false,
                 Limits::Default => ctx.style.style == Style::Display && !integral,
             },
+            NodeKind::SideSet { operator, .. } => self.limits_active(operator, ctx),
             NodeKind::OpName { limits, .. } => *limits && ctx.style.style == Style::Display,
             // `\overbrace`/`\underbrace` are `\mathop…\limits` in both plain
             // TeX and amsmath: their scripts center above/below in every

@@ -1091,9 +1091,6 @@ fn constructs_outside_the_corpus_refuse_by_name() {
     use fmd_math::{ConstructStatus, construct_status};
     let e = engine();
     for (source, construct) in [
-        (r"x = y \tag{1}", r"\tag"),
-        (r"\sideset{}{'}\sum_n", r"\sideset"),
-        (r"\cancelto{0}{x}", r"\cancelto"),
         (r"\begin{equation} x \end{equation}", "env:equation"),
         (r"\begin{gather} x \end{gather}", "env:gather"),
         (r"\begin{align} x \end{align}", "env:align"),

@@ -93,6 +93,13 @@ publication through edits, batches, resizes, image completion/reload and
 highlighting. It checks that failed operations preserve the complete prior
 snapshot and that successful updates match a fresh directional layout.
 
+`tests/production_arabic_consumers.rs` carries the unchanged Kufi and Naskh
+faces through the actual Flow and editor paths. Nine independent HarfBuzz
+cases per face check glyphs, advances, mark offsets and source clusters;
+editor cases retain joined marks through edits and narrow wrapping and keep
+the previous display intact after a refused source update. Naskh's contextual
+zero-advance glyphs remain present in the retained output.
+
 ## Admission and current limits
 
 The profile admits the same Latin/basic Arabic letters and attached marks,
@@ -104,12 +111,13 @@ errors. Physical newlines are separate paragraphs in this API.
 
 Font compatibility remains narrower than that character repertoire. The
 original `FmdBidi.ttf` fixture exercises the paragraph adapter. The native
-shaper now also qualifies the unchanged Noto Kufi Arabic Regular v2.102 face
-against 45 independent default-feature HarfBuzz cases, including component-aware
-ligature marks and GDEF mark filtering. That face remains a test fixture;
-applications provide its bytes and their shaping callback. Noto Sans Arabic,
-Noto Naskh Arabic and DejaVu Sans still require additional contextual or
-multiple substitutions or contextual positioning. The callback must provide a
+shaper now also qualifies the unchanged Noto Kufi Arabic Regular v2.102 and
+Noto Naskh Arabic Regular v2.004 faces against 45 and 60 independent
+default-feature HarfBuzz cases. These cover component-aware ligature marks,
+GDEF mark filtering, multiple substitution and nested contextual actions.
+The faces remain test fixtures; applications provide their bytes and shaping
+callback. Noto Sans Arabic and DejaVu Sans still require additional contextual
+substitution formats or contextual positioning. The callback must provide a
 font and shaper that support its requested text. These checks do not qualify
 arbitrary Arabic fonts, and unsupported mechanisms are never silently disabled.
 

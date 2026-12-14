@@ -3,15 +3,18 @@
 //! Latin and basic Arabic (U+0620..U+064A plus declared combining marks).
 //! Arabic-number runs can be explicitly LTR. RTL runs mirror ASCII glyphs
 //! without modifying the original text or its source-cluster coordinates.
-//! GSUB single/ligature and GPOS single/pair/mark-to-base/mark-to-mark are supported;
-//! selected unsupported lookups are refused rather than silently skipped.
+//! GSUB single/multiple/ligature and coverage-based chained contexts are supported.
+//! GPOS supports single/pair and mark-to-base/ligature/mark attachment with GDEF
+//! filtering. Selected unsupported lookups are refused rather than silently skipped.
 use crate::{Font, be_i16, be_u16, be_u32, find_table_full};
 use std::{collections::BTreeMap, ops::Range};
 mod arabic_marks;
 mod gdef;
 mod positioning;
+mod substitution;
 use gdef::{Gdef, LookupFilter};
 use positioning::position;
+use substitution::substitute;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     LeftToRight,
@@ -448,97 +451,6 @@ fn extension(t: Table<'_>, kind: u16, p: usize) -> Result<(u16, usize), ShapeErr
         .ok_or(t.bad(p + 4))?;
     Ok((actual, next))
 }
-fn substitute(
-    t: Table<'_>,
-    ids: &[u16],
-    items: &mut Vec<Item>,
-    form: Option<[u8; 4]>,
-    gdef: Option<Gdef<'_>>,
-    next_ligature_id: &mut usize,
-    fuel: &mut usize,
-) -> Result<(), ShapeError> {
-    for &id in ids {
-        let data = lookup(t, id)?;
-        let filter = LookupFilter::new(t, &data, gdef)?;
-        for item_index in 0..items.len() {
-            // Index may become out of range after ligature contraction.
-            if item_index >= items.len() {
-                break;
-            }
-            spend(fuel)?;
-            if form.is_some_and(|f| items[item_index].form != f)
-                || filter.ignores(&items[item_index])?
-            {
-                continue;
-            }
-            for &sub in &data.subtables {
-                let (kind, p) = extension(t, data.kind, sub)?;
-                if !matches!(kind, 1 | 4) {
-                    return Err(ShapeError {
-                        kind: ShapeErrorKind::UnsupportedLookup,
-                        ..t.bad(p)
-                    });
-                }
-                let coverage = t.offset(p, p + 2)?;
-                let Some(ci) = t.coverage(coverage, items[item_index].g.glyph_id)? else {
-                    continue;
-                };
-                if kind == 1 {
-                    let gid = match t.u16(p)? {
-                        1 => items[item_index].g.glyph_id.wrapping_add(t.u16(p + 4)?),
-                        2 => {
-                            if ci >= usize::from(t.u16(p + 4)?) {
-                                return Err(t.bad(p));
-                            }
-                            t.u16(p + 6 + ci * 2)?
-                        }
-                        _ => return Err(t.bad(p)),
-                    };
-                    items[item_index].g.glyph_id = gid;
-                    break;
-                }
-                if t.u16(p)? != 1 || ci >= usize::from(t.u16(p + 4)?) {
-                    return Err(t.bad(p));
-                }
-                let set = t.offset(p, p + 6 + ci * 2)?;
-                let mut matched = false;
-                for n in 0..usize::from(t.u16(set)?) {
-                    spend(fuel)?;
-                    let lig = t.offset(set, set + 2 + n * 2)?;
-                    let count = usize::from(t.u16(lig + 2)?);
-                    if count < 2 {
-                        return Err(t.bad(lig));
-                    }
-                    let mut indices = vec![item_index];
-                    let mut next = item_index + 1;
-                    for j in 1..count {
-                        while next < items.len() && filter.ignores(&items[next])? {
-                            spend(fuel)?;
-                            next += 1;
-                        }
-                        if next >= items.len()
-                            || items[next].g.glyph_id != t.u16(lig + 2 + j * 2)?
-                        {
-                            break;
-                        }
-                        indices.push(next);
-                        next += 1;
-                    }
-                    if indices.len() == count {
-                        ligate(items, &indices, t.u16(lig)?, next_ligature_id, fuel)?;
-                        matched = true;
-                        break;
-                    }
-                }
-                if matched {
-                    break;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn ligate(
     items: &mut Vec<Item>,
     indices: &[usize],
@@ -551,17 +463,45 @@ fn ligate(
         .ok_or(error(ShapeErrorKind::MalformedFont))?;
     let last = *indices.last().ok_or(error(ShapeErrorKind::MalformedFont))?;
     let cluster = items[first].g.cluster.start..items[last].g.cluster.end;
+    let first_cluster = items[first].g.cluster.clone();
     let last_cluster = items[last].g.cluster.clone();
+    let mut head = first;
+    // A lookup can consume only part of an earlier multiple substitution.
+    // Its surviving siblings still represent the same original character;
+    // merging only the consumed glyphs would leave overlapping source ranges.
+    while head != 0 && items[head - 1].g.cluster == first_cluster {
+        spend(fuel)?;
+        head -= 1;
+    }
     let mut tail = last + 1;
-    // Trailing marks belong to the final component just as skipped marks
-    // between components belong to earlier ones. Their public source cluster
-    // must merge too, or the result has overlapping, inconsistent ranges.
-    while tail < items.len() && items[tail].mark && items[tail].g.cluster == last_cluster {
+    // This includes trailing marks and surviving expansion glyphs. Only marks
+    // receive component ownership below, but every sibling shares the cluster.
+    while tail < items.len() && items[tail].g.cluster == last_cluster {
         spend(fuel)?;
         tail += 1;
     }
-    let marks_only = indices.iter().all(|&index| items[index].mark);
-    if !marks_only {
+    let bases: Vec<_> = indices
+        .iter()
+        .copied()
+        .filter(|&index| !items[index].mark)
+        .collect();
+    if let [base] = bases.as_slice() {
+        // Composing a base with a mark (for example alef + hamza after
+        // multiple substitution) does not create another ligature component.
+        // Retain an existing base/ligature identity so later marks and nested
+        // ligatures still refer to the original logical components.
+        let identity = (
+            items[*base].ligature_id,
+            items[*base].ligature_components,
+            items[*base].ligature_component,
+            items[*base].form,
+        );
+        items[first].mark = false;
+        items[first].ligature_id = identity.0;
+        items[first].ligature_components = identity.1;
+        items[first].ligature_component = identity.2;
+        items[first].form = identity.3;
+    } else if !bases.is_empty() {
         let id = *next_ligature_id;
         *next_ligature_id = id
             .checked_add(1)
@@ -569,34 +509,39 @@ fn ligate(
         let mut components = 0usize;
         for (part, &index) in indices.iter().enumerate() {
             spend(fuel)?;
+            // Unlike single-base composition, a true mixed ligature can
+            // expose a separate anchor component for a consumed mark too.
             let previous_id = items[index].ligature_id;
-            let count = items[index].ligature_components.max(1);
+            let previous_count = items[index].ligature_components.max(1);
+            let previous_start = components;
+            components = components
+                .checked_add(previous_count)
+                .filter(|&count| count <= 4096)
+                .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
             let end = indices.get(part + 1).copied().unwrap_or(tail);
             for mark in &mut items[index + 1..end] {
                 spend(fuel)?;
                 if mark.mark {
                     let local = if previous_id != 0 && mark.ligature_id == previous_id {
-                        mark.ligature_component.max(1).min(count)
+                        mark.ligature_component.max(1).min(previous_count)
                     } else {
-                        count
+                        previous_count
                     };
                     mark.ligature_id = id;
-                    mark.ligature_component = components
+                    mark.ligature_component = previous_start
                         .checked_add(local)
-                        .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
+                        .ok_or(error(ShapeErrorKind::BudgetExceeded))?
+                        .max(1);
                 }
             }
-            components = components
-                .checked_add(count)
-                .filter(|&count| count <= 4096)
-                .ok_or(error(ShapeErrorKind::BudgetExceeded))?;
         }
+        items[first].mark = false;
         items[first].ligature_id = id;
         items[first].ligature_components = components;
         items[first].ligature_component = 0;
     }
     items[first].g.glyph_id = glyph_id;
-    for item in &mut items[first..tail] {
+    for item in &mut items[head..tail] {
         spend(fuel)?;
         item.g.cluster = cluster.clone();
     }

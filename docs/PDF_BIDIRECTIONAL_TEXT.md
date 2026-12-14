@@ -83,11 +83,11 @@ styles and links.
 The independent fixtures qualify the supported shaping mechanisms and PDF
 integration. They do not establish compatibility with arbitrary Arabic fonts.
 The native shaper also qualifies the unchanged Noto Kufi Arabic Regular v2.102
-face against 45 independent default-feature HarfBuzz cases. Its full font is
-a test fixture and is not added to the bundled PDF font registry; applications
-supply the bytes through `font_assets`. Noto Sans Arabic, Noto Naskh Arabic and
-DejaVu Sans still require additional GSUB/GPOS mechanisms. No font features are
-silently disabled to admit a face.
+and Noto Naskh Arabic Regular v2.004 faces against 45 and 60 independent
+default-feature HarfBuzz cases. Their full fonts are test fixtures and are not
+added to the bundled PDF font registry; applications supply the bytes through
+`font_assets`. Noto Sans Arabic and DejaVu Sans still require additional
+GSUB/GPOS mechanisms. No font features are silently disabled to admit a face.
 
 ## Evidence
 
@@ -99,3 +99,9 @@ styled links, multiple pages, authored hard breaks,
 deterministic emit modes and matching render/verification refusals. Existing
 PDF composition and positioning regressions cover the unchanged ordinary
 text path. These are native checks, not generated WASM or browser qualification.
+
+`tests/production_arabic_consumers.rs` also renders nine independent HarfBuzz
+cases with each complete production Kufi and Naskh face. It checks actual PDF
+glyph positions, including zero-advance parts and mark offsets, plus the exact
+logical text in `ActualText` and the verification layer. The same cases also
+exercise native Flow; no font tables or features are changed for these checks.

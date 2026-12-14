@@ -171,7 +171,10 @@ Coverage is deliberately bounded:
   restricted to RTL runs.
 - RTL ASCII `()[]{}<>` select their mirrored counterpart glyphs. Logical text
   and source-cluster ranges retain the original characters and offsets.
-- GSUB single and ligature substitutions, including extension wrappers.
+- GSUB single, multiple and ligature substitutions, and chained contextual
+  substitution format 3, including extension wrappers. Context records address
+  the live input sequence after earlier substitutions expand or contract it;
+  nested lookups apply their own filtering flags.
 - GPOS single positioning, pair positioning (glyph and class formats),
   mark-to-base, mark-to-ligature, and mark-to-mark, with format-1 anchors.
 - GDEF glyph classes, mark attachment classes and mark filtering sets drive
@@ -185,21 +188,26 @@ Coverage is deliberately bounded:
   selected unsupported lookup mechanisms are errors.
 
 **For `Font::shape`, the caller performs bidi segmentation, normalization and font selection.**
-This API does not claim universal Arabic/font coverage. Contextual substitutions,
-cursive attachment, variable/device positioning, ZWJ/ZWNJ,
+This API does not claim universal Arabic/font coverage. Other contextual
+substitution formats, cursive attachment, variable/device positioning, ZWJ/ZWNJ,
 other scripts, and other directional combinations are outside this version's
 contract. Missing glyphs, unpositioned marks, unsupported mechanisms, and
 malformed fonts are distinct errors. Marks are never silently discarded.
 There is no implicit host-font fallback. Limits are 4,096 input scalars, 64
-consecutive marks, bounded layout reads, and checked positioning arithmetic.
+consecutive marks, 4,096 output glyphs, 16 nested lookup levels, bounded layout
+reads, and checked positioning arithmetic. Expanding substitutions retain their
+original source range and cannot silently delete a character.
 
-The unchanged Noto Kufi Arabic Regular v2.102 production face is qualified by
-45 saved default-feature HarfBuzz cases, including joining, lam–alef ligatures,
-marks on both ligature components, stacked vowels, Arabic punctuation and
-numerals. Tests also exercise retained source interaction and real outline
-rasterization. The full OFL-licensed face is a test fixture, not a new bundled
-runtime fallback; callers still supply their own font bytes. This qualification
-does not cover arbitrary Arabic fonts or general Unicode normalization.
+The unchanged Noto Kufi Arabic Regular v2.102 and Noto Naskh Arabic Regular
+v2.004 production faces are qualified by 45 and 60 saved default-feature
+HarfBuzz cases respectively. They cover joining, lam–alef forms, component
+marks, stacked vowels, Arabic punctuation and numerals. Naskh also exercises
+multiple substitution, nested contextual actions and base/mark recomposition.
+Its zero-advance lam–alef parts retain their original source ranges and real
+outlines. Tests exercise source interaction and actual outline rasterization.
+The full OFL-licensed faces are test fixtures, not new bundled runtime
+fallbacks; callers still supply their own font bytes. This qualification does
+not cover arbitrary Arabic fonts or general Unicode normalization.
 
 ## Mixed-direction lines and device masks
 

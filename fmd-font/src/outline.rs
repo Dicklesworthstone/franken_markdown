@@ -357,6 +357,11 @@ fn decode_raw<'a>(
     if data.is_empty() {
         return Ok(RawGlyph::default()); // blank glyph (space)
     }
+    // Even a zero-contour glyph needs the complete shared glyph header.
+    // Empty loca ranges are the only headerless representation of a blank.
+    if data.len() < 10 {
+        return Err(OutlineError::Malformed);
+    }
     let num_contours = be_i16(data, 0).ok_or(OutlineError::Malformed)?;
     if num_contours >= 0 {
         decode_simple(data, num_contours as usize, budget)
@@ -379,9 +384,9 @@ fn decode_simple(
             .checked_add(i.checked_mul(2).ok_or(OutlineError::Malformed)?)
             .ok_or(OutlineError::Malformed)?;
         let end = be_u16(data, off).ok_or(OutlineError::Malformed)? as usize;
-        // endPts must be non-decreasing; a decreasing run would desync the
-        // point count below.
-        if prev_end.is_some_and(|p| end < p) {
+        // Every contour owns at least one point. Equal endpoints describe
+        // an empty contour and would otherwise be silently dropped below.
+        if prev_end.is_some_and(|p| end <= p) {
             return Err(OutlineError::Malformed);
         }
         prev_end = Some(end);

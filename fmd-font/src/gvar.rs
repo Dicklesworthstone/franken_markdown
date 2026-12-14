@@ -215,6 +215,7 @@ struct SimpleGlyph {
 }
 
 fn decode_simple(data: &[u8], n_contours: usize) -> Option<SimpleGlyph> {
+    data.get(..10)?;
     if n_contours == 0 {
         return Some(SimpleGlyph {
             points: Vec::new(),
@@ -226,7 +227,7 @@ fn decode_simple(data: &[u8], n_contours: usize) -> Option<SimpleGlyph> {
     let mut prev = 0usize;
     for i in 0..n_contours {
         let end = be_u16(data, off_mul(10, i, 2)?)? as usize;
-        if i > 0 && end < prev {
+        if i > 0 && end <= prev {
             return None;
         }
         prev = end;
@@ -1847,6 +1848,28 @@ mod tests {
         // Zero/positive-X/negative-X-positive-Y flags, then X and Y bytes.
         assert_eq!(&glyph[14..], &[0x31, 0x33, 0x27, 100, 50, 100]);
         assert_eq!(glyph.len(), 20);
+    }
+
+    #[test]
+    fn simple_decode_rejects_duplicate_contour_ends_before_instancing() {
+        // Two one-point contours are valid; reusing the first point's end
+        // index invents an empty contour. Instancing must not normalize it.
+        let mut bytes = vec![0; 10];
+        bytes[..2].copy_from_slice(&2i16.to_be_bytes());
+        bytes.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0x31, 0x31]);
+        let valid = decode_simple(&bytes, 2).unwrap();
+        assert_eq!(valid.contour_ends, [0, 1]);
+        assert_eq!(valid.points, [(0, 0), (0, 0)]);
+        bytes[12..14].copy_from_slice(&0u16.to_be_bytes());
+        assert!(decode_simple(&bytes, 2).is_none());
+    }
+
+    #[test]
+    fn simple_decode_requires_the_complete_zero_contour_header() {
+        assert!(decode_simple(&[0; 10], 0).is_some());
+        for length in 0..10 {
+            assert!(decode_simple(&vec![0; length], 0).is_none());
+        }
     }
 
     #[test]

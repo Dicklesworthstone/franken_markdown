@@ -514,10 +514,14 @@ fn decode_composite<'a>(
         // point numbers, in words or bytes.
         let arg_base = p + 4;
         let (arg1, arg2) = if flags & ARG_1_AND_2_ARE_WORDS != 0 {
-            (
-                i32::from(be_i16(data, arg_base).ok_or(OutlineError::Malformed)?),
-                i32::from(be_i16(data, arg_base + 2).ok_or(OutlineError::Malformed)?),
-            )
+            // Offsets are signed, point indices use all 16 bits.
+            let a = be_u16(data, arg_base).ok_or(OutlineError::Malformed)?;
+            let b = be_u16(data, arg_base + 2).ok_or(OutlineError::Malformed)?;
+            if flags & ARGS_ARE_XY_VALUES != 0 {
+                (i32::from(a as i16), i32::from(b as i16))
+            } else {
+                (i32::from(a), i32::from(b))
+            }
         } else {
             let a = *data.get(arg_base).ok_or(OutlineError::Malformed)?;
             let b = *data.get(arg_base + 1).ok_or(OutlineError::Malformed)?;
@@ -915,6 +919,38 @@ mod hostile_outline_tests {
             let font = font_with_glyphs(&[full[..cut].to_vec()]);
             let r = font.glyph_outline(0);
             assert!(r.is_err(), "prefix of {cut} bytes must not decode");
+        }
+    }
+
+    #[test]
+    fn large_unsigned_point_index_can_anchor_an_accent() {
+        let mut base = triangle_glyph();
+        base.truncate(10);
+        push16(&mut base, 32768);
+        push16(&mut base, 0);
+        for _ in 0..128 {
+            base.extend_from_slice(&[0x39, 255]); // 256 on-curve points at (0,0)
+        }
+        base.extend_from_slice(&[0x33, 125]); // final point at (125,0)
+        let mut composite = composite_glyph(0, 0, 0, true);
+        push16(&mut composite, ARG_1_AND_2_ARE_WORDS);
+        push16(&mut composite, 1);
+        push16(&mut composite, 32768);
+        push16(&mut composite, 0);
+        let font = font_with_glyphs(&[base, triangle_glyph(), composite]);
+        let outline = font.glyph_outline(2).unwrap();
+        assert_eq!(
+            outline.contours.last().unwrap().start,
+            Point { x: 125.0, y: 0.0 }
+        );
+    }
+
+    #[test]
+    fn a_truncated_header_cannot_borrow_the_next_glyphs_bounds() {
+        for len in 1..10 {
+            let font = font_with_glyphs(&[vec![0; len], triangle_glyph()]);
+            assert_eq!(font.glyph_outline(0), Err(OutlineError::Malformed));
+            assert!(font.glyph_outline(1).is_ok());
         }
     }
 

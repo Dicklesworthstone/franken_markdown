@@ -693,9 +693,34 @@ fn position(
     }
     Ok(())
 }
+// Segmenting a mixed line must not restart expensive OpenType work limits
+// on every script transition.
+pub(crate) struct ShapeBudget {
+    fuel: usize,
+    reads: std::cell::Cell<usize>,
+}
+
+impl ShapeBudget {
+    pub(crate) fn new() -> Self {
+        Self {
+            fuel: 1_000_000,
+            reads: std::cell::Cell::new(2_000_000),
+        }
+    }
+}
+
 impl Font {
     /// Shape a single explicitly segmented run. See module docs for exact coverage.
     pub fn shape(&self, text: &str, opts: &ShapeOptions<'_>) -> Result<ShapedRun, ShapeError> {
+        self.shape_budgeted(text, opts, &mut ShapeBudget::new())
+    }
+
+    pub(crate) fn shape_budgeted(
+        &self,
+        text: &str,
+        opts: &ShapeOptions<'_>,
+        budget: &mut ShapeBudget,
+    ) -> Result<ShapedRun, ShapeError> {
         self.validate_font_metrics().map_err(|e| ShapeError {
             kind: ShapeErrorKind::MalformedFont,
             table: Some(e.table),
@@ -806,10 +831,8 @@ impl Font {
                 form,
             });
         }
-        let mut fuel = 1_000_000;
-        let read_budget = std::cell::Cell::new(2_000_000);
-        let gsub = table(self, *b"GSUB", &read_budget)?;
-        let gpos = table(self, *b"GPOS", &read_budget)?;
+        let gsub = table(self, *b"GSUB", &budget.reads)?;
+        let gpos = table(self, *b"GPOS", &budget.reads)?;
         let gs = if let Some(t) = gsub {
             features(t, opts)?
         } else {
@@ -857,7 +880,7 @@ impl Font {
                     } else {
                         None
                     };
-                    substitute(t, ids, &mut items, form, &mut fuel)?;
+                    substitute(t, ids, &mut items, form, &mut budget.fuel)?;
                 }
             }
         }
@@ -879,7 +902,7 @@ impl Font {
                 if enabled(opts, tag)
                     && let Some(ids) = gp.get(&tag)
                 {
-                    position(t, ids, &mut items, opts.direction, &mut fuel)?;
+                    position(t, ids, &mut items, opts.direction, &mut budget.fuel)?;
                 }
             }
         }

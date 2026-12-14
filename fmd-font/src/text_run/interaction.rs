@@ -5,7 +5,7 @@ use super::{
     TextCluster,
 };
 
-fn edge(
+pub(super) fn edge(
     run: &OwnedTextRun,
     cluster: &TextCluster,
     affinity: CaretAffinity,
@@ -38,7 +38,7 @@ fn edge(
     })
 }
 
-fn empty_caret(affinity: CaretAffinity) -> CaretPosition {
+pub(super) fn empty_caret(affinity: CaretAffinity) -> CaretPosition {
     CaretPosition {
         byte_offset: 0,
         utf16_offset: 0,

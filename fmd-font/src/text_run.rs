@@ -11,6 +11,7 @@
 use crate::shaping::{Direction, ShapedRun};
 use std::ops::Range;
 
+pub mod bidi;
 mod interaction;
 mod shaped;
 

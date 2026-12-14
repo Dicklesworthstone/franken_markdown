@@ -1604,11 +1604,27 @@ fn large_paragraph_breaks_in_near_linear_time() {
 
 #[test]
 fn emergency_reflow_shares_shortfall_across_real_word_spaces() {
-    // A 100pt measure, 3pt spaces. Neither arrangement fits the normal
-    // tolerance. Leaving an 18pt shortfall at a single gap used to beat
-    // moving the 14pt word up and sharing 22pt over three gaps instead.
+    // With 3pt spaces, moving the 14pt word up shares the second line's
+    // 22pt shortfall over three gaps and fits within normal tolerance.
+    assert_word_reflow(
+        &[40, 39, 14, 12, 24, 17, 16, 36, 24],
+        [99_000, 78_000, 63_000],
+    );
+}
+
+#[test]
+fn emergency_reflow_prices_only_the_unabsorbed_shortfall() {
+    // Both arrangements need emergency stretch. The original [77, 90, 26]
+    // puts 23pt of shortfall on a single gap. It can paint 6pt of that,
+    // leaving 17pt. Moving the 12pt word up leaves 25pt on two gaps on the
+    // next line. They absorb 12pt, leaving 13pt (just 0.5pt past the 12.5pt
+    // emergency allowance). The final unadjusted line is the same either way.
+    assert_word_reflow(&[39, 35, 12, 25, 12, 32, 26], [92_000, 75_000, 26_000]);
+}
+
+fn assert_word_reflow(widths: &[i32], expected: [i32; 3]) {
     let mut items = Vec::new();
-    for width in [40, 39, 14, 12, 24, 17, 16, 36, 24] {
+    for &width in widths {
         if !items.is_empty() {
             items.push(ParagraphItem::Glue(default_interword_glue(
                 LayoutUnit::from_points(3),
@@ -1641,7 +1657,7 @@ fn emergency_reflow_shares_shortfall_across_real_word_spaces() {
                 .iter()
                 .map(|line| line.natural_width.milli_points())
                 .collect::<Vec<_>>(),
-            [99_000, 78_000, 63_000],
+            expected,
         );
     }
 }

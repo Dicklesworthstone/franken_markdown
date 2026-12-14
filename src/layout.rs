@@ -3731,11 +3731,12 @@ fn break_candidates_into(
     stats
 }
 
-/// On the emergency pass, charge for shortfall beyond the painter's
-/// two extra space widths (four half-space stretches) and real glyph
-/// expansion. One emergency allowance of residual costs the same as a
-/// line at unit badness ratio (100 squared). The quadratic term remains
-/// continuous when cubic badness saturates. No extra item scan is needed.
+/// Normal badness already accounts for one emergency allowance per line.
+/// Only charge the shortfall still left after that allowance, real glyph
+/// expansion and the painter's two extra space widths (four half-space
+/// stretches). Otherwise the same shortfall gets priced twice and changes
+/// the classic fitness ordering even inside the emergency budget. One more
+/// allowance of residual costs the same as a unit badness ratio (100 squared).
 fn emergency_gap_cost(
     segment: SegmentMetrics,
     measure: LayoutUnit,
@@ -3744,8 +3745,14 @@ fn emergency_gap_cost(
 ) -> i64 {
     let shortfall = i64::from(measure.milli_points()) - i64::from(segment.width.milli_points());
     let glue = (i64::from(segment.stretch.milli_points()) - expansion).max(0);
-    let residual = (shortfall - expansion - 4 * glue).max(0);
-    let ratio = residual * 100 / i64::from(emergency.milli_points());
+    if glue == 0 {
+        // A single box has no word gap to stretch. Its ordinary line
+        // badness still competes with breaks on either side.
+        return 0;
+    }
+    let allowance = i64::from(emergency.milli_points());
+    let residual = (shortfall - expansion - 4 * glue - allowance).max(0);
+    let ratio = residual * 100 / allowance;
     ratio.saturating_mul(ratio)
 }
 

@@ -201,6 +201,9 @@ pub struct DocumentSourceMap {
     rendered_text: String,
     /// Elements mapped between rendered text and source spans.
     elements: Vec<RenderedElement>,
+    /// One flag per element, proved against the original capture. Some block
+    /// envelopes also have a Literal relation despite containing extra syntax.
+    byte_identical: Vec<bool>,
     /// Heading anchors indexed for constant-time or linear identity resolution.
     headings: Vec<HeadingSourceAnchor>,
     /// Nested provenance graph for the entire document hierarchy.
@@ -228,7 +231,7 @@ impl DocumentSourceMap {
         let inline_sources = inline::InlineSources::capture(doc, source)?;
         let mut builder = SourceMapBuilder::new(doc.source_len, inline_sources);
         builder.build(doc, source)?;
-        builder.finish()
+        builder.finish(source)
     }
 
     /// Borrow the complete rendered reading text.
@@ -300,8 +303,8 @@ impl DocumentSourceMap {
     ) -> Result<&'s str, SourceMapError> {
         self.validate_selection_range(range)?;
 
-        let overlapping = self.elements_overlapping(range);
-        if overlapping.is_empty() {
+        let mut overlapping = self.elements_overlapping(range).peekable();
+        if overlapping.peek().is_none() {
             // Check if selection is zero-width at an element boundary
             if let Some(e) = self.element_at_rendered_offset(range.start)
                 && let Some(enclosing) = self
@@ -327,7 +330,7 @@ impl DocumentSourceMap {
         let mut min_start = usize::MAX;
         let mut max_end = 0;
 
-        for e in overlapping {
+        for (_, e) in overlapping {
             if let Some(bspan) = self.block_spans.get(e.block_index) {
                 min_start = min_start.min(bspan.start);
                 max_end = max_end.max(bspan.end);
@@ -365,7 +368,10 @@ impl DocumentSourceMap {
         self.copy_enclosing_source(range, source)
     }
 
-    /// Extract the exact disjoint source ranges for all elements in `range`.
+    /// Extract the exact disjoint source ranges for a rendered selection.
+    /// Clip byte-identical runs to the selection's UTF-8 boundaries. An
+    /// escape, entity or other transformation retains its entire spelling,
+    /// even when the selection covers just one of its decoded characters.
     pub fn copy_exact_source_ranges(
         &self,
         range: TextSelectionRange,
@@ -373,13 +379,18 @@ impl DocumentSourceMap {
         self.validate_selection_range(range)?;
 
         let mut qualified = Vec::new();
-        for e in self.elements_overlapping(range) {
+        for (index, e) in self.elements_overlapping(range) {
             let origin = e.source_ranges.origin();
-            for span in e.source_ranges.spans() {
-                qualified.push(QualifiedSpan {
-                    origin,
-                    span: *span,
-                });
+            for &span in e.source_ranges.spans() {
+                let span = if self.byte_identical[index] {
+                    SourceSpan::new(
+                        span.start + range.start.saturating_sub(e.rendered_range.start),
+                        span.end - e.rendered_range.end.saturating_sub(range.end),
+                    )
+                } else {
+                    span
+                };
+                qualified.push(QualifiedSpan { origin, span });
             }
         }
         Ok(qualified)
@@ -449,18 +460,20 @@ impl DocumentSourceMap {
     }
 
     /// Map a primary source byte offset to the corresponding rendered text byte offset.
+    /// An offset inside a transformed spelling anchors to the start of its
+    /// decoded text, never into an unrelated UTF-8 character.
     #[must_use]
     pub fn sync_source_to_rendered(&self, source_offset: usize) -> Option<usize> {
-        for e in &self.elements {
+        for (index, e) in self.elements.iter().enumerate() {
             if e.source_ranges.origin() == SourceOrigin::Primary {
                 for span in e.source_ranges.spans() {
                     if span.contains(source_offset) {
-                        let local = source_offset.saturating_sub(span.start);
-                        let mapped = e
-                            .rendered_range
-                            .start
-                            .saturating_add(local.min(e.rendered_range.len()));
-                        return Some(mapped);
+                        let start = e.rendered_range.start;
+                        return Some(if self.byte_identical[index] {
+                            start + (source_offset - span.start)
+                        } else {
+                            start
+                        });
                     }
                 }
             }
@@ -469,15 +482,18 @@ impl DocumentSourceMap {
     }
 
     /// Map a rendered text byte offset to the corresponding primary source byte offset.
+    /// Every character of a transformed token points to the spelling's start.
     #[must_use]
     pub fn sync_rendered_to_source(&self, rendered_offset: usize) -> Option<usize> {
-        let elem = self.element_at_rendered_offset(rendered_offset)?;
+        let (index, elem) = self.indexed_element_at(rendered_offset)?;
         if elem.source_ranges.origin() == SourceOrigin::Primary
             && let Some(span) = elem.source_ranges.spans().first()
         {
-            let local = rendered_offset.saturating_sub(elem.rendered_range.start);
-            let mapped = span.start.saturating_add(local.min(span.len()));
-            return Some(mapped);
+            return Some(if self.byte_identical[index] {
+                span.start + (rendered_offset - elem.rendered_range.start)
+            } else {
+                span.start
+            });
         }
         None
     }
@@ -485,9 +501,18 @@ impl DocumentSourceMap {
     /// Return the interactive rendered element containing the given rendered byte offset.
     #[must_use]
     pub fn element_at_rendered_offset(&self, offset: usize) -> Option<&RenderedElement> {
-        self.elements
-            .iter()
-            .find(|e| e.rendered_range.contains(offset))
+        self.indexed_element_at(offset).map(|(_, element)| element)
+    }
+
+    fn indexed_element_at(&self, offset: usize) -> Option<(usize, &RenderedElement)> {
+        let index = self
+            .elements
+            .partition_point(|e| e.rendered_range.end <= offset);
+        let element = self.elements.get(index)?;
+        element
+            .rendered_range
+            .contains(offset)
+            .then_some((index, element))
     }
 
     /// Return the interactive rendered element containing the given source byte offset.
@@ -512,11 +537,21 @@ impl DocumentSourceMap {
         Ok(())
     }
 
-    fn elements_overlapping(&self, range: TextSelectionRange) -> Vec<&RenderedElement> {
+    fn elements_overlapping(
+        &self,
+        range: TextSelectionRange,
+    ) -> impl Iterator<Item = (usize, &RenderedElement)> {
+        // The builder appends non-overlapping elements in reading order.
+        // A small selection near EOF should not scan the entire document.
+        let first = self
+            .elements
+            .partition_point(|e| e.rendered_range.end <= range.start);
         self.elements
             .iter()
-            .filter(|e| !e.rendered_range.is_empty() && e.rendered_range.overlaps(range))
-            .collect()
+            .enumerate()
+            .skip(first)
+            .take_while(move |(_, e)| e.rendered_range.start < range.end)
+            .filter(move |(_, e)| e.rendered_range.overlaps(range))
     }
 }
 
@@ -1391,7 +1426,7 @@ impl SourceMapBuilder {
         id
     }
 
-    fn finish(self) -> Result<DocumentSourceMap, SourceMapError> {
+    fn finish(self, source: &str) -> Result<DocumentSourceMap, SourceMapError> {
         let doc_ranges = DisjointSourceRanges::single(
             SourceOrigin::Primary,
             SourceSpan::new(0, self.source_len),
@@ -1405,9 +1440,16 @@ impl SourceMapBuilder {
         )?;
         let provenance_graph = NestedProvenanceGraph::try_new(CaptureId::PRIMARY, root)?;
 
+        // Equal lengths alone do not prove a safe byte translation (e.g.
+        // a thematic break spelled "***" has reading text "---").
+        let byte_identical = self.elements.iter().map(|e| {
+            e.relation == ProvenanceRelation::Literal
+                && matches!(e.source_ranges.spans(), [span] if span.slice(source) == Some(e.rendered_text.as_str()))
+        }).collect();
         Ok(DocumentSourceMap {
             rendered_text: self.rendered_text,
             elements: self.elements,
+            byte_identical,
             headings: self.headings,
             provenance_graph,
             source_len: self.source_len,

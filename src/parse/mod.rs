@@ -2150,6 +2150,13 @@ fn parse_blocks_with_reference_boundaries(
     blocks
 }
 
+/// A marker whose body consumes another level of the shared nesting budget.
+enum BlockContainer<'a> {
+    Footnote { id: String, content: &'a str },
+    Quote,
+    List(Marker<'a>),
+}
+
 fn parse_blocks_with_refs_profiled(
     lines: &[&str],
     refs: &ReferenceMap,
@@ -2159,11 +2166,145 @@ fn parse_blocks_with_refs_profiled(
 ) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut i = 0;
+    while let Some((start, container)) = parse_until_container(
+        lines,
+        refs,
+        profiler,
+        source_line_offset,
+        after_reference,
+        &mut blocks,
+        i,
+    ) {
+        i = start;
+        match container {
+            BlockContainer::Footnote { id, content } => {
+                let started = profiler.checkpoint();
+                let checkpoint = profiler.destination_checkpoint();
+                let (body, used) = footnote_body_lines(&lines[i..], content);
+                let byte_len = body.iter().map(|line| line.len()).sum();
+                let inner_blocks = if footnote_body_is_plain_paragraph(profiler.profile, &body) {
+                    let mut text = String::new();
+                    let mut parts = profiler.destinations.is_some().then(Vec::new);
+                    for (index, line) in body.iter().enumerate() {
+                        // The plain-note shortcut historically trimmed the first
+                        // line after its marker. Keep those bytes stable when no
+                        // explicit hard break requires the physical-line parser.
+                        let line = if index == 0 {
+                            trim_end_space_tab(line)
+                        } else {
+                            *line
+                        };
+                        if index > 0 {
+                            text.push(' ');
+                        }
+                        if let Some(parts) = &mut parts {
+                            parts.push((text.len(), line));
+                        }
+                        text.push_str(line);
+                    }
+                    if let Some(parts) = parts {
+                        profiler.destination_parts(&text, &parts);
+                    }
+                    vec![Block::Paragraph(parse_inlines_with_refs_profiled(
+                        &text, refs, profiler,
+                    ))]
+                } else {
+                    parse_blocks_bounded(&body, refs, profiler)
+                };
+                profiler.record_since(
+                    "footnote_definition",
+                    used,
+                    byte_len,
+                    inner_blocks.len(),
+                    "parse one GFM footnote definition and its block content",
+                    started,
+                );
+                blocks.push(Block::FootnoteDefinition {
+                    id,
+                    blocks: inner_blocks,
+                });
+                profiler.destination_restore(checkpoint);
+                i += used;
+            }
+            BlockContainer::Quote => {
+                let started = profiler.checkpoint();
+                let checkpoint = profiler.destination_checkpoint();
+                let tab_checkpoint = profiler.literal_tabs.checkpoint();
+                let (inner, used) = split_blockquote_lines_tracked(
+                    profiler.profile,
+                    &lines[i..],
+                    profiler.destinations.as_mut(),
+                    &mut profiler.lazy_line_padding,
+                    Some(&mut profiler.literal_tabs),
+                );
+                i += used;
+                let inner_line_count = inner.len();
+                let inner_bytes = if profiler.enabled {
+                    inner.iter().map(|line| line.len()).sum()
+                } else {
+                    0
+                };
+                let inner_str_refs: Vec<&str> = inner.iter().map(|s| s.as_ref()).collect();
+                let inner_blocks = parse_blocks_bounded(&inner_str_refs, refs, profiler);
+                profiler.record_since(
+                    "blockquote_block",
+                    inner_line_count,
+                    inner_bytes,
+                    inner_line_count + inner_blocks.len(),
+                    "parse one blockquote and recursively parse its inner blocks",
+                    started,
+                );
+                blocks.push(Block::BlockQuote(inner_blocks));
+                profiler.literal_tabs.restore_checkpoint(tab_checkpoint);
+                profiler.destination_restore(checkpoint);
+            }
+            BlockContainer::List(marker) => {
+                let started = profiler.checkpoint();
+                let (list, used) =
+                    parse_list_profiled_with_first_marker(&lines[i..], refs, profiler, marker);
+                profiler.record_since(
+                    "list_block",
+                    used,
+                    if profiler.enabled {
+                        lines[i..i + used].iter().map(|line| line.len()).sum()
+                    } else {
+                        0
+                    },
+                    1 + list.items.len(),
+                    "parse one ordered/unordered/task list block",
+                    started,
+                );
+                blocks.push(Block::List(list));
+                i += used;
+            }
+        }
+        if profiler.block_depth == 0
+            && let Some(spans) = &mut profiler.block_spans
+        {
+            spans.record(start + source_line_offset, i + source_line_offset);
+        }
+    }
+    blocks
+}
+
+/// Consume a whole run of leaf blocks and return before descending into
+/// any container. The scanner's temporaries (fences, tables, HTML, inline
+/// text and profile data) must not stay on the stack at every level of a
+/// nested list, blockquote or footnote. Keep one scan and the same block
+/// precedence even for mixed containers and leaves.
+#[inline(never)]
+fn parse_until_container<'a>(
+    lines: &[&'a str],
+    refs: &ReferenceMap,
+    profiler: &mut ParseProfiler,
+    source_line_offset: usize,
+    after_reference: bool,
+    blocks: &mut Vec<Block>,
+    mut i: usize,
+) -> Option<(usize, BlockContainer<'a>)> {
     let mut table_padding_fallback = false;
-    // A nonblank iteration emits one block. Record its consumed lines at the
-    // next iteration (or EOF), so every existing and future block branch uses
-    // the same boundaries as its semantic parse. Nested container calls must
-    // not consume entries in the top-level source map.
+    // Record leaf spans at the next iteration or EOF. The caller owns
+    // container spans because it alone knows where the body ends.
     let track_spans = profiler.block_depth == 0 && profiler.block_spans.is_some();
     let mut block_start = None;
     'blocks: while i < lines.len() {
@@ -2329,94 +2470,14 @@ fn parse_blocks_with_refs_profiled(
             i += used;
             continue;
         }
-        // GFM footnote definition with a bounded sequence of semantic blocks.
-        // Keep blank-separated continuations inside the note and remove only
-        // its four-column container indent before parsing the nested blocks.
         if (!force_paragraph
             || (after_reference && i == 0 && allow_paragraph_extensions && scan.indent <= 3))
             && let Some((id, content)) = scan_footnote_definition(line)
         {
-            let started = profiler.checkpoint();
-            let checkpoint = profiler.destination_checkpoint();
-            let (body, used) = footnote_body_lines(&lines[i..], content);
-            let byte_len = body.iter().map(|line| line.len()).sum();
-            let inner_blocks = if footnote_body_is_plain_paragraph(profiler.profile, &body) {
-                let mut text = String::new();
-                let mut parts = profiler.destinations.is_some().then(Vec::new);
-                for (index, line) in body.iter().enumerate() {
-                    // The plain-note shortcut historically trimmed the first
-                    // line after its marker. Keep those bytes stable when no
-                    // explicit hard break requires the physical-line parser.
-                    let line = if index == 0 {
-                        trim_end_space_tab(line)
-                    } else {
-                        *line
-                    };
-                    if index > 0 {
-                        text.push(' ');
-                    }
-                    if let Some(parts) = &mut parts {
-                        parts.push((text.len(), line));
-                    }
-                    text.push_str(line);
-                }
-                if let Some(parts) = parts {
-                    profiler.destination_parts(&text, &parts);
-                }
-                vec![Block::Paragraph(parse_inlines_with_refs_profiled(
-                    &text, refs, profiler,
-                ))]
-            } else {
-                parse_blocks_bounded(&body, refs, profiler)
-            };
-            profiler.record_since(
-                "footnote_definition",
-                used,
-                byte_len,
-                inner_blocks.len(),
-                "parse one GFM footnote definition and its block content",
-                started,
-            );
-            blocks.push(Block::FootnoteDefinition {
-                id,
-                blocks: inner_blocks,
-            });
-            profiler.destination_restore(checkpoint);
-            i += used;
-            continue;
+            return Some((i, BlockContainer::Footnote { id, content }));
         }
         if scanned_blockquote_start(scan) {
-            let started = profiler.checkpoint();
-            let checkpoint = profiler.destination_checkpoint();
-            let tab_checkpoint = profiler.literal_tabs.checkpoint();
-            let (inner, used) = split_blockquote_lines_tracked(
-                profiler.profile,
-                &lines[i..],
-                profiler.destinations.as_mut(),
-                &mut profiler.lazy_line_padding,
-                Some(&mut profiler.literal_tabs),
-            );
-            i += used;
-            let inner_line_count = inner.len();
-            let inner_bytes = if profiler.enabled {
-                inner.iter().map(|line| line.len()).sum()
-            } else {
-                0
-            };
-            let inner_str_refs: Vec<&str> = inner.iter().map(|s| s.as_ref()).collect();
-            let inner_blocks = parse_blocks_bounded(&inner_str_refs, refs, profiler);
-            profiler.record_since(
-                "blockquote_block",
-                inner_line_count,
-                inner_bytes,
-                inner_line_count + inner_blocks.len(),
-                "parse one blockquote and recursively parse its inner blocks",
-                started,
-            );
-            blocks.push(Block::BlockQuote(inner_blocks));
-            profiler.literal_tabs.restore_checkpoint(tab_checkpoint);
-            profiler.destination_restore(checkpoint);
-            continue;
+            return Some((i, BlockContainer::Quote));
         }
         if !force_paragraph && let Some(end_cond) = scanned_html_block_kind(scan) {
             let started = profiler.checkpoint();
@@ -2496,24 +2557,7 @@ fn parse_blocks_with_refs_profiled(
             }
         }
         if !force_paragraph && let Some(marker) = scanned_list_marker(scan) {
-            let started = profiler.checkpoint();
-            let (list, used) =
-                parse_list_profiled_with_first_marker(&lines[i..], refs, profiler, marker);
-            profiler.record_since(
-                "list_block",
-                used,
-                if profiler.enabled {
-                    lines[i..i + used].iter().map(|line| line.len()).sum()
-                } else {
-                    0
-                },
-                1 + list.items.len(),
-                "parse one ordered/unordered/task list block",
-                started,
-            );
-            blocks.push(Block::List(list));
-            i += used;
-            continue;
+            return Some((i, BlockContainer::List(marker)));
         }
         if allow_paragraph_extensions
             && profiler.profile == Profile::GfmPlus
@@ -2590,7 +2634,7 @@ fn parse_blocks_with_refs_profiled(
     {
         spans.record(start + source_line_offset, i + source_line_offset);
     }
-    blocks
+    None
 }
 
 fn no_indent_paragraph_loop_fast_path(line: &str, open_paragraph: bool) -> bool {

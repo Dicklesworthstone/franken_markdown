@@ -134,6 +134,41 @@ fn block_depth_fallback_reports_the_remaining_source_and_recovers_afterward() {
 }
 
 #[test]
+fn bounded_container_descent_leaves_room_for_diagnostics_and_following_blocks() {
+    // A stack smaller than the usual test thread catches a regression where
+    // the leaf scanner's temporaries survived every recursive descent. Keep
+    // the full block limit and exercise both metadata and AST passes.
+    std::thread::Builder::new()
+        .stack_size(1536 * 1024)
+        .spawn(|| {
+            for (marker, count, leftover) in [
+                ("[^n]: ", 132, 3),
+                ("> ", 132, 3),
+                ("- ", 132, 3),
+                ("> - [^n]: ", 44, 1),
+            ] {
+                let deep = format!("{}leaf β", marker.repeat(count));
+                let remaining = format!("{}leaf β", marker.repeat(leftover));
+                let source = format!("[ref]: /kept\r\n\r\n{deep}\r\n\r\n[after][ref]");
+                let parsed = checked(&source);
+                assert_eq!(parsed.diagnostics.len(), 1, "{marker}");
+                let diagnostic = &parsed.diagnostics[0];
+                assert_eq!(diagnostic.code, "block_depth_limit");
+                assert_eq!(diagnostic.span.slice(&source), Some(remaining.as_str()));
+                assert_eq!(parsed.blocks.len(), 2);
+                assert_eq!(
+                    parsed.blocks[0].span.slice(&source).unwrap().trim_end(),
+                    deep
+                );
+                assert_eq!(parsed.blocks[1].span.slice(&source), Some("[after][ref]"));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn old_and_new_diagnostics_are_source_ordered_without_false_literal_warnings() {
     let hostile = work_limited();
     let source = format!("{hostile}\n\n[broken]:\n\n```rust\nunclosed");

@@ -206,6 +206,63 @@ struct Cmap4Cache {
     sorted_by_end: bool,
 }
 
+/// Format 12 stores fixed-width, big-endian sequential mapping groups.
+/// Keep only a checked range into the original bytes, never a second copy
+/// or a dense expansion over the Unicode repertoire.
+#[derive(Debug, Clone)]
+struct Cmap12Index {
+    groups: std::ops::Range<usize>,
+    ordered: bool,
+}
+
+impl Cmap12Index {
+    fn parse(data: &[u8], base: usize, cmap_end: usize) -> Option<Self> {
+        let table = data.get(base..cmap_end.min(data.len()))?;
+        let length = be_u32(table, 4)? as usize;
+        let sub = table.get(..length.min(table.len()))?;
+        let requested = be_u32(sub, 12)? as usize;
+        // As in the legacy reader, a truncated tail does not invalidate
+        // complete preceding groups. Never follow a count into another table.
+        let available = sub.get(16..)?.len() / 12;
+        let count = requested.min(available);
+        // Even a map with one group per codepoint cannot exceed this.
+        if count > 0x11_0000 {
+            return None;
+        }
+        let start = off(base, 16)?;
+        let groups = start..off_mul(start, count, 12)?;
+        let mut previous = None;
+        let ordered = data.get(groups.clone())?.chunks_exact(12).all(|g| {
+            let first = u32::from_be_bytes([g[0], g[1], g[2], g[3]]);
+            let last = u32::from_be_bytes([g[4], g[5], g[6], g[7]]);
+            let valid = first <= last && previous.is_none_or(|end| end < first);
+            previous = Some(last);
+            valid
+        });
+        Some(Self { groups, ordered })
+    }
+
+    fn lookup(&self, data: &[u8], cp: u32) -> Option<u16> {
+        let groups = data.get(self.groups.clone())?.as_chunks::<12>().0;
+        // Comparing big-endian keys in place avoids per-character parsing
+        // of every unrelated group, including the 256 Latin-1 cache probes.
+        let key = cp.to_be_bytes();
+        let group = if self.ordered {
+            let index = groups.partition_point(|g| g[4..8] < key[..]);
+            groups.get(index).filter(|g| g[..4] <= key[..])
+        } else {
+            // Out-of-order or overlapping groups must retain source-order
+            // first-match semantics, never enter the binary search.
+            groups
+                .iter()
+                .find(|g| g[..4] <= key[..] && key[..] <= g[4..8])
+        }?;
+        let first = be_u32(group, 0)?;
+        let gid = be_u32(group, 8)?.checked_add(cp - first)?;
+        Some((gid & 0xffff) as u16)
+    }
+}
+
 /// A parsed font with owned or borrowed static backing bytes.
 ///
 /// [`Self::parse`] takes ownership of a byte vector; cloning that font also
@@ -229,6 +286,7 @@ pub struct Font {
     cmap_off: usize,
     cmap_format: u16,
     cmap4_cache: Option<Cmap4Cache>,
+    cmap12_index: Option<Cmap12Index>,
     /// `(offset, length)` of the `glyf` table, when the font has TrueType
     /// outlines. Absent for CFF/OpenType (`OTTO`) fonts.
     glyf: Option<(usize, usize)>,
@@ -735,7 +793,8 @@ impl Font {
         let maxp = find_table(d, b"maxp").ok_or(FontError::MissingTable("maxp"))?;
         let hhea = find_table(d, b"hhea").ok_or(FontError::MissingTable("hhea"))?;
         let hmtx = find_table(d, b"hmtx").ok_or(FontError::MissingTable("hmtx"))?;
-        let cmap = find_table(d, b"cmap").ok_or(FontError::MissingTable("cmap"))?;
+        let (cmap, cmap_len) =
+            find_table_full(d, b"cmap").ok_or(FontError::MissingTable("cmap"))?;
 
         let units_per_em =
             be_u16(d, off(head, 18).ok_or(FontError::Truncated)?).ok_or(FontError::Truncated)?;
@@ -753,6 +812,11 @@ impl Font {
         let (cmap_off, cmap_format) = select_cmap(d, cmap).ok_or(FontError::NoUnicodeCmap)?;
         let cmap4_cache = if cmap_format == 4 {
             parse_cmap4_cache(d, cmap_off)
+        } else {
+            None
+        };
+        let cmap12_index = if cmap_format == 12 {
+            Cmap12Index::parse(d, cmap_off, cmap.saturating_add(cmap_len))
         } else {
             None
         };
@@ -787,6 +851,7 @@ impl Font {
             cmap_off,
             cmap_format,
             cmap4_cache,
+            cmap12_index,
             glyf,
             loca_off,
             loca_long,
@@ -1807,20 +1872,7 @@ impl Font {
     }
 
     fn cmap12_lookup(&self, cp: u32) -> Option<u16> {
-        let d = &self.data;
-        let base = self.cmap_off;
-        let num_groups = be_u32(d, off(base, 12)?)? as usize;
-        for i in 0..num_groups {
-            let g = off_mul(off(base, 16)?, i, 12)?;
-            let start = be_u32(d, g)?;
-            let end = be_u32(d, off(g, 4)?)?;
-            if cp >= start && cp <= end {
-                let start_gid = be_u32(d, off(g, 8)?)?;
-                let gid = start_gid.checked_add(cp - start)?;
-                return Some((gid & 0xFFFF) as u16);
-            }
-        }
-        Some(0)
+        self.cmap12_index.as_ref()?.lookup(&self.data, cp)
     }
 }
 
@@ -4681,6 +4733,67 @@ mod synthetic_font_tests {
         assert_eq!(font.glyph_index('😀'), 7);
         assert_eq!(font.glyph_index('😁'), 8);
         assert_eq!(font.glyph_index('0'), 0); // in no group
+    }
+
+    #[test]
+    fn cmap12_disjoint_groups_match_every_boundary_alias_and_hole() {
+        // Supplementary, noncontiguous ranges with deliberately repeated
+        // glyph IDs. Validate the mapping independently of group traversal.
+        let groups: Vec<_> = (0..4096)
+            .map(|i| (0x10000 + i * 7, 0x10003 + i * 7, 1 + i % 3))
+            .collect();
+        let font = bmp_subset_fixture(8, &groups);
+        assert!(font.cmap12_index.as_ref().unwrap().ordered);
+        for i in 0..4096 * 7 {
+            let cp = char::from_u32(0x10000 + i).unwrap();
+            let expected = if i % 7 < 4 {
+                1 + (i / 7) % 3 + i % 7
+            } else {
+                0
+            };
+            assert_eq!(u32::from(font.glyph_index(cp)), expected, "{cp:?}");
+        }
+        assert_eq!(font.glyph_index(char::MAX), 0);
+        assert_eq!(font.glyph_index('A'), 0);
+    }
+
+    #[test]
+    fn cmap12_unordered_or_overlapping_groups_never_use_binary_search() {
+        for groups in [
+            [(0x41, 0x43, 1), (0x43, 0x47, 7), (0x200, 0x201, 5)],
+            [(0x200, 0x201, 5), (0x41, 0x43, 1), (0x43, 0x47, 7)],
+            [(0x41, 0x43, 1), (0x47, 0x44, 7), (0x200, 0x201, 5)],
+        ] {
+            let font = bmp_subset_fixture(12, &groups);
+            assert!(!font.cmap12_index.as_ref().unwrap().ordered);
+            // The first group wins at a shared endpoint, even during
+            // Latin-1 cache population. Later disjoint groups still work.
+            assert_eq!(font.glyph_index('C'), 3);
+            assert_eq!(font.glyph_index('\u{201}'), 6);
+        }
+    }
+
+    #[test]
+    fn cmap12_never_reads_groups_past_subtable_parent_or_physical_end() {
+        let mut cmap = cmap12_table(&[(0x41, 0x42, 1), (0x200, 0x201, 5)]);
+        cmap[24..28].copy_from_slice(&u32::MAX.to_be_bytes());
+        let bytes = sfnt(
+            0x0001_0000,
+            &base_tables(8, 1, 1000, hmtx_long(&[(500, 0)]), cmap),
+        );
+        let (start, len) = find_table_full(&bytes, b"cmap").unwrap();
+        let mut short_subtable = bytes.clone();
+        write_u32(&mut short_subtable, start + 16, 28).unwrap();
+        let mut short_parent = bytes.clone();
+        // cmap is the final sfnt record in base_tables.
+        write_u32(&mut short_parent, 12 + 4 * 16 + 12, (len - 1) as u32).unwrap();
+        let mut truncated = bytes;
+        truncated.truncate(start + len - 1);
+        for data in [short_subtable, short_parent, truncated] {
+            let font = Font::parse(data).unwrap();
+            assert_eq!(font.glyph_index('B'), 2);
+            assert_eq!(font.glyph_index('\u{200}'), 0);
+        }
     }
 
     // --- GPOS -----------------------------------------------------------

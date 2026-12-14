@@ -4,6 +4,8 @@
 //! and semicolons in quoted text are content, not graph structure. A rejected
 //! statement rejects the whole graph so callers can retain its source.
 
+use super::DiagramError;
+use super::diagnostic::Admission;
 use super::flowchart_style::{Style, StyleSheet};
 use super::{FlowDirection, FlowEdge, FlowNode, NodeShape};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,11 +61,21 @@ impl AccessibleText {
     }
 }
 
-pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
-    if source.len() > MAX_SOURCE_BYTES
-        || source
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+pub(super) fn parse_checked(source: &str) -> Result<ParsedGraph, DiagramError> {
+    let admission = Admission::default();
+    admission.finish(
+        parse(source, &admission),
+        "malformed flowchart syntax or unresolved graph reference",
+    )
+}
+
+fn parse(source: &str, admission: &Admission) -> Option<ParsedGraph> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return admission.limit("flowchart exceeds the 64 KiB source limit");
+    }
+    if source
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
     {
         return None;
     }
@@ -72,6 +84,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
         pos: 0,
         explicit_nodes: BTreeSet::new(),
         styles: StyleSheet::default(),
+        admission,
     };
     let mut graph = Graph {
         dir: FlowDirection::TopToBottom,
@@ -108,8 +121,11 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
             continue;
         }
         if parser.keyword("subgraph") {
-            if subgraphs.len() == MAX_SUBGRAPHS || stack.len() == MAX_SUBGRAPH_DEPTH {
-                return None;
+            if subgraphs.len() == MAX_SUBGRAPHS {
+                return admission.limit("flowchart exceeds the 64 subgraph limit");
+            }
+            if stack.len() == MAX_SUBGRAPH_DEPTH {
+                return admission.limit("flowchart exceeds the 16 nested subgraph limit");
             }
             let id = parser.identifier()?.to_owned();
             parser.spaces();
@@ -174,7 +190,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
             }
             let count = from.len().checked_mul(to.len())?;
             if graph.edges.len().checked_add(count)? > MAX_EDGES {
-                return None;
+                return admission.limit("flowchart exceeds the 1024 edge limit");
             }
             for from in &from {
                 for to in &to {
@@ -210,7 +226,10 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
         owners.remove(id);
     }
     graph.order.retain(|id| !group_ids.contains(id));
-    if graph.nodes.is_empty() || graph.nodes.len() > MAX_NODES {
+    if graph.nodes.len() > MAX_NODES {
+        return admission.limit("flowchart exceeds the 256 node limit");
+    }
+    if graph.nodes.is_empty() {
         return None;
     }
     let mut populated = vec![false; subgraphs.len()];
@@ -230,6 +249,7 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
             .iter()
             .map(String::as_str)
             .chain(subgraphs.iter().map(|group| group.id.as_str())),
+        admission,
     )?;
     Some(ParsedGraph {
         graph,
@@ -240,14 +260,15 @@ pub(super) fn parse(source: &str) -> Option<ParsedGraph> {
     })
 }
 
-struct Parser<'a> {
+struct Parser<'a, 'd> {
     source: &'a str,
     pos: usize,
     explicit_nodes: BTreeSet<String>,
     styles: StyleSheet,
+    admission: &'d Admission,
 }
 
-impl<'a> Parser<'a> {
+impl<'a> Parser<'a, '_> {
     fn rest(&self) -> &'a str {
         &self.source[self.pos..]
     }
@@ -319,6 +340,11 @@ impl<'a> Parser<'a> {
         if !self.at_end_of_statement() {
             return None;
         }
+        if value.len() > limit {
+            return self
+                .admission
+                .limit("flowchart accessible text exceeds its byte limit");
+        }
         let decoded = super::decode_mermaid_label(value, limit)?;
         let text = decoded
             .lines()
@@ -336,19 +362,19 @@ impl<'a> Parser<'a> {
     fn styling(&mut self) -> Option<bool> {
         if self.keyword("classDef") {
             let names = self.identifiers()?;
-            let style = Style::parse(self.style_text())?;
-            self.styles.define(&names, &style)?;
+            let style = Style::parse(self.style_text(), self.admission)?;
+            self.styles.define(&names, &style, self.admission)?;
         } else if self.keyword("class") {
             let targets = self.identifiers()?;
             let names = self.identifiers()?;
             if !self.at_end_of_statement() {
                 return None;
             }
-            self.styles.assign(&targets, &names)?;
+            self.styles.assign(&targets, &names, self.admission)?;
         } else if self.keyword("style") {
             let targets = self.identifiers()?;
-            let style = Style::parse(self.style_text())?;
-            self.styles.direct(&targets, &style)?;
+            let style = Style::parse(self.style_text(), self.admission)?;
+            self.styles.direct(&targets, &style, self.admission)?;
         } else {
             return Some(false);
         }
@@ -369,7 +395,9 @@ impl<'a> Parser<'a> {
         while self.take(",") {
             ids.push(self.identifier()?.to_owned());
             if ids.len() > MAX_NODES + MAX_SUBGRAPHS {
-                return None;
+                return self
+                    .admission
+                    .limit("flowchart exceeds the 320 style-target limit");
             }
             self.spaces();
         }
@@ -386,7 +414,9 @@ impl<'a> Parser<'a> {
                 // Mermaid configuration is not an ordinary comment. Retain
                 // it as source instead of silently drawing a different graph.
                 if self.rest()[2..].trim_start().starts_with('{') {
-                    return None;
+                    return self.admission.unsupported(
+                        "Mermaid configuration directives are outside the native flowchart profile",
+                    );
                 }
                 self.pos += self.rest().find('\n').unwrap_or(self.rest().len());
                 continue;
@@ -442,8 +472,17 @@ impl<'a> Parser<'a> {
             self.pos += c.len_utf8();
         }
         let id = &self.source[start..self.pos];
+        if id.len() > MAX_ID_BYTES {
+            return self
+                .admission
+                .limit("flowchart identifier exceeds the 128 byte limit");
+        }
+        if matches!(id, "click" | "linkStyle") {
+            return self
+                .admission
+                .unsupported("flowchart interaction or link-style directives are unsupported");
+        }
         if id.is_empty()
-            || id.len() > MAX_ID_BYTES
             || matches!(
                 id,
                 "graph"
@@ -472,7 +511,9 @@ impl<'a> Parser<'a> {
             .iter()
             .any(|open| self.rest().starts_with(open))
         {
-            return None;
+            return self
+                .admission
+                .unsupported("flowchart node shape is outside the native profile");
         }
         let shape = if self.take("([") {
             Some((NodeShape::Stadium, "])"))
@@ -498,7 +539,8 @@ impl<'a> Parser<'a> {
         self.spaces();
         if self.take(":::") {
             let names = self.identifiers()?;
-            self.styles.assign(&[id.to_owned()], &names)?;
+            self.styles
+                .assign(&[id.to_owned()], &names, self.admission)?;
         }
         if explicit {
             self.explicit_nodes.insert(id.to_owned());
@@ -507,7 +549,9 @@ impl<'a> Parser<'a> {
             // Up to one bare forward reference per group can temporarily
             // occupy this map. Enforce the real node limit after resolution.
             if graph.nodes.len() >= MAX_NODES + MAX_SUBGRAPHS {
-                return None;
+                return self
+                    .admission
+                    .limit("flowchart exceeds the 320 node and group-reference limit");
             }
             graph.order.push(id.to_owned());
         } else if !explicit {
@@ -542,16 +586,30 @@ impl<'a> Parser<'a> {
             if quoted && self.take("\"") {
                 let label = self.source[start..self.pos - 1].to_owned();
                 self.spaces();
-                return (self.take(close) && label.len() <= MAX_LABEL_BYTES).then_some(label);
+                if label.len() > MAX_LABEL_BYTES {
+                    return self
+                        .admission
+                        .limit("flowchart label exceeds the 512 byte limit");
+                }
+                return self.take(close).then_some(label);
             }
             if !quoted && self.rest().starts_with(close) {
                 let label = self.source[start..self.pos].trim().to_owned();
                 self.pos += close.len();
-                return (label.len() <= MAX_LABEL_BYTES).then_some(label);
+                if label.len() > MAX_LABEL_BYTES {
+                    return self
+                        .admission
+                        .limit("flowchart label exceeds the 512 byte limit");
+                }
+                return Some(label);
             }
             let c = self.rest().chars().next()?;
+            if self.pos - start >= MAX_LABEL_BYTES {
+                return self
+                    .admission
+                    .limit("flowchart label exceeds the 512 byte limit");
+            }
             if c == '\n'
-                || self.pos - start >= MAX_LABEL_BYTES
                 || (!quoted
                     && (c == '"' || (node && matches!(c, '[' | ']' | '(' | ')' | '{' | '}'))))
             {
@@ -616,15 +674,22 @@ impl<'a> Parser<'a> {
                 }
             }
             let c = self.rest().chars().next()?;
-            if c == '\n'
-                || self.pos - start >= MAX_LABEL_BYTES
-                || (!quoted && matches!(c, ';' | '"' | '|'))
-            {
+            if self.pos - start >= MAX_LABEL_BYTES {
+                return self
+                    .admission
+                    .limit("flowchart label exceeds the 512 byte limit");
+            }
+            if c == '\n' || (!quoted && matches!(c, ';' | '"' | '|')) {
                 return None;
             }
             self.pos += c.len_utf8();
         };
-        if label.is_empty() || label.len() > MAX_LABEL_BYTES {
+        if label.len() > MAX_LABEL_BYTES {
+            return self
+                .admission
+                .limit("flowchart edge label exceeds the 512 byte limit");
+        }
+        if label.is_empty() {
             return None;
         }
         Some((dashed, thick, arrow, Some(label)))

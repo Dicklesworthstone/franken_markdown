@@ -849,9 +849,22 @@ impl Poster {
             Block::CodeBlock { lang, code } => {
                 // Mermaid diagrams draw as figures, as in HTML and PDF.
                 let language = lang.as_deref().unwrap_or("");
-                let diagram = code::bounded_language(language)
-                    .then(|| franken_markdown::diagrams::figure_svg_with_alt(code, language))
-                    .flatten();
+                let diagram = if franken_markdown::diagrams::is_diagram_code(code, language) {
+                    match franken_markdown::diagrams::render_diagram_checked(code, language) {
+                        Ok(diagram) => diagram
+                            .kind
+                            .map(|_| (diagram.svg, diagram.alternative_text)),
+                        Err(error) => {
+                            self.warnings.push(SvgWarning {
+                                code: error.code(),
+                                message: format!("diagram retained as source: {error}"),
+                            });
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
                 match diagram {
                     Some((svg, alt)) => {
                         let dest = format!(

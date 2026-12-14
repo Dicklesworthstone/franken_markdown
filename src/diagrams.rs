@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 mod class;
+mod diagnostic;
 mod er;
 mod flowchart;
 mod flowchart_groups;
@@ -20,6 +21,72 @@ mod state;
 mod timeline;
 
 use flowchart_layers::assign as assign_flowchart_layers;
+
+pub use diagnostic::{DiagramError, DiagramErrorKind, DiagramProviderFailure, DiagramRenderer};
+
+/// A complete compiled diagram and its actual rendering route. `kind` is
+/// absent for ASCII artwork, which paged renderers retain as monospace source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramRenderOutput {
+    pub svg: String,
+    pub kind: Option<&'static str>,
+    pub alternative_text: String,
+    pub renderer: DiagramRenderer,
+    pub fallback: Option<DiagramProviderFailure>,
+}
+
+/// Compile through the in-tree renderer, retaining a typed whole-input refusal.
+///
+/// Flowchart, class, and entity-relationship admission distinguish malformed
+/// input, known unsupported constructs, and resource limits. Older diagram
+/// families conservatively report `Unclassified` for an internal refusal;
+/// every family shares the raw source/language admission limits.
+pub fn render_diagram_checked(code: &str, lang: &str) -> Result<DiagramRenderOutput, DiagramError> {
+    let diagram = compile_diagram(code, lang)?;
+    Ok(DiagramRenderOutput {
+        alternative_text: diagram
+            .alt
+            .unwrap_or_else(|| diagram.kind.unwrap_or("ASCII diagram").to_owned()),
+        svg: diagram.svg,
+        kind: diagram.kind,
+        renderer: DiagramRenderer::InTree,
+        fallback: None,
+    })
+}
+
+/// Attempt bounded native fallback after a caller-owned provider's result.
+///
+/// This is an explicit routing boundary, not a provider implementation. It
+/// never retries an authorization, resource-budget, or malformed-input refusal.
+/// A successful result names both the actual renderer and the fallback cause;
+/// it makes no claim of pixel or layout equivalence to another implementation.
+pub fn render_diagram_fallback(
+    code: &str,
+    lang: &str,
+    failure: DiagramProviderFailure,
+) -> Result<DiagramRenderOutput, DiagramError> {
+    let error = match failure {
+        DiagramProviderFailure::Unavailable | DiagramProviderFailure::Unsupported => None,
+        DiagramProviderFailure::Malformed => Some((
+            DiagramErrorKind::Malformed,
+            "preferred diagram provider rejected malformed input; native fallback is forbidden",
+        )),
+        DiagramProviderFailure::Unauthorized => Some((
+            DiagramErrorKind::Unauthorized,
+            "preferred diagram provider denied authorization; native fallback is forbidden",
+        )),
+        DiagramProviderFailure::BudgetExceeded => Some((
+            DiagramErrorKind::BudgetExceeded,
+            "preferred diagram provider exhausted its budget; native fallback is forbidden",
+        )),
+    };
+    if let Some((kind, message)) = error {
+        return Err(DiagramError::new(kind, message));
+    }
+    let mut result = render_diagram_checked(code, lang)?;
+    result.fallback = Some(failure);
+    Ok(result)
+}
 
 /// Supported diagram types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +137,7 @@ pub fn is_diagram_code(code: &str, lang: &str) -> bool {
 /// Returns `Some(svg)` if successfully parsed, or `None` to fallback to code block.
 #[must_use]
 pub fn render_diagram_svg(code: &str, lang: &str) -> Option<String> {
-    Some(compile_diagram(code, lang)?.svg)
+    Some(compile_diagram(code, lang).ok()?.svg)
 }
 
 /// The generic kind stays available to existing callers. Publication backends
@@ -102,7 +169,8 @@ impl RenderedDiagram {
     }
 }
 
-fn compile_diagram(code: &str, lang: &str) -> Option<RenderedDiagram> {
+fn compile_diagram(code: &str, lang: &str) -> Result<RenderedDiagram, DiagramError> {
+    diagnostic::validate_source(code, lang)?;
     let trimmed = code.trim();
     let lower_lang = lang.trim().to_ascii_lowercase();
     let first_directive = trimmed
@@ -112,52 +180,74 @@ fn compile_diagram(code: &str, lang: &str) -> Option<RenderedDiagram> {
         .unwrap_or("");
 
     if lower_lang == "gantt" {
-        gantt::render(code).map(|svg| RenderedDiagram::figure(svg, "Gantt chart"))
+        legacy_result(gantt::render(code).map(|svg| RenderedDiagram::figure(svg, "Gantt chart")))
     } else if lower_lang == "timeline" {
         // Outer whitespace counts towards the timeline source bound.
-        timeline::render(code).map(|svg| RenderedDiagram::figure(svg, "Timeline diagram"))
+        legacy_result(
+            timeline::render(code).map(|svg| RenderedDiagram::figure(svg, "Timeline diagram")),
+        )
     } else if lower_lang == "state" {
-        state::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "State diagram"))
+        legacy_result(
+            state::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "State diagram")),
+        )
     } else if lower_lang == "class" {
-        class::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Class diagram"))
+        class::render_checked(trimmed).map(|svg| RenderedDiagram::figure(svg, "Class diagram"))
     } else if lower_lang == "er" {
-        er::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Entity relationship diagram"))
+        er::render_checked(trimmed)
+            .map(|svg| RenderedDiagram::figure(svg, "Entity relationship diagram"))
     } else if lower_lang == "sequence" || sequence::is_header(first_directive) {
-        sequence::render(trimmed)
+        legacy_result(sequence::render(trimmed))
     } else if lower_lang == "ditaa"
         || (first_directive.starts_with("+---") && trimmed.contains('|'))
     {
-        render_ascii_diagram(trimmed).map(|svg| RenderedDiagram {
+        legacy_result(render_ascii_diagram(trimmed).map(|svg| RenderedDiagram {
             svg,
             kind: None,
             alt: None,
-        })
+        }))
     } else if lower_lang == "flowchart" {
-        render_flowchart(trimmed)
+        render_flowchart_checked(trimmed)
     } else if lower_lang == "pie" || pie::is_header(first_directive) {
-        pie::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Pie chart"))
+        legacy_result(pie::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Pie chart")))
     } else if state::is_header(first_directive) {
-        state::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "State diagram"))
+        legacy_result(
+            state::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "State diagram")),
+        )
     } else if class::is_header(first_directive) {
-        class::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Class diagram"))
+        class::render_checked(trimmed).map(|svg| RenderedDiagram::figure(svg, "Class diagram"))
     } else if er::is_header(first_directive) {
-        er::render(trimmed).map(|svg| RenderedDiagram::figure(svg, "Entity relationship diagram"))
+        er::render_checked(trimmed)
+            .map(|svg| RenderedDiagram::figure(svg, "Entity relationship diagram"))
     } else if timeline::is_header(first_directive) {
-        timeline::render(code).map(|svg| RenderedDiagram::figure(svg, "Timeline diagram"))
+        legacy_result(
+            timeline::render(code).map(|svg| RenderedDiagram::figure(svg, "Timeline diagram")),
+        )
     } else if gantt::is_header(first_directive) {
-        gantt::render(code).map(|svg| RenderedDiagram::figure(svg, "Gantt chart"))
+        legacy_result(gantt::render(code).map(|svg| RenderedDiagram::figure(svg, "Gantt chart")))
     } else if names_flowchart(first_directive) {
-        render_flowchart(trimmed)
+        render_flowchart_checked(trimmed)
     } else {
-        None
+        Err(DiagramError::new(
+            DiagramErrorKind::Unsupported,
+            "diagram family is outside the supported in-tree compiler profile",
+        ))
     }
+}
+
+fn legacy_result<T>(value: Option<T>) -> Result<T, DiagramError> {
+    value.ok_or_else(|| {
+        DiagramError::new(
+            DiagramErrorKind::Unclassified,
+            "diagram compiler refused this source without a more specific diagnosis",
+        )
+    })
 }
 
 /// A supported Mermaid SVG and its diagram kind. ASCII box art returns
 /// `None` so paged outputs can keep it as a fitted monospace panel.
 #[must_use]
 pub fn figure_svg(code: &str, lang: &str) -> Option<(String, &'static str)> {
-    let diagram = compile_diagram(code, lang)?;
+    let diagram = compile_diagram(code, lang).ok()?;
     Some((diagram.svg, diagram.kind?))
 }
 
@@ -165,19 +255,9 @@ pub fn figure_svg(code: &str, lang: &str) -> Option<(String, &'static str)> {
 /// figure or an SVG poster image. Untitled figures use the diagram kind.
 #[must_use]
 pub fn figure_svg_with_alt(code: &str, lang: &str) -> Option<(String, String)> {
-    let diagram = compile_diagram(code, lang)?;
+    let diagram = compile_diagram(code, lang).ok()?;
     let kind = diagram.kind?;
     Some((diagram.svg, diagram.alt.unwrap_or_else(|| kind.to_owned())))
-}
-
-/// Compile an editable preview resource, including the ASCII figures rendered
-/// by HTML. Keep the accessible alternative with its exact SVG.
-pub(crate) fn editable_figure(code: &str, lang: &str) -> Option<(String, String)> {
-    let diagram = compile_diagram(code, lang)?;
-    let alt = diagram
-        .alt
-        .unwrap_or_else(|| diagram.kind.unwrap_or("ASCII diagram").to_owned());
-    Some((diagram.svg, alt))
 }
 
 /// A Mermaid flowchart header: `graph`/`flowchart`, optionally with a direction.
@@ -366,18 +446,21 @@ struct FlowEdge {
     arrow: bool,
 }
 
-fn render_flowchart(src: &str) -> Option<RenderedDiagram> {
-    let mut parsed = flowchart::parse(src)?;
+fn render_flowchart_checked(src: &str) -> Result<RenderedDiagram, DiagramError> {
+    let mut parsed = flowchart::parse_checked(src)?;
     let metadata = std::mem::take(&mut parsed.metadata);
     let svg = if parsed.subgraphs.is_empty() {
         render_styled_flow_graph(parsed.graph, false, &metadata, &parsed.styles)
     } else {
-        flowchart_groups::render(parsed, &metadata)?
+        flowchart_groups::render(parsed, &metadata).ok_or_else(|| {
+            DiagramError::new(
+                DiagramErrorKind::Geometry,
+                "flowchart groups cannot be laid out within the bounded geometry profile",
+            )
+        })?
     };
-    Some(
-        RenderedDiagram::figure(svg, "Diagram")
-            .with_accessible_text(metadata.title, metadata.description),
-    )
+    Ok(RenderedDiagram::figure(svg, "Diagram")
+        .with_accessible_text(metadata.title, metadata.description))
 }
 
 fn render_flow_graph(

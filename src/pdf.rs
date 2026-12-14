@@ -46,6 +46,7 @@ mod baseline_grid;
 mod cell_fit;
 pub(crate) mod chapters;
 mod data_uri;
+mod diagram;
 mod discretionary;
 mod fenced_code;
 mod figure_fit;
@@ -2848,6 +2849,12 @@ pub enum RenderWarning {
     /// An unsupported or excessive equation, display or inline `$…$`,
     /// retained its visible TeX.
     MathFallback { source: String, reason: String },
+    /// A whole diagram retained its source after an explicit compiler or PDF
+    /// vector-admission refusal. The excerpt is bounded to 160 characters.
+    DiagramFallback {
+        source_excerpt: String,
+        error: crate::diagrams::DiagramError,
+    },
     /// An inline formula's natural ink/advance exceeded its actual containing
     /// measure and was scaled down uniformly to fit. The source and paths are
     /// retained whole. Widths are whole points; the stable legacy selector is
@@ -2890,6 +2897,7 @@ impl RenderWarning {
             Self::MissingGlyphs { .. } => "missing_glyphs",
             Self::FontWeightIgnoredStatic { .. } => "font_weight_ignored_static",
             Self::MathFallback { .. } => "math_fallback",
+            Self::DiagramFallback { error, .. } => error.code(),
             Self::MathOverflow { .. } => "math_overflow",
             Self::MathHeightOverflow { .. } => "math_height_overflow",
             Self::TextShapingUnsupported { .. } => "text_shaping_unsupported",
@@ -2940,6 +2948,10 @@ impl RenderWarning {
             Self::MathFallback { source, reason } => format!(
                 "equation {source:?} could not be typeset: {reason}; rendered as TeX source"
             ),
+            Self::DiagramFallback {
+                source_excerpt,
+                error,
+            } => format!("diagram {source_excerpt:?} retained as source: {error}"),
             Self::TextShapingUnsupported { source, reason }
             | Self::TextShapingLimit { source, reason } => format!(
                 "text {source:?} could not use Latin mark positioning in its source context: \
@@ -3038,6 +3050,7 @@ fn source_render_warnings_with_chapters(
     let lowered = crate::safe_html::lower(doc);
     let doc = &*lowered;
     let mut warnings = Vec::new();
+    diagram::collect_warnings(&doc.blocks, &mut warnings);
     let supported_math = math::collect_warnings(&doc.blocks, &mut warnings);
     let has_inline_math = math::collect_inline_warnings(&doc.blocks, &mut warnings);
     let mut image_text = Vec::new();
@@ -6168,12 +6181,7 @@ fn layout_diagram(
     out: &mut Vec<Line>,
     cx: &mut LayoutCx<'_>,
 ) -> bool {
-    let Some((svg, alt)) = crate::diagrams::figure_svg_with_alt(code, lang.unwrap_or("")) else {
-        return false;
-    };
-    // Equal sources share one image XObject.
-    let key = format!("fmd-diagram-{:016x}", seg_text_hash(&svg));
-    let Some(image) = parse_svg_image_asset(&key, svg.as_bytes()) else {
+    let Ok(Some((image, alt))) = diagram::prepare(code, lang.unwrap_or("")) else {
         return false;
     };
     push_figure_line(image, &alt, None, indent, out, cx)

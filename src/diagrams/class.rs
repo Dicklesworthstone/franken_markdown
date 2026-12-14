@@ -3,6 +3,8 @@
 //! Admit the complete diagram before drawing it. Unsupported directives and
 //! malformed members or relationships preserve the original source in callers.
 
+use super::diagnostic::Admission;
+use super::{DiagramError, DiagramErrorKind};
 use super::{
     FlowDirection, FlowEdge, FlowNode, NodeShape, SvgNum, assign_flowchart_layers, escape_svg_text,
     get_edge_endpoints, layout_flowchart_nodes, layout_flowchart_returns,
@@ -25,9 +27,18 @@ pub(super) fn is_header(line: &str) -> bool {
     line.split_whitespace().next() == Some("classDiagram")
 }
 
-pub(super) fn render(source: &str) -> Option<String> {
-    let diagram = parse(source)?;
-    draw(&diagram)
+pub(super) fn render_checked(source: &str) -> Result<String, DiagramError> {
+    let admission = Admission::default();
+    let diagram = admission.finish(
+        parse(source, &admission),
+        "malformed class diagram syntax or class reference",
+    )?;
+    draw(&diagram).ok_or_else(|| {
+        DiagramError::new(
+            DiagramErrorKind::Geometry,
+            "class diagram cannot be laid out without label or relationship collisions",
+        )
+    })
 }
 
 #[derive(Default)]
@@ -66,7 +77,8 @@ struct Relation {
     end_cardinality: Option<String>,
 }
 
-struct Diagram {
+struct Diagram<'d> {
+    admission: &'d Admission,
     classes: BTreeMap<String, Class>,
     order: Vec<String>,
     relations: Vec<Relation>,
@@ -75,16 +87,18 @@ struct Diagram {
     members: usize,
 }
 
-fn parse(source: &str) -> Option<Diagram> {
-    if source.len() > MAX_SOURCE_BYTES
-        || source.chars().any(|ch| {
-            (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-                || matches!(ch, '\u{fffe}' | '\u{ffff}')
-        })
-    {
+fn parse<'d>(source: &str, admission: &'d Admission) -> Option<Diagram<'d>> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return admission.limit("class diagram exceeds the 64 KiB source limit");
+    }
+    if source.chars().any(|ch| {
+        (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            || matches!(ch, '\u{fffe}' | '\u{ffff}')
+    }) {
         return None;
     }
     let mut diagram = Diagram {
+        admission,
         classes: BTreeMap::new(),
         order: Vec::new(),
         relations: Vec::new(),
@@ -101,7 +115,9 @@ fn parse(source: &str) -> Option<Diagram> {
         }
         if let Some(comment) = line.strip_prefix("%%") {
             if comment.trim_start().starts_with('{') {
-                return None;
+                return admission.unsupported(
+                    "Mermaid configuration directives are outside the native class profile",
+                );
             }
             continue;
         }
@@ -135,7 +151,7 @@ fn parse(source: &str) -> Option<Diagram> {
         } else if let Some(rest) = keyword(line, "class") {
             block = diagram.declaration(rest)?;
         } else if line.starts_with("<<") {
-            let mut cursor = Cursor(line);
+            let mut cursor = Cursor(line, admission);
             let annotation = cursor.annotation()?;
             let id = cursor.id()?;
             cursor.finish()?;
@@ -157,11 +173,13 @@ fn keyword<'a>(source: &'a str, word: &str) -> Option<&'a str> {
         .map(str::trim_start)
 }
 
-impl Diagram {
+impl Diagram<'_> {
     fn class(&mut self, id: &str) -> Option<&mut Class> {
         if !self.classes.contains_key(id) {
             if self.classes.len() == MAX_CLASSES {
-                return None;
+                return self
+                    .admission
+                    .limit("class diagram exceeds the 256 class limit");
             }
             self.order.push(id.to_owned());
             self.classes.insert(
@@ -176,27 +194,35 @@ impl Diagram {
     }
 
     fn declaration(&mut self, source: &str) -> Option<Option<String>> {
-        let mut cursor = Cursor(source);
+        let mut cursor = Cursor(source, self.admission);
         let id = cursor.id()?;
         self.class(id)?;
         if cursor.0.starts_with('~') {
-            let (generic, rest) = generic_suffix(cursor.0, 0)?;
+            let (generic, rest) = generic_suffix(cursor.0, 0, self.admission)?;
             let class = self.classes.get_mut(id)?;
-            if (!class.generic.is_empty() && class.generic != generic)
-                || generic.len() > MAX_TEXT_BYTES
-            {
+            if generic.len() > MAX_TEXT_BYTES {
+                return self
+                    .admission
+                    .limit("class generic label exceeds the 512 byte limit");
+            }
+            if !class.generic.is_empty() && class.generic != generic {
                 return None;
             }
             class.generic = generic;
             cursor.0 = rest.trim_start();
         }
         if cursor.take("[") {
-            let label = text(cursor.quoted()?, MAX_TEXT_BYTES)?;
+            let label = text(cursor.quoted()?, MAX_TEXT_BYTES, self.admission)?;
             if !cursor.take("]") {
                 return None;
             }
             let class = self.classes.get_mut(id)?;
-            if class.explicit_label || label.len() + class.generic.len() > MAX_TEXT_BYTES {
+            if label.len() + class.generic.len() > MAX_TEXT_BYTES {
+                return self
+                    .admission
+                    .limit("class display label exceeds the 512 byte limit");
+            }
+            if class.explicit_label {
                 return None;
             }
             class.label = label;
@@ -204,7 +230,9 @@ impl Diagram {
         }
         let class = self.classes.get(id)?;
         if class.label.len() + class.generic.len() > MAX_TEXT_BYTES {
-            return None;
+            return self
+                .admission
+                .limit("class display label exceeds the 512 byte limit");
         }
         if cursor.0.starts_with("<<") {
             let annotation = cursor.annotation()?;
@@ -227,7 +255,7 @@ impl Diagram {
     }
 
     fn annotate(&mut self, id: &str, annotation: &str) -> Option<()> {
-        let annotation = text(annotation, MAX_ID_BYTES)?;
+        let annotation = text(annotation, MAX_ID_BYTES, self.admission)?;
         if annotation.contains(['<', '>', '{', '}', ';', '~']) {
             return None;
         }
@@ -241,7 +269,7 @@ impl Diagram {
 
     fn member(&mut self, id: &str, source: &str) -> Option<()> {
         if source.starts_with("<<") {
-            let mut cursor = Cursor(source);
+            let mut cursor = Cursor(source, self.admission);
             let annotation = cursor.annotation()?;
             cursor.finish()?;
             return self.annotate(id, annotation);
@@ -262,8 +290,8 @@ impl Diagram {
         {
             return None;
         }
-        let mut value = text(source, MAX_TEXT_BYTES)?;
-        value = member_generics(&value)?;
+        let mut value = text(source, MAX_TEXT_BYTES, self.admission)?;
+        value = member_generics(&value, self.admission)?;
         let mut depth = 0usize;
         let mut method = false;
         for ch in value.chars() {
@@ -297,11 +325,14 @@ impl Diagram {
             return None;
         }
         if self.members == MAX_MEMBERS {
-            return None;
+            return self
+                .admission
+                .limit("class diagram exceeds the 2048 member limit");
         }
+        let admission = self.admission;
         let class = self.class(id)?;
         if class.attributes.len() + class.methods.len() == MAX_MEMBERS_PER_CLASS {
-            return None;
+            return admission.limit("class exceeds the 64 member limit");
         }
         let member = Member {
             text: value,
@@ -318,7 +349,7 @@ impl Diagram {
     }
 
     fn statement(&mut self, source: &str) -> Option<()> {
-        let mut cursor = Cursor(source);
+        let mut cursor = Cursor(source, self.admission);
         let from = cursor.id()?;
         if cursor.take(":") {
             return self.member(from, cursor.0);
@@ -331,7 +362,7 @@ impl Diagram {
             if cursor.0.contains(';') {
                 return None;
             }
-            Some(text(cursor.0, MAX_TEXT_BYTES)?)
+            Some(text(cursor.0, MAX_TEXT_BYTES, self.admission)?)
         } else {
             cursor.finish()?;
             None
@@ -339,7 +370,9 @@ impl Diagram {
         self.class(from)?;
         self.class(to)?;
         if self.relations.len() == MAX_RELATIONS {
-            return None;
+            return self
+                .admission
+                .limit("class diagram exceeds the 1024 relationship limit");
         }
         self.relations.push(Relation {
             from: from.to_owned(),
@@ -355,9 +388,12 @@ impl Diagram {
     }
 }
 
-fn text(source: &str, limit: usize) -> Option<String> {
+fn text(source: &str, limit: usize, admission: &Admission) -> Option<String> {
     let source = source.trim();
-    if source.is_empty() || source.len() > limit {
+    if source.len() > limit {
+        return admission.limit("class diagram text exceeds its byte limit");
+    }
+    if source.is_empty() {
         return None;
     }
     // Expand tabs explicitly; every renderer receives the same visible text.
@@ -368,9 +404,13 @@ fn text(source: &str, limit: usize) -> Option<String> {
 /// The grammar admits one named type argument, optionally itself generic or
 /// array-valued. No recursion follows authored whitespace or arbitrary member
 /// syntax; the depth budget is independent of the source-byte budget.
-fn generic_suffix(source: &str, depth: usize) -> Option<(String, &str)> {
+fn generic_suffix<'a>(
+    source: &'a str,
+    depth: usize,
+    admission: &Admission,
+) -> Option<(String, &'a str)> {
     if depth == MAX_GENERIC_DEPTH {
-        return None;
+        return admission.limit("class generic exceeds the 16 nesting limit");
     }
     let source = source.strip_prefix('~')?;
     let first = source.chars().next()?;
@@ -389,7 +429,7 @@ fn generic_suffix(source: &str, depth: usize) -> Option<(String, &str)> {
             .next()
             .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
     }) {
-        let (nested, tail) = generic_suffix(rest, depth + 1)?;
+        let (nested, tail) = generic_suffix(rest, depth + 1, admission)?;
         value.push_str(&nested);
         rest = tail;
     }
@@ -401,7 +441,7 @@ fn generic_suffix(source: &str, depth: usize) -> Option<(String, &str)> {
     Some((format!("<{value}>"), rest))
 }
 
-fn member_generics(source: &str) -> Option<String> {
+fn member_generics(source: &str, admission: &Admission) -> Option<String> {
     // A leading tilde is UML package visibility, never a generic delimiter.
     let mut start = usize::from(source.starts_with('~'));
     let mut value = source[..start].to_owned();
@@ -414,7 +454,7 @@ fn member_generics(source: &str) -> Option<String> {
         {
             return None;
         }
-        let (generic, rest) = generic_suffix(&source[offset..], 0)?;
+        let (generic, rest) = generic_suffix(&source[offset..], 0, admission)?;
         value.push_str(&source[start..offset]);
         value.push_str(&generic);
         start = source.len() - rest.len();
@@ -423,9 +463,9 @@ fn member_generics(source: &str) -> Option<String> {
     Some(value)
 }
 
-struct Cursor<'a>(&'a str);
+struct Cursor<'a, 'd>(&'a str, &'d Admission);
 
-impl<'a> Cursor<'a> {
+impl<'a> Cursor<'a, '_> {
     fn take(&mut self, token: &str) -> bool {
         if let Some(rest) = self.0.strip_prefix(token) {
             self.0 = rest.trim_start();
@@ -469,11 +509,16 @@ impl<'a> Cursor<'a> {
                     | "accTitle"
                     | "accDescr"
             ) {
-                return None;
+                return self
+                    .1
+                    .unsupported("class diagram directive is outside the native profile");
             }
             id
         };
-        if id.trim().is_empty() || id.len() > MAX_ID_BYTES {
+        if id.len() > MAX_ID_BYTES {
+            return self.1.limit("class identifier exceeds the 128 byte limit");
+        }
+        if id.trim().is_empty() {
             return None;
         }
         Some(id)
@@ -540,7 +585,7 @@ impl<'a> Cursor<'a> {
 
     fn cardinality(&mut self) -> Option<Option<String>> {
         if self.0.starts_with('"') {
-            Some(Some(text(self.quoted()?, MAX_CARDINALITY_BYTES)?))
+            Some(Some(text(self.quoted()?, MAX_CARDINALITY_BYTES, self.1)?))
         } else {
             Some(None)
         }

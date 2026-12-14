@@ -106,6 +106,7 @@ pub(crate) fn report_from_layout(
                 format!("{slot} font-weight {weight} ignored on a static face")
             }
             RenderWarning::MathFallback { .. }
+            | RenderWarning::DiagramFallback { .. }
             | RenderWarning::MathOverflow { .. }
             | RenderWarning::MathHeightOverflow { .. }
             | RenderWarning::TextShapingUnsupported { .. }

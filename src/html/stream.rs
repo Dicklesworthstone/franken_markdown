@@ -333,12 +333,15 @@ fn code_block<W: Write + ?Sized>(
     state: &mut RenderState<'_>,
 ) -> io::Result<()> {
     let language = lang.unwrap_or("");
-    if crate::diagrams::is_diagram_code(code, language)
-        && let Some(svg) = crate::diagrams::render_diagram_svg(code, language)
-    {
-        out.text("<div class=\"fmd-diagram-wrapper\">\n")?;
-        out.text(&svg)?;
-        return out.text("</div>\n");
+    if crate::diagrams::is_diagram_code(code, language) {
+        match crate::diagrams::render_diagram_checked(code, language) {
+            Ok(diagram) => {
+                out.text("<div class=\"fmd-diagram-wrapper\">\n")?;
+                out.text(&diagram.svg)?;
+                return out.text("</div>\n");
+            }
+            Err(error) => out.buffered(|html| super::diagram_fallback_notice(error, html))?,
+        }
     }
     out.text("<pre><code")?;
     if let Some(lang) = lang {

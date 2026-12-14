@@ -159,7 +159,7 @@ mod tests {
     use crate::diagrams::flowchart;
 
     fn layers(source: &str) -> BTreeMap<String, usize> {
-        let mut graph = flowchart::parse(source).unwrap().graph;
+        let mut graph = flowchart::parse_checked(source).unwrap().graph;
         assign(&mut graph.nodes, &graph.order, &graph.edges);
         graph
             .nodes

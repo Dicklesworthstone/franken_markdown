@@ -4,6 +4,8 @@
 //! aliases retain source ownership; unsupported directives never disappear
 //! behind a partially rendered diagram.
 
+use super::diagnostic::Admission;
+use super::{DiagramError, DiagramErrorKind};
 use super::{FlowDirection, FlowEdge, FlowNode, NodeShape, SvgInt, SvgNum, escape_svg_text};
 use std::collections::BTreeMap;
 
@@ -66,7 +68,8 @@ struct Relationship {
     to_card: Cardinality,
 }
 
-struct Diagram {
+struct Diagram<'d> {
+    admission: &'d Admission,
     entities: BTreeMap<String, Entity>,
     order: Vec<String>,
     relationships: Vec<Relationship>,
@@ -75,11 +78,13 @@ struct Diagram {
     attributes: usize,
 }
 
-impl Diagram {
+impl Diagram<'_> {
     fn entity(&mut self, id: &str, alias: Option<String>) -> Option<()> {
         if !self.entities.contains_key(id) {
             if self.entities.len() >= MAX_ENTITIES {
-                return None;
+                return self
+                    .admission
+                    .limit("entity diagram exceeds the 256 entity limit");
             }
             self.order.push(id.to_owned());
             self.entities.insert(
@@ -107,22 +112,28 @@ pub(super) fn is_header(line: &str) -> bool {
     matches!(line.split_whitespace().next(), Some("erDiagram"))
 }
 
-fn parse(source: &str) -> Option<Diagram> {
-    if source.len() > MAX_SOURCE_BYTES
-        || source.chars().any(|ch| {
-            (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-                || matches!(ch, '\u{fffe}' | '\u{ffff}')
-        })
-    {
+fn parse<'d>(source: &str, admission: &'d Admission) -> Option<Diagram<'d>> {
+    if source.len() > MAX_SOURCE_BYTES {
+        return admission.limit("entity diagram exceeds the 64 KiB source limit");
+    }
+    if source.chars().any(|ch| {
+        (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            || matches!(ch, '\u{fffe}' | '\u{ffff}')
+    }) {
         return None;
     }
-    let mut cursor = Cursor { source, pos: 0 };
+    let mut cursor = Cursor {
+        source,
+        pos: 0,
+        admission,
+    };
     cursor.blank()?;
     if !cursor.keyword("erDiagram") {
         return None;
     }
     cursor.line_end()?;
     let mut diagram = Diagram {
+        admission,
         entities: BTreeMap::new(),
         order: Vec::new(),
         relationships: Vec::new(),
@@ -177,7 +188,10 @@ fn parse(source: &str) -> Option<Diagram> {
             continue;
         }
         // Aliases belong to declarations, not relationship endpoints.
-        if has_alias || diagram.relationships.len() >= MAX_RELATIONSHIPS {
+        if diagram.relationships.len() >= MAX_RELATIONSHIPS {
+            return admission.limit("entity diagram exceeds the 1024 relationship limit");
+        }
+        if has_alias {
             return None;
         }
         let from_card = cursor.cardinality(true)?;
@@ -221,16 +235,21 @@ fn parse(source: &str) -> Option<Diagram> {
     (!diagram.entities.is_empty()).then_some(diagram)
 }
 
-fn attributes(cursor: &mut Cursor<'_>, diagram: &mut Diagram, id: &str) -> Option<()> {
+fn attributes(cursor: &mut Cursor<'_, '_>, diagram: &mut Diagram<'_>, id: &str) -> Option<()> {
     loop {
         cursor.blank()?;
         if cursor.take("}") {
             return Some(());
         }
-        if diagram.attributes >= MAX_ATTRIBUTES
-            || diagram.entities.get(id)?.attributes.len() >= MAX_ENTITY_ATTRIBUTES
-        {
-            return None;
+        if diagram.attributes >= MAX_ATTRIBUTES {
+            return cursor
+                .admission
+                .limit("entity diagram exceeds the 2048 attribute limit");
+        }
+        if diagram.entities.get(id)?.attributes.len() >= MAX_ENTITY_ATTRIBUTES {
+            return cursor
+                .admission
+                .limit("entity exceeds the 128 attribute limit");
         }
         let kind = cursor.attribute_word(true)?;
         cursor.blank()?;
@@ -275,12 +294,13 @@ fn attributes(cursor: &mut Cursor<'_>, diagram: &mut Diagram, id: &str) -> Optio
     }
 }
 
-struct Cursor<'a> {
+struct Cursor<'a, 'd> {
     source: &'a str,
     pos: usize,
+    admission: &'d Admission,
 }
 
-impl Cursor<'_> {
+impl Cursor<'_, '_> {
     fn rest(&self) -> &str {
         &self.source[self.pos..]
     }
@@ -314,7 +334,9 @@ impl Cursor<'_> {
     fn comment(&mut self) -> Option<()> {
         if self.rest().starts_with("%%") {
             if self.rest()[2..].trim_start().starts_with('{') {
-                return None;
+                return self.admission.unsupported(
+                    "Mermaid configuration directives are outside the native entity profile",
+                );
             }
             self.pos += self.rest().find(['\r', '\n']).unwrap_or(self.rest().len());
         }
@@ -351,7 +373,12 @@ impl Cursor<'_> {
         }
         let end = self.rest().find('"')?;
         let value = self.rest().get(..end)?;
-        if value.len() > limit || value.contains(['\r', '\n']) {
+        if value.len() > limit {
+            return self
+                .admission
+                .limit("entity diagram text exceeds its byte limit");
+        }
+        if value.contains(['\r', '\n']) {
             return None;
         }
         let value = value.to_owned();
@@ -372,24 +399,32 @@ impl Cursor<'_> {
             self.pos += ch.len_utf8();
         }
         let value = &self.source[start..self.pos];
-        if value.is_empty()
-            || value.len() > limit
-            || (identity
-                && matches!(
-                    value,
-                    "erDiagram"
-                        | "direction"
-                        | "style"
-                        | "classDef"
-                        | "class"
-                        | "click"
-                        | "subgraph"
-                        | "end"
-                        | "accTitle"
-                        | "accDescr"
-                        | "title"
-                ))
+        if value.len() > limit {
+            return self
+                .admission
+                .limit("entity diagram name exceeds its byte limit");
+        }
+        if identity
+            && matches!(
+                value,
+                "erDiagram"
+                    | "direction"
+                    | "style"
+                    | "classDef"
+                    | "class"
+                    | "click"
+                    | "subgraph"
+                    | "end"
+                    | "accTitle"
+                    | "accDescr"
+                    | "title"
+            )
         {
+            return self
+                .admission
+                .unsupported("entity diagram directive is outside the native profile");
+        }
+        if value.is_empty() {
             return None;
         }
         Some(value.to_owned())
@@ -428,11 +463,15 @@ impl Cursor<'_> {
         } else {
             value.strip_prefix('*').unwrap_or(value)
         };
-        if value.len() > MAX_ID_BYTES
-            || stem
-                .chars()
-                .next()
-                .is_none_or(|ch| !(ch.is_alphabetic() || ch == '_'))
+        if value.len() > MAX_ID_BYTES {
+            return self
+                .admission
+                .limit("entity attribute exceeds the 128 byte limit");
+        }
+        if stem
+            .chars()
+            .next()
+            .is_none_or(|ch| !(ch.is_alphabetic() || ch == '_'))
             || !stem.chars().all(|ch| {
                 ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | ',' | '[' | ']' | '(' | ')')
             })
@@ -547,8 +586,21 @@ impl EntityBox {
     }
 }
 
-pub(super) fn render(source: &str) -> Option<String> {
-    let diagram = parse(source)?;
+pub(super) fn render_checked(source: &str) -> Result<String, DiagramError> {
+    let admission = Admission::default();
+    let diagram = admission.finish(
+        parse(source, &admission),
+        "malformed entity diagram syntax or entity reference",
+    )?;
+    draw(diagram).ok_or_else(|| {
+        DiagramError::new(
+            DiagramErrorKind::Geometry,
+            "entity diagram cannot be laid out within the bounded geometry profile",
+        )
+    })
+}
+
+fn draw(diagram: Diagram<'_>) -> Option<String> {
     let mut boxes = BTreeMap::new();
     let mut nodes = BTreeMap::new();
     for id in &diagram.order {

@@ -129,9 +129,12 @@ pub(crate) fn compile(source: &str, language: &str) -> Result<Scene, &'static st
     if source.len() > MAX_SOURCE_BYTES {
         return Err("diagram exceeds the 64 KiB source limit");
     }
-    let (svg, _) = crate::diagrams::figure_svg(source, language)
-        .ok_or("diagram syntax is outside the supported compiler profile")?;
-    scene_from_svg(&svg)
+    let diagram =
+        crate::diagrams::render_diagram_checked(source, language).map_err(|error| error.message)?;
+    if diagram.kind.is_none() {
+        return Err("ASCII artwork retains its fixed-width source panel");
+    }
+    scene_from_svg(&diagram.svg)
 }
 
 fn scene_from_svg(svg: &str) -> Result<Scene, &'static str> {

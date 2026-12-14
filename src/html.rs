@@ -972,6 +972,14 @@ impl<'a> RenderState<'a> {
     }
 }
 
+fn diagram_fallback_notice(error: crate::diagrams::DiagramError, out: &mut String) {
+    out.push_str("<p class=\"fmd-diagram-fallback\" data-fmd-diagram-error=\"");
+    out.push_str(error.code());
+    out.push_str("\">Diagram retained as source: ");
+    push_escaped_text(error.message, out);
+    out.push_str(".</p>\n");
+}
+
 fn render_blocks<'a, 'b>(
     blocks: &'b [Block],
     out: &mut String,
@@ -1096,21 +1104,24 @@ fn render_block<'a, 'b>(
         }
         Block::CodeBlock { lang, code } => {
             let l_str = lang.as_deref().unwrap_or("");
-            let svg = if !crate::diagrams::is_diagram_code(code, l_str) {
-                None
-            } else if state.retain_diagrams {
-                crate::diagrams::editable_figure(code, l_str).map(|(svg, alt)| {
-                    state.diagrams.capture(l_str, code, &svg, alt);
-                    svg
-                })
-            } else {
-                crate::diagrams::render_diagram_svg(code, l_str)
-            };
-            if let Some(svg) = svg {
-                out.push_str("<div class=\"fmd-diagram-wrapper\">\n");
-                out.push_str(&svg);
-                out.push_str("</div>\n");
-                return;
+            if crate::diagrams::is_diagram_code(code, l_str) {
+                match crate::diagrams::render_diagram_checked(code, l_str) {
+                    Ok(diagram) => {
+                        if state.retain_diagrams {
+                            state.diagrams.capture(
+                                l_str,
+                                code,
+                                &diagram.svg,
+                                diagram.alternative_text,
+                            );
+                        }
+                        out.push_str("<div class=\"fmd-diagram-wrapper\">\n");
+                        out.push_str(&diagram.svg);
+                        out.push_str("</div>\n");
+                        return;
+                    }
+                    Err(error) => diagram_fallback_notice(error, out),
+                }
             }
 
             out.push_str("<pre><code");

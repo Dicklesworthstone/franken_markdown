@@ -4,6 +4,7 @@
 //! bounded stroke geometry reach inline SVG styles, shared by HTML, PDF and
 //! Flow. Unknown properties or unresolved references retain the whole source.
 
+use super::diagnostic::Admission;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_CLASSES: usize = 64;
@@ -20,8 +21,11 @@ pub(super) struct Style {
 }
 
 impl Style {
-    pub(super) fn parse(source: &str) -> Option<Self> {
-        if source.len() > MAX_STYLE_BYTES || source.trim().is_empty() {
+    pub(super) fn parse(source: &str, admission: &Admission) -> Option<Self> {
+        if source.len() > MAX_STYLE_BYTES {
+            return admission.limit("flowchart style exceeds the 2048 byte limit");
+        }
+        if source.trim().is_empty() {
             return None;
         }
         // Mermaid escapes literal commas (notably dash arrays) with a
@@ -48,7 +52,10 @@ impl Style {
                 "color" => style.color = Some(color(value, false)?),
                 "stroke-width" => style.width = Some(length(value, 8.0)?.to_string()),
                 "stroke-dasharray" => style.dash = Some(dash(value)?),
-                _ => return None,
+                _ => {
+                    return admission
+                        .unsupported("flowchart style property is outside the native profile");
+                }
             }
         }
         Some(style)
@@ -207,16 +214,24 @@ pub(super) struct StyleSheet {
 }
 
 impl StyleSheet {
-    fn charge(&mut self, count: usize) -> Option<()> {
+    fn charge(&mut self, count: usize, admission: &Admission) -> Option<()> {
         self.assignments = self.assignments.checked_add(count)?;
-        (self.assignments <= MAX_ASSIGNMENTS).then_some(())
+        if self.assignments > MAX_ASSIGNMENTS {
+            return admission.limit("flowchart exceeds the 1024 style-assignment limit");
+        }
+        Some(())
     }
 
-    pub(super) fn define(&mut self, names: &[String], style: &Style) -> Option<()> {
-        self.charge(names.len())?;
+    pub(super) fn define(
+        &mut self,
+        names: &[String],
+        style: &Style,
+        admission: &Admission,
+    ) -> Option<()> {
+        self.charge(names.len(), admission)?;
         for name in names {
             if !self.definitions.contains_key(name) && self.definitions.len() == MAX_CLASSES {
-                return None;
+                return admission.limit("flowchart exceeds the 64 style-class limit");
             }
             self.definitions
                 .entry(name.clone())
@@ -226,8 +241,13 @@ impl StyleSheet {
         Some(())
     }
 
-    pub(super) fn assign(&mut self, targets: &[String], names: &[String]) -> Option<()> {
-        self.charge(targets.len().checked_mul(names.len())?)?;
+    pub(super) fn assign(
+        &mut self,
+        targets: &[String],
+        names: &[String],
+        admission: &Admission,
+    ) -> Option<()> {
+        self.charge(targets.len().checked_mul(names.len())?, admission)?;
         for target in targets {
             self.classes
                 .entry(target.clone())
@@ -237,8 +257,13 @@ impl StyleSheet {
         Some(())
     }
 
-    pub(super) fn direct(&mut self, targets: &[String], style: &Style) -> Option<()> {
-        self.charge(targets.len())?;
+    pub(super) fn direct(
+        &mut self,
+        targets: &[String],
+        style: &Style,
+        admission: &Admission,
+    ) -> Option<()> {
+        self.charge(targets.len(), admission)?;
         for target in targets {
             self.direct
                 .entry(target.clone())
@@ -251,6 +276,7 @@ impl StyleSheet {
     pub(super) fn resolve<'a>(
         &self,
         targets: impl Iterator<Item = &'a str>,
+        admission: &Admission,
     ) -> Option<BTreeMap<String, Style>> {
         if self.classes.is_empty()
             && self.direct.is_empty()
@@ -284,7 +310,9 @@ impl StyleSheet {
             // Refuse this combination rather than drawing different diagrams
             // in HTML and the native outputs.
             if !style.visible_shape() {
-                return None;
+                return admission.unsupported(
+                    "invisible flowchart shapes are outside the shared rendering profile",
+                );
             }
             resolved.insert(target.to_owned(), style);
         }

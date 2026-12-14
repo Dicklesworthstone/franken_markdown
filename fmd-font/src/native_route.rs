@@ -13,9 +13,7 @@
 //! - Headless contract builds and runs without AppKit/CoreText runtimes.
 
 use crate::shaping::Direction;
-use crate::text_run::{
-    FontId, FontOrigin, OwnedTextRun, RunGlyph, TextCluster, TextRunContext, byte_to_utf16,
-};
+use crate::text_run::{FontId, FontOrigin, OwnedTextRun, RunGlyph, TextCluster, TextRunContext};
 use std::fmt;
 use std::ops::Range;
 
@@ -124,7 +122,8 @@ pub struct PlatformShapedOutput {
     pub direction: Direction,
     /// Font size in points.
     pub font_size: f32,
-    /// Sequence of platform-positioned glyphs.
+    /// Complete non-overlapping clusters in logical order, or in visual
+    /// order for RTL. Glyphs within a cluster must be in painting order.
     pub glyphs: Vec<PlatformRunGlyph>,
     /// Fallback font faces utilized during shaping (empty if primary font sufficed).
     pub fallback_faces: Vec<FallbackFace>,
@@ -234,7 +233,7 @@ impl std::error::Error for NativeShapingError {}
 /// font identities per glyph and cluster, and establishes accurate hit-testing metrics.
 pub fn assemble_platform_run(
     primary_context: TextRunContext,
-    output: PlatformShapedOutput,
+    mut output: PlatformShapedOutput,
 ) -> Result<OwnedTextRun, NativeShapingError> {
     if output.logical_text.is_empty() {
         return Err(NativeShapingError::EmptyText);
@@ -243,6 +242,39 @@ pub fn assemble_platform_run(
     let text = &output.logical_text;
     let text_len = text.len();
     let is_rtl = output.direction == Direction::RightToLeft;
+    if !output.font_size.is_finite() || output.font_size <= 0.0 {
+        return Err(NativeShapingError::AdapterError(
+            "invalid platform font size".into(),
+        ));
+    }
+    // Some bridges enumerate source clusters and others return visual
+    // glyphs. Normalize once, preserving the order of marks within a cluster.
+    // Mirroring only cluster bounds leaves glyph ranges and pen order at odds.
+    if is_rtl
+        && output
+            .glyphs
+            .first()
+            .is_some_and(|g| g.cluster_byte_offset == 0)
+    {
+        for group in output.glyphs.chunk_by_mut(|a, b| {
+            a.cluster_byte_offset == b.cluster_byte_offset
+                && a.cluster_byte_len == b.cluster_byte_len
+        }) {
+            group.reverse();
+        }
+        output.glyphs.reverse();
+    }
+    let mut next_byte = if is_rtl { text_len } else { 0 };
+    let mut next_unit = if is_rtl {
+        text.encode_utf16().count()
+    } else {
+        0
+    };
+    let coverage_error = || {
+        NativeShapingError::AdapterError(
+            "platform clusters must partition the source in one direction".into(),
+        )
+    };
 
     let mut clusters: Vec<TextCluster> = Vec::new();
     let mut run_glyphs: Vec<RunGlyph> = Vec::with_capacity(output.glyphs.len());
@@ -271,6 +303,23 @@ pub fn assemble_platform_run(
         if !text.is_char_boundary(byte_end) {
             return Err(NativeShapingError::MidScalarBoundary { offset: byte_end });
         }
+        if byte_len == 0 || (if is_rtl { byte_end } else { byte_start }) != next_byte {
+            return Err(coverage_error());
+        }
+        // Account for each scalar once, even on long runs. Converting each
+        // cluster from the start of the string made assembly quadratic.
+        let units = text[byte_start..byte_end].encode_utf16().count();
+        let utf16_range = if is_rtl {
+            let end = next_unit;
+            next_unit -= units;
+            next_byte = byte_start;
+            next_unit..end
+        } else {
+            let start = next_unit;
+            next_unit += units;
+            next_byte = byte_end;
+            start..next_unit
+        };
 
         let cluster_start_glyph = run_glyphs.len();
         let cluster_x_start = cur_x;
@@ -281,6 +330,16 @@ pub fn assemble_platform_run(
             let g = &output.glyphs[i];
             if g.cluster_byte_offset != byte_start || g.cluster_byte_len != byte_len {
                 break;
+            }
+            if g.x_advance < 0.0
+                || !(cur_x + g.x_advance).is_finite()
+                || !(cur_x + g.x_offset).is_finite()
+                || !g.y_advance.is_finite()
+                || !g.y_offset.is_finite()
+            {
+                return Err(NativeShapingError::AdapterError(
+                    "invalid platform glyph geometry".into(),
+                ));
             }
 
             run_glyphs.push(RunGlyph {
@@ -299,19 +358,10 @@ pub fn assemble_platform_run(
 
         let cluster_x_end = cur_x;
 
-        let utf16_start = match byte_to_utf16(text, byte_start) {
-            Some(o) => o,
-            None => return Err(NativeShapingError::MidScalarBoundary { offset: byte_start }),
-        };
-        let utf16_end = match byte_to_utf16(text, byte_end) {
-            Some(o) => o,
-            None => return Err(NativeShapingError::MidScalarBoundary { offset: byte_end }),
-        };
-
         clusters.push(TextCluster {
             cluster_index: clusters.len(),
             byte_range: byte_start..byte_end,
-            utf16_range: utf16_start..utf16_end,
+            utf16_range,
             glyph_range: cluster_start_glyph..run_glyphs.len(),
             x_start: cluster_x_start,
             x_end: cluster_x_end,
@@ -319,15 +369,19 @@ pub fn assemble_platform_run(
         });
     }
 
+    if next_byte != if is_rtl { 0 } else { text_len } {
+        return Err(coverage_error());
+    }
     let total_advance = cur_x;
 
-    // Flip visual coordinate bounds if RTL
+    // Keep the inventory in logical order for binary-search caret queries.
     if is_rtl {
-        for cluster in &mut clusters {
-            let old_start = cluster.x_start;
-            let old_end = cluster.x_end;
-            cluster.x_start = (total_advance - old_end).max(0.0);
-            cluster.x_end = (total_advance - old_start).max(0.0);
+        clusters.reverse();
+        for (index, cluster) in clusters.iter_mut().enumerate() {
+            cluster.cluster_index = index;
+            for glyph in &mut run_glyphs[cluster.glyph_range.clone()] {
+                glyph.cluster_index = index;
+            }
         }
     }
 

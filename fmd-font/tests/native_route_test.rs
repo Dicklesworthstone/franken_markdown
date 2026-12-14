@@ -372,3 +372,69 @@ fn rtl_platform_route_layout_and_hit_testing() {
     let hit_left = run.hit_test(0.0);
     assert!(hit_left.caret.byte_offset <= text.len());
 }
+
+// Raw bridges may return RTL clusters in logical or visual order. Use
+// asymmetric widths and a mark so reversing glyphs or flipping advances a
+// second time cannot accidentally preserve the same positions.
+#[test]
+fn both_rtl_bridge_orders_produce_identical_visual_glyphs_and_logical_carets() {
+    let font = FontId::new(1);
+    let context = TextRunContext {
+        font_id: font,
+        font_size: 10.0,
+        script: *b"arab",
+        language: *b"dflt",
+        direction: Direction::RightToLeft,
+        font_origin: FontOrigin::BundledFace,
+    };
+    let glyph =
+        |glyph_id, cluster_byte_offset, cluster_byte_len, x_advance, x_offset| PlatformRunGlyph {
+            glyph_id,
+            font_id: font,
+            cluster_byte_offset,
+            cluster_byte_len,
+            x_advance,
+            x_offset,
+            y_advance: 0.0,
+            y_offset: 0.0,
+        };
+    let base = glyph(12, 0, 4, 6.0, 0.0);
+    let mark = glyph(21, 0, 4, 0.0, -2.0);
+    let middle = glyph(13, 4, 2, 4.0, 0.0);
+    let last = glyph(14, 6, 2, 5.0, 0.0);
+    let assemble = |glyphs| {
+        assemble_platform_run(
+            context.clone(),
+            PlatformShapedOutput {
+                logical_text: "بَبب".to_owned(),
+                direction: Direction::RightToLeft,
+                font_size: 10.0,
+                glyphs,
+                fallback_faces: Vec::new(),
+                route_kind: ShapingRouteKind::SystemPlatform,
+            },
+        )
+    };
+    let run = assemble(vec![base, mark, middle, last]).unwrap();
+    assert_eq!(run, assemble(vec![last, middle, base, mark]).unwrap());
+    assert_eq!(
+        run.glyphs
+            .iter()
+            .map(|g| (g.glyph_id, g.cluster_index))
+            .collect::<Vec<_>>(),
+        [(14, 2), (13, 1), (12, 0), (21, 0)]
+    );
+    assert_eq!(run.glyphs[3].x_offset, -2.0);
+    assert_eq!(run.clusters[0].glyph_range, 2..4);
+    assert_eq!(run.clusters[0].utf16_range, 0..2);
+    assert_eq!(run.clusters[0].x_start, 9.0);
+    for (x, byte, unit) in [(0.0, 8, 4), (5.0, 6, 3), (9.0, 4, 2), (15.0, 0, 0)] {
+        let caret = run.hit_test(x).caret;
+        assert_eq!((caret.byte_offset, caret.utf16_offset), (byte, unit));
+        assert_eq!(run.caret_at_byte(byte, caret.affinity), Some(caret));
+        assert_eq!(run.caret_at_utf16(unit, caret.affinity), Some(caret));
+    }
+    assert!(assemble(vec![last, base, mark]).is_err());
+    assert!(assemble(vec![base, middle, mark, last]).is_err());
+    assert!(assemble(vec![last, middle, base, glyph(21, 0, 4, f32::NAN, 0.0)]).is_err());
+}

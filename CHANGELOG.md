@@ -9,6 +9,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+A feature release (69 commits since 0.10.0) shipping `franken_markdown` 0.11.0
+(`fmd` CLI + Rust library), shared `--theme-color` palette overrides across all
+renderers, production Arabic/RTL bidirectional shaping and PDF/Flow layout,
+outline rasterization and CFF computation improvements, and typed diagram
+routing.
+
+### Added
+
+- **Shared `--theme-color` palette overrides (`6148c90e`, refs #32):** repeatable
+  `--theme-color [SCOPE:]TOKEN=#HEX` on `render`, `watch`, `batch`, and `book`
+  (plus `fmd.toml` `theme_colors` / `[theme.colors]` config support and library
+  `Theme::apply_color_overrides` / `Theme::with_color_overrides`). Supports all
+  19 palette tokens in `snake_case` or `kebab-case`, opaque `#RGB`/`#RRGGBB`
+  hex values, optional `light:`/`dark:`/`both:` scopes for `SystemAppearance::Auto`,
+  and unified convergence across HTML, PDF, EPUB, and SVG while keeping default
+  output bit-identical.
+- **Bidirectional and Arabic typography across `fmd-font`, PDF, and Flow (`e458a95b`, `e3fb1560`, `c60f64df`, `1c63f0b0`, `8b2e87cc`, `b4c3c409`, `a52ac6c8`, `0fe40e70`):**
+  bounded contextual and multiple glyph substitutions, production Arabic
+  ligatures/mark filtering/positioning, paragraph-resolved RTL and mixed-direction
+  PDF rendering, transactional bidirectional Flow layout, paired punctuation and
+  Arabic-Indic numeral resolution, and Canvas provider rendering of host-positioned
+  bidi runs.
+- **Font outline, rasterization, and math layout improvements (`58b03067`, `a1c92a2a`, `c7d6d607`, `93b296a8`, `b19a993b`, `5f8362f9`):**
+  bounded nonzero grayscale outline rasterization, clipped cell/page alpha buffer
+  painting, in-place Unicode format 12 cmap indexing, typed diagram routing with
+  explicit source fallback reasons, justified emergency shortfall calibration,
+  and math operator attachments.
+
 ## [0.10.0] - 2026-12-03
 
 A feature release (151 commits since 0.9.0) shipping `franken_markdown` 0.10.0

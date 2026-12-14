@@ -16,21 +16,21 @@ auditable core.**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dicklesworthstone/franken_markdown/main/install.sh | bash
-# or build the tagged source: cargo install --git https://github.com/Dicklesworthstone/franken_markdown --tag v0.10.0 franken_markdown
+# or build the tagged source: cargo install --git https://github.com/Dicklesworthstone/franken_markdown --tag v0.11.0 franken_markdown
 ```
 
 </div>
 
-> **Release channels** at the 0.10.0 release (2026-12-03):
+> **Release channels** at the 0.11.0 release (2026-12-14):
 >
 > | Channel | Surface | Version | Where to verify |
 > |---|---|---|---|
-> | **Source (this `main`)** | `franken_markdown` library + `fmd` CLI | **`0.10.0`** | `Cargo.toml` `version` field |
-> | **GitHub Release** | `fmd` CLI archives (5 platforms, `.sha256` sidecars) + browser/WASM tarball | **`v0.10.0`** (2026-12-03) | https://github.com/Dicklesworthstone/franken_markdown/releases/tag/v0.10.0 |
+> | **Source (this `main`)** | `franken_markdown` library + `fmd` CLI | **`0.11.0`** | `Cargo.toml` `version` field |
+> | **GitHub Release** | `fmd` CLI archives (5 platforms, `.sha256` sidecars) | **`v0.11.0`** (2026-12-14) | https://github.com/Dicklesworthstone/franken_markdown/releases/tag/v0.11.0 |
 > | **crates.io** | `franken_markdown` library (+ `fmd-font` 0.5.0, `fmd-math` 0.5.0) | **`0.10.0`** | https://crates.io/crates/franken_markdown |
 > | **Browser/WASM package** | `@franken-suite/franken-markdown` (qualified 0.10.0 tarball on GitHub Releases; npm pending token refresh from 0.5.0) | **`0.10.0`** (tarball) / **`0.5.0`** (npm) | https://github.com/Dicklesworthstone/franken_markdown/releases/tag/v0.10.0 |
 >
-> The latest tagged release is **v0.10.0**, available on GitHub Releases and crates.io. Core library, `fmd-font`, `fmd-math`, and default `fmd` CLI builds require Rust 1.88 or newer (optional `--features batch` requires Rust 1.95+); see CHANGELOG.md for what changed. The qualified `0.10.0` browser/WASM package tarball (`franken-suite-franken-markdown-0.10.0.tgz`) is attached to the v0.10.0 GitHub release. Build the in-tree source with `cargo install --path .` or `cargo build --release --bin fmd`. Changes on `main` require their own qualification; release artifacts do not prove the current checkout. See the [current assessment and remaining work](docs/planning/REALITY_CHECK_BRIDGE_PLAN.md).
+> The latest tagged release is **v0.11.0** on GitHub Releases (`0.10.0` on crates.io). Core library, `fmd-font`, `fmd-math`, and default `fmd` CLI builds require Rust 1.88 or newer (optional `--features batch` requires Rust 1.95+); see CHANGELOG.md for what changed. Build the in-tree source with `cargo install --path .` or `cargo build --release --bin fmd`. Changes on `main` require their own qualification; release artifacts do not prove the current checkout. See the [current assessment and remaining work](docs/planning/REALITY_CHECK_BRIDGE_PLAN.md).
 > The current renderer ships shared HTML/PDF syntax
 > highlighting including Mermaid/MMD source fences, measured PDF table
 > allocation, fitted ASCII diagrams, frankenmermaid-generated SVG diagrams drawn

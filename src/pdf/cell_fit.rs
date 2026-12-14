@@ -110,6 +110,7 @@ pub(super) fn wrap_token(
                 list_label: piece.list_label,
                 note_spans: piece.note_spans,
                 width,
+                positioned: None,
             }],
         });
         start = end;
@@ -243,6 +244,7 @@ fn split_row(
                 list_label: run.list_label,
                 note_spans: run.note_spans.slice(from, to),
                 width: width(text, size, run.slot, faces, widths),
+                positioned: None,
             });
         });
         let width = runs.iter().map(|run| run.width).sum();

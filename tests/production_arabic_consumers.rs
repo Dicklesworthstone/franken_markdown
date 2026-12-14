@@ -251,12 +251,17 @@ fn normalized(mut positions: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     positions
 }
 
-#[test]
-fn production_arabic_pdf_paints_independent_mark_positions_and_original_actual_text() {
+fn assert_pdf_consumer_geometry(table: bool) {
     for &(bytes, oracle) in FACES {
         for case in references(oracle) {
-            let options = pdf_options(bytes);
-            let pdf = render_pdf(case.source, &options).unwrap();
+            let mut options = pdf_options(bytes);
+            let source = if table {
+                options.table_font_size = Some(SIZE);
+                format!("| |\n|---|\n| {} |\n", case.source)
+            } else {
+                case.source.to_owned()
+            };
+            let pdf = render_pdf(&source, &options).unwrap();
             let streams = pdf_content::page_content_streams(&pdf);
             assert_eq!(streams.len(), 1);
             let stream = &streams[0];
@@ -301,11 +306,35 @@ fn production_arabic_pdf_paints_independent_mark_positions_and_original_actual_t
                 near(painted.0, expected.0, case.name);
                 near(painted.1, expected.1, case.name);
             }
-            let layer = verification_text_layer(&parse_markdown(case.source), &options).unwrap();
-            assert_eq!(layer.pages[0].runs[0].text, case.source);
-            assert!(layer.pages[0].runs[0].overshoot.is_none());
+            let layer = verification_text_layer(&parse_markdown(&source), &options).unwrap();
+            assert_eq!(
+                layer.pages[0]
+                    .runs
+                    .iter()
+                    .filter(|run| run.text == case.source)
+                    .count(),
+                1,
+                "{}",
+                case.name
+            );
+            assert!(
+                layer.pages[0]
+                    .runs
+                    .iter()
+                    .all(|run| run.overshoot.is_none())
+            );
         }
     }
+}
+
+#[test]
+fn production_arabic_pdf_paints_independent_mark_positions_and_original_actual_text() {
+    assert_pdf_consumer_geometry(false);
+}
+
+#[test]
+fn production_arabic_table_cells_paint_independent_glyph_positions_and_logical_text() {
+    assert_pdf_consumer_geometry(true);
 }
 
 #[test]

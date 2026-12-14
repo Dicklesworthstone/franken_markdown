@@ -295,11 +295,8 @@ fn unsupported_controls_missing_glyphs_and_cross_style_clusters_refuse_publicati
 }
 
 #[test]
-fn unadapted_tables_code_running_content_and_svg_fail_before_publication() {
-    let mut cases = vec![
-        ("| ab | fi |\n|---|---|\n| ب | ab |".to_owned(), options()),
-        ("```\nب\n```".to_owned(), options()),
-    ];
+fn unadapted_code_running_content_and_svg_fail_before_publication() {
+    let mut cases = vec![("```\nب\n```".to_owned(), options())];
     let mut running = options();
     running.running.header.left = Some("ب".into());
     cases.push(("ab".into(), running));

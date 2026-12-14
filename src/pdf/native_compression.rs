@@ -362,8 +362,8 @@ mod tests {
 
     #[test]
     fn pipeline_submission_after_abort_fails_without_advancing_sequence() {
-        let mut pool = Pipeline::spawn_with(1, 0, |task| thread::Builder::new().spawn(task))
-            .unwrap();
+        let mut pool =
+            Pipeline::spawn_with(1, 0, |task| thread::Builder::new().spawn(task)).unwrap();
         pool.queue.abort();
         let mut output = Vec::new();
         let error = pool.submit(0, "late page".into(), &mut output).unwrap_err();

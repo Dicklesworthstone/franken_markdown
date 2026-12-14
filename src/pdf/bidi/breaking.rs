@@ -49,7 +49,7 @@ fn build(
     paragraph: &BidiParagraph<'_>,
     width: f32,
     size: f32,
-    cx: &LayoutCx<'_>,
+    cx: ShapingCx<'_>,
     budget: &mut ShapeBudget,
 ) -> std::result::Result<Items, String> {
     let mut items = Items {
@@ -129,7 +129,10 @@ pub(super) fn layout(
         paragraph,
         width.to_points_f32(),
         size,
-        cx,
+        ShapingCx {
+            faces: cx.faces,
+            link_targets: &cx.links.targets,
+        },
         &mut budget,
     )?;
     cx.break_paragraph(&items.values, width, policy, size);
@@ -146,6 +149,147 @@ pub(super) fn layout(
             Some(first.start..last.end)
         })
         .collect();
+    let fitted = fit_ranges(
+        source,
+        paragraph,
+        ranges,
+        &items.boundaries,
+        left,
+        width.to_points_f32(),
+        size,
+        policy.justify,
+        paragraph.base_direction() == Direction::RightToLeft,
+        ShapingCx {
+            faces: cx.faces,
+            link_targets: &cx.links.targets,
+        },
+        &mut budget,
+    )?;
+    let mut lines: Vec<_> = fitted
+        .into_iter()
+        .map(|fitted| Line {
+            size,
+            gap_after: 0.0,
+            rule: false,
+            rule_x: 0.0,
+            quote_bars: Vec::new(),
+            bg: 0,
+            shade: false,
+            flow: FlowMark::default(),
+            list_path: Vec::new(),
+            table_cols: Vec::new(),
+            table_source_row: None,
+            table_footing: Vec::new(),
+            heading_source: None,
+            text_ink: (0.0, 0.0),
+            spacing: Default::default(),
+            grid: None,
+            hyphenated: false,
+            right_protrusion: 0.0,
+            segs: fitted
+                .segments
+                .into_iter()
+                .map(|(_, segment)| segment)
+                .collect(),
+            page_break_before: false,
+            image: None,
+        })
+        .collect();
+    if let Some(last) = lines.last_mut() {
+        last.gap_after = gap_after;
+    }
+    Ok(lines)
+}
+
+/// Final clusters retain logical source order and their independently resolved
+/// visual positions. Callers own physical paragraph/cell alignment.
+pub(super) struct FittedLine {
+    pub(super) segments: Vec<(usize, Seg)>,
+    pub(super) width: f32,
+}
+
+/// Keep the table's greedy packing policy, using the same word/cluster items
+/// as prose. The shared final fitting pass checks the actual contextual glyphs
+/// after every break, so neither Arabic joining nor a ligature/mark cluster is
+/// approximated by independently shaped source fragments.
+pub(super) fn cell_layout(
+    source: &Source,
+    paragraph: &BidiParagraph<'_>,
+    width: f32,
+    size: f32,
+    cx: ShapingCx<'_>,
+) -> std::result::Result<Vec<FittedLine>, String> {
+    if !width.is_finite() || width <= 0.0 {
+        return Err(failure("a table cell needs a finite positive measure"));
+    }
+    let mut budget = ShapeBudget::new();
+    let items = build(source, paragraph, width, size, cx, &mut budget)?;
+    let mut ranges = Vec::new();
+    let mut start = None;
+    let mut end = 0;
+    let mut advance = 0.0;
+    let mut pending = 0.0;
+    for (item, source) in items.values.iter().zip(&items.sources) {
+        match (item, source) {
+            (ParagraphItem::Box(item), Some(range)) => {
+                let next = item.width.to_points_f32();
+                if start.is_some()
+                    && advance + pending + next > width + VERIFY_OVERSHOOT_TOLERANCE_PT
+                {
+                    if let Some(start) = start.take() {
+                        ranges.push(start..end);
+                    }
+                    advance = 0.0;
+                    pending = 0.0;
+                }
+                start.get_or_insert(range.start);
+                end = range.end;
+                advance += pending + next;
+                pending = 0.0;
+            }
+            (ParagraphItem::Glue(glue), _) => pending += glue.width.to_points_f32(),
+            (ParagraphItem::Penalty(penalty), _) if penalty.penalty == FORCED_BREAK_PENALTY => {
+                if let Some(start) = start.take() {
+                    ranges.push(start..end);
+                }
+                advance = 0.0;
+                pending = 0.0;
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = start {
+        ranges.push(start..end);
+    }
+    fit_ranges(
+        source,
+        paragraph,
+        ranges,
+        &items.boundaries,
+        0.0,
+        width,
+        size,
+        false,
+        false,
+        cx,
+        &mut budget,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_ranges(
+    source: &Source,
+    paragraph: &BidiParagraph<'_>,
+    ranges: Vec<Range<usize>>,
+    boundaries: &BTreeSet<usize>,
+    left: f32,
+    width: f32,
+    size: f32,
+    justify: bool,
+    align_right: bool,
+    cx: ShapingCx<'_>,
+    budget: &mut ShapeBudget,
+) -> std::result::Result<Vec<FittedLine>, String> {
     let mut lines = Vec::new();
     let paragraph_end = source.text.trim_end_matches(' ').len();
     let mut source_cursor = 0;
@@ -166,13 +310,13 @@ pub(super) fn layout(
                 break;
             }
             let mut end = range.end;
-            let mut clusters = shape_line(source, paragraph, start..end, size, cx, &mut budget)?;
+            let mut clusters = shape_line(source, paragraph, start..end, size, cx, budget)?;
             loop {
                 let natural = clusters
                     .iter()
                     .map(|(_, segment)| segment.width)
                     .sum::<f32>();
-                if natural <= width.to_points_f32() + VERIFY_OVERSHOOT_TOLERANCE_PT {
+                if natural <= width + VERIFY_OVERSHOOT_TOLERANCE_PT {
                     break;
                 }
                 // Read advances in logical order to find a strictly smaller
@@ -188,11 +332,11 @@ pub(super) fn layout(
                         word_end = Some(*at);
                     }
                     advance += segment.width;
-                    if advance > width.to_points_f32() + VERIFY_OVERSHOOT_TOLERANCE_PT {
+                    if advance > width + VERIFY_OVERSHOOT_TOLERANCE_PT {
                         break;
                     }
                     let next = *at + segment.text.len();
-                    if next < end && items.boundaries.contains(&next) {
+                    if next < end && boundaries.contains(&next) {
                         candidate = Some(next);
                     }
                 }
@@ -205,7 +349,7 @@ pub(super) fn layout(
                 while source.text.as_bytes().get(end.saturating_sub(1)) == Some(&b' ') {
                     end -= 1;
                 }
-                clusters = shape_line(source, paragraph, start..end, size, cx, &mut budget)?;
+                clusters = shape_line(source, paragraph, start..end, size, cx, budget)?;
             }
             let natural = clusters
                 .iter()
@@ -215,12 +359,12 @@ pub(super) fn layout(
                 .iter()
                 .filter(|(_, segment)| segment.text == " ")
                 .count();
-            let extra = if policy.justify
+            let extra = if justify
                 && end != paragraph_end
                 && spaces > 0
                 && !source.hard_breaks.contains(&end)
             {
-                let gap = (width.to_points_f32() - natural) / spaces as f32;
+                let gap = (width - natural) / spaces as f32;
                 let smallest = clusters
                     .iter()
                     .filter(|(_, segment)| segment.text == " ")
@@ -236,8 +380,8 @@ pub(super) fn layout(
                 0.0
             };
             let occupied = natural + extra * spaces as f32;
-            let mut x = if paragraph.base_direction() == Direction::RightToLeft {
-                left + width.to_points_f32() - occupied
+            let mut x = if align_right {
+                left + width - occupied
             } else {
                 left
             };
@@ -249,28 +393,9 @@ pub(super) fn layout(
                 x += segment.width;
             }
             clusters.sort_by_key(|(at, _)| *at);
-            lines.push(Line {
-                size,
-                gap_after: 0.0,
-                rule: false,
-                rule_x: 0.0,
-                quote_bars: Vec::new(),
-                bg: 0,
-                shade: false,
-                flow: FlowMark::default(),
-                list_path: Vec::new(),
-                table_cols: Vec::new(),
-                table_source_row: None,
-                table_footing: Vec::new(),
-                heading_source: None,
-                text_ink: (0.0, 0.0),
-                spacing: Default::default(),
-                grid: None,
-                hyphenated: false,
-                right_protrusion: 0.0,
-                segs: clusters.into_iter().map(|(_, segment)| segment).collect(),
-                page_break_before: false,
-                image: None,
+            lines.push(FittedLine {
+                segments: clusters,
+                width: occupied,
             });
             start = end;
         }
@@ -279,9 +404,6 @@ pub(super) fn layout(
         return Err(failure(
             "line layout did not consume the complete logical paragraph",
         ));
-    }
-    if let Some(last) = lines.last_mut() {
-        last.gap_after = gap_after;
     }
     Ok(lines)
 }

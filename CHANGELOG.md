@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Bidirectional PDF table cells:** Arabic and mixed Latin/Arabic cells use the
+  existing strict paragraph shaper, retaining contextual glyphs and mark
+  positions through wrapping, subsetting and painting. Cell lines preserve
+  complete joining clusters, logical copy text, styles and links. Column order
+  and physical alignment stay as authored, and repeated headers retain their
+  shaped text. Hosts supply supported fonts through the existing font assets;
+  unsupported scripts, font mechanisms and inline objects remain explicit errors.
+
 ## [0.11.0] - 2026-12-14
 
 A feature release (69 commits since 0.10.0) shipping `franken_markdown` 0.11.0

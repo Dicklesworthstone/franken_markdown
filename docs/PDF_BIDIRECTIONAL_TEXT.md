@@ -1,7 +1,7 @@
-# Bidirectional prose in PDF
+# Bidirectional text in PDF
 
-The PDF renderer recognizes directional text in prose, headings, list items and
-blockquotes and uses the bounded Latin/basic Arabic paragraph profile from
+The PDF renderer recognizes directional text in prose, headings, list items,
+blockquotes and table cells and uses the bounded Latin/basic Arabic paragraph profile from
 `fmd-font`. It resolves the complete logical paragraph before line breaking,
 then shapes and visually reorders each final line. An authored hard break keeps
 the enclosing paragraph's direction and natural interword spacing.
@@ -59,6 +59,24 @@ extractors may apply their own directional processing to that reading text;
 the renderer does not promise byte-identical extraction from every viewer.
 Paragraph direction does not mirror page margins or list-marker placement.
 
+### Table cells
+
+Each directional table cell resolves its own complete paragraph before wrapping.
+Wrapped lines retain that cell's original base direction, contextual glyphs,
+joining clusters and mark positions. Final shaped widths are checked before row
+heights and page breaks are chosen. Marks and lam-alef clusters remain whole
+when narrow cells require emergency wrapping. The existing adaptive table
+policy chooses one font size for the table; wrapping does not shrink individual
+lines to fit.
+
+Markdown column alignment remains physical left, center or right, and columns
+stay in source order. Directional text changes the visual order inside its cell.
+Styled words and link annotations use their retained positions. Each directional
+cell line carries its own logical `/ActualText`, independently of neighboring
+cells. Repeated headers reuse the retained glyphs as pagination artifacts; the
+original header supplies the logical reading text once. Ordinary cells retain
+their existing layout and painting path.
+
 Failure returns no partially rendered PDF. The verification text-layer API
 uses the same admission and layout rules as publication.
 
@@ -72,11 +90,12 @@ shaping budgets remain errors.
 The paragraph limit is 65,536 scalars; each shaped word and physical line
 also obeys the narrower 4,096-scalar shaping limit.
 
-Directional table cells, fenced code, table-of-contents entries, running
+Directional fenced code, table-of-contents entries, running
 headers/footers and SVG text do not yet have paragraph-aware integration and
 are explicitly refused. Within directional prose, inline images, formulas,
 discretionary controls and generated superscript footnote citations remain
-outside the profile. An Arabic word must retain one font face, and a shaping
+outside the profile, including inside directional cells. An Arabic word must
+retain one font face, and a shaping
 cluster cannot cross a style or link boundary. Complete words may use different
 styles and links.
 
@@ -99,6 +118,11 @@ styled links, multiple pages, authored hard breaks,
 deterministic emit modes and matching render/verification refusals. Existing
 PDF composition and positioning regressions cover the unchanged ordinary
 text path. These are native checks, not generated WASM or browser qualification.
+
+`tests/pdf_bidi_tables.rs` applies independent glyph references to real table
+output and checks mixed cells, links, wrapping, repeated headers, logical text,
+emitter parity and strict shaping refusals. The production-font consumer suite
+also checks Noto Kufi and Naskh geometry inside table cells.
 
 `tests/production_arabic_consumers.rs` also renders nine independent HarfBuzz
 cases with each complete production Kufi and Naskh face. It checks actual PDF

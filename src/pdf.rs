@@ -18429,6 +18429,14 @@ struct CellRun {
     list_label: bool,
     note_spans: crate::pdf::note_tags::Spans,
     width: f32,
+    /// Directional cells retain each logical cluster's visual position and
+    /// exact contextual glyphs together. Ordinary cells keep the legacy path.
+    positioned: Option<CellPosition>,
+}
+
+struct CellPosition {
+    x: f32,
+    run: std::sync::Arc<text_positioning::Run>,
 }
 
 /// One wrapped visual line of a table cell: its styled runs and total width.
@@ -18707,6 +18715,7 @@ fn build_cell_line_owned(
                 list_label: t.list_label,
                 note_spans: t.note_spans,
                 width: 0.0,
+                positioned: None,
             });
         }
     }
@@ -19758,7 +19767,8 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                 let cw = cell_width(k);
                 let toks = cells.get(k).map(Vec::as_slice).unwrap_or(&[]);
                 let t_w = perf.then(std::time::Instant::now);
-                let wrapped_cell = wrap_cell_styled(toks, cw, size, faces, width_cache);
+                let wrapped_cell = bidi::layout_cell(toks, cw, size, faces)
+                    .unwrap_or_else(|| wrap_cell_styled(toks, cw, size, faces, width_cache));
                 if perf {
                     let ns = t_w.map_or(0, |t| {
                         u64::try_from(t.elapsed().as_nanos()).unwrap_or(u64::MAX)
@@ -19846,7 +19856,10 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                         Fill::Black
                     };
                     segs.push(Seg {
-                        x,
+                        x: run
+                            .positioned
+                            .as_ref()
+                            .map_or(x, |positioned| base + offset + positioned.x),
                         slot: run.slot,
                         text_hash: seg_text_hash(&run.text),
                         text: run.text.clone(),
@@ -19858,7 +19871,7 @@ fn layout_table_uncached(table: &Table, spec: TableLayoutSpec<'_>, out: &mut Vec
                         note_spans: run.note_spans.clone(),
                         width: run.width,
                         expansion_permille: 0,
-                        positioned: None,
+                        positioned: run.positioned.as_ref().map(|value| value.run.clone()),
                     });
                     cols.push(k as u32);
                     x += run.width;
@@ -25639,16 +25652,15 @@ fn generate_page_content(
                 stroke.x2,
             );
         }
-        let bidi_source = line
-            .segs
-            .iter()
-            .any(|segment| segment.positioned.is_some())
-            .then(|| {
-                line.segs
-                    .iter()
-                    .map(|segment| segment.text.as_str())
-                    .collect::<String>()
-            });
+        let is_table_line = line.table_source_row.is_some() || !line.table_cols.is_empty();
+        let bidi_source = (!is_table_line
+            && line.segs.iter().any(|segment| segment.positioned.is_some()))
+        .then(|| {
+            line.segs
+                .iter()
+                .map(|segment| segment.text.as_str())
+                .collect::<String>()
+        });
         if let Some(source) = &bidi_source {
             append_actual_text_start(&mut body, source);
         }
@@ -25672,7 +25684,7 @@ fn generate_page_content(
                 y + line.size * 0.5,
                 x2,
             );
-        } else if line.table_source_row.is_some() || !line.table_cols.is_empty() {
+        } else if is_table_line {
             match (line.table_source_row.as_ref(), tbl_group) {
                 (Some(source_row), _) => {
                     tbl_group = Some(line.flow.group);
@@ -25727,9 +25739,14 @@ fn generate_page_content(
                 )
             };
             let mut next_column = 0;
+            let mut actual_text_column = None;
             for (segment_index, (seg, &col)) in
                 line.segs.iter().zip(line.table_cols.iter()).enumerate()
             {
+                if actual_text_column.is_some_and(|open| open != col) {
+                    body.push_str("EMC\n");
+                    actual_text_column = None;
+                }
                 if seg.text.is_empty() {
                     continue;
                 }
@@ -25755,6 +25772,21 @@ fn generate_page_content(
                         );
                     }
                     next_column = col.saturating_add(1);
+                }
+                // Each cell resolves its own paragraph. Its retained runs
+                // remain in logical source order even when their painted x
+                // positions run backwards. Retain that source once around
+                // the cell's existing TH/TD/Link marks, never around the row
+                // or a repeated header artifact.
+                if !repeated_header && actual_text_column.is_none() && seg.positioned.is_some() {
+                    let source = line.segs[segment_index..]
+                        .iter()
+                        .zip(&line.table_cols[segment_index..])
+                        .take_while(|(_, column)| **column == col)
+                        .map(|(segment, _)| segment.text.as_str())
+                        .collect::<String>();
+                    append_actual_text_start(&mut body, &source);
+                    actual_text_column = Some(col);
                 }
                 let owner = cell_owner(col);
                 let header = table_rowspans::is_header(line, col);
@@ -25938,6 +25970,9 @@ fn generate_page_content(
                     bbox: None,
                 });
                 next_mcid += 1;
+            }
+            if actual_text_column.is_some() {
+                body.push_str("EMC\n");
             }
             if let Some(columns) = empty_columns {
                 for missing in next_column..columns {

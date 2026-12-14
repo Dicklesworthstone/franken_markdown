@@ -12,7 +12,19 @@ use std::ops::Range;
 use std::sync::Arc;
 
 mod breaking;
+mod cells;
 mod detection;
+
+pub(super) use cells::layout_cell;
+
+/// Paragraph resolution and shaping need only the actual faces and link
+/// identities. Keeping this separate lets measured cells reuse the same
+/// retained-glyph path without constructing a second document layout context.
+#[derive(Clone, Copy)]
+struct ShapingCx<'a> {
+    faces: &'a Faces,
+    link_targets: &'a [LinkTarget],
+}
 
 pub(super) fn needed(text: &str) -> bool {
     text.chars().any(|ch| {
@@ -361,7 +373,7 @@ fn shape_line(
     paragraph: &BidiParagraph<'_>,
     range: Range<usize>,
     size: f32,
-    cx: &LayoutCx<'_>,
+    cx: ShapingCx<'_>,
     budget: &mut ShapeBudget,
 ) -> std::result::Result<Vec<(usize, Seg)>, String> {
     let mut result = Vec::new();
@@ -437,7 +449,7 @@ fn shape_line(
                 let end = range.start + cluster.byte_range.end;
                 let mut segment = source.segment(start..end)?;
                 segment.link = resolve_seg_link(
-                    &cx.links.targets,
+                    cx.link_targets,
                     source.owner(start).and_then(|span| span.token.link),
                 );
                 let run = retained(face, &owned, cluster.glyph_range.clone(), &segment.text)?;

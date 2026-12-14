@@ -234,3 +234,51 @@ fn number(value: f32) -> String {
     }
     result
 }
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::default_css;
+    use franken_markdown::{SystemAppearance, Theme};
+
+    #[test]
+    fn epub_stylesheet_reflects_theme_color_overrides_across_scopes() {
+        let auto = Theme::default()
+            .with_color_overrides([
+                "accent=#7c3aed",
+                "code-bg=#eef2ff",
+                "dark:accent=#c084fc",
+                "dark:bg=#10141c",
+            ])
+            .unwrap();
+        let css = default_css(&auto);
+        let (base, dark_media) = css
+            .split_once("@media (prefers-color-scheme: dark)")
+            .expect("auto theme emits dark media query");
+        assert!(base.contains("a{color:#7c3aed;}"), "base css: {base}");
+        assert!(
+            base.contains("pre,code,kbd,samp{background-color:#eef2ff;}"),
+            "base css: {base}"
+        );
+        assert!(
+            dark_media.contains("a{color:#c084fc;}"),
+            "dark css: {dark_media}"
+        );
+        assert!(
+            dark_media.contains("background-color:#10141c;"),
+            "dark css: {dark_media}"
+        );
+
+        let dark = Theme::for_appearance(SystemAppearance::Dark)
+            .with_color_overrides(["accent=#ff55aa", "quote-bar=#00cc88"])
+            .unwrap();
+        let dark_css = default_css(&dark);
+        assert!(dark_css.contains("a{color:#ff55aa;}"), "{dark_css}");
+        assert!(
+            dark_css.contains("border-left-color:#00cc88;"),
+            "{dark_css}"
+        );
+        assert!(!dark_css.contains("@media (prefers-color-scheme: dark)"));
+    }
+}

@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use crate::caret::{CaretStyle, render_caret, span_of_line};
 use crate::file_write::{OutputFile, write_outputs_staged};
 use crate::span::DiagnosticSeverity;
-use crate::{DarkModePolicy, FontFamily, PageMargins, SystemAppearance, Theme};
+use crate::{
+    DarkModePolicy, FontFamily, PageMargins, SystemAppearance, Theme, ThemeColorScope, ThemeColors,
+};
 
 pub(crate) mod page;
 pub(crate) mod pdf_spacing;
@@ -19,6 +21,7 @@ pub const CONFIG_KEYS: &[&str] = &[
     "font",
     "appearance",
     "dark_mode",
+    "theme_colors",
     "custom_css",
     "page_size",
     "margin_top_pt",
@@ -371,6 +374,9 @@ pub struct FmdConfig {
     /// Shared publication palette. Omission retains automatic appearance.
     pub appearance: Option<SystemAppearance>,
     pub dark_mode: Option<DarkModePolicy>,
+    /// Shared `ThemeColors` token overrides in canonical `[scope:]token=#hex`
+    /// form. CLI `--theme-color` flags layer on top of these defaults.
+    pub theme_colors: Vec<String>,
     pub custom_css: Option<PathBuf>,
     /// Validated paper name or `WIDTHxHEIGHT` in points. Keep the dimensions
     /// for custom paper so saving another key cannot lose the selected size.
@@ -481,12 +487,31 @@ impl FmdConfig {
         Ok(path.to_path_buf())
     }
 
-    /// Parse `key=value` config text.
+    /// Parse `key=value` config text, plus optional `[theme.colors]` sections
+    /// (`[theme.colors]`, `[theme.colors.light]`, `[theme.colors.dark]`,
+    /// `[theme.colors.both]`).
     pub fn parse(src: &str) -> ConfigResult<Self> {
         let mut cfg = Self::default();
+        let mut color_section: Option<ThemeColorScope> = None;
         for (idx, raw) in src.lines().enumerate() {
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(section_name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                color_section = match section_name.trim().to_ascii_lowercase().as_str() {
+                    "theme" => None,
+                    "theme.colors" => Some(ThemeColorScope::Active),
+                    "theme.colors.light" => Some(ThemeColorScope::Light),
+                    "theme.colors.dark" => Some(ThemeColorScope::Dark),
+                    "theme.colors.both" => Some(ThemeColorScope::Both),
+                    other => {
+                        return Err(ConfigError::Parse(format!(
+                            "line {}: unknown config section [{other}]; supported sections: [theme], [theme.colors], [theme.colors.light], [theme.colors.dark], [theme.colors.both]",
+                            idx + 1
+                        )));
+                    }
+                };
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else {
@@ -495,8 +520,17 @@ impl FmdConfig {
                     idx + 1
                 )));
             };
-            cfg.set_key_value(key.trim(), unquote(value.trim()))
-                .map_err(|msg| ConfigError::Parse(format!("line {}: {msg}", idx + 1)))?;
+            let key = key.trim();
+            let value = unquote(value.trim());
+            if let Some(scope) = color_section {
+                let spec = scope.format_spec(key, value);
+                let (parsed_scope, token, hex) = Theme::parse_color_override(&spec)
+                    .map_err(|err| ConfigError::Parse(format!("line {}: {err}", idx + 1)))?;
+                cfg.upsert_theme_color(parsed_scope, token, hex);
+            } else {
+                cfg.set_key_value(key, value)
+                    .map_err(|msg| ConfigError::Parse(format!("line {}: {msg}", idx + 1)))?;
+            }
         }
         Ok(cfg)
     }
@@ -506,6 +540,23 @@ impl FmdConfig {
         let normalized = normalize_key(key);
         if let Some(result) = self.render.set(&normalized, value) {
             return result;
+        }
+        if let Some(rest) = normalized.strip_prefix("theme_color.") {
+            if contains_line_break(value) {
+                return Err(
+                    "theme_color value must be a single line; remove newline characters"
+                        .to_string(),
+                );
+            }
+            let (scope, token) = parse_theme_color_key(rest)?;
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+                self.remove_theme_color(scope, token);
+            } else {
+                let hex = ThemeColors::parse_hex_color(trimmed).map_err(|err| err.to_string())?;
+                self.upsert_theme_color(scope, token, hex);
+            }
+            return Ok(());
         }
         match normalized.as_str() {
             "font" => {
@@ -519,6 +570,35 @@ impl FmdConfig {
             }
             "dark_mode" => {
                 self.dark_mode = Some(parse_dark_mode(value)?);
+            }
+            "theme_colors" => {
+                if contains_line_break(value) {
+                    return Err(
+                        "theme_colors must be a single line; remove newline characters".to_string(),
+                    );
+                }
+                let trimmed = value.trim();
+                if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+                    self.theme_colors.clear();
+                } else {
+                    let mut parsed = Vec::new();
+                    for raw_entry in trimmed.split(',') {
+                        let entry = raw_entry.trim();
+                        if entry.is_empty() {
+                            return Err(
+                                "theme_colors contains an empty entry; use comma-separated [light:|dark:|both:]TOKEN=#HEX overrides"
+                                    .to_string(),
+                            );
+                        }
+                        parsed.push(
+                            Theme::parse_color_override(entry).map_err(|err| err.to_string())?,
+                        );
+                    }
+                    self.theme_colors.clear();
+                    for (scope, token, hex) in parsed {
+                        self.upsert_theme_color(scope, token, hex);
+                    }
+                }
             }
             "custom_css" => {
                 if contains_line_break(value) {
@@ -562,10 +642,23 @@ impl FmdConfig {
     #[must_use]
     pub fn get_resolved(&self, key: &str) -> Option<String> {
         let theme = self.to_theme();
-        match normalize_key(key).as_str() {
+        let normalized = normalize_key(key);
+        if let Some(rest) = normalized.strip_prefix("theme_color.") {
+            let (scope, token) = parse_theme_color_key(rest).ok()?;
+            let palette = match scope {
+                ThemeColorScope::Active | ThemeColorScope::Both => {
+                    theme.effective_colors(false, false)
+                }
+                ThemeColorScope::Light => &theme.colors,
+                ThemeColorScope::Dark => &theme.dark_colors,
+            };
+            return palette.get_token(token).map(str::to_string);
+        }
+        match normalized.as_str() {
             "font" => Some(theme.font.as_str().to_string()),
             "appearance" => Some(theme.appearance.as_str().to_string()),
             "dark_mode" => Some(theme.dark_mode.as_str().to_string()),
+            "theme_colors" => Some(self.theme_colors.join(",")),
             "custom_css" => Some(
                 self.custom_css
                     .as_ref()
@@ -607,6 +700,9 @@ impl FmdConfig {
         if let Some(margins) = self.margins {
             theme.page.margins = margins;
         }
+        if !self.theme_colors.is_empty() {
+            let _ = theme.apply_color_overrides(&self.theme_colors);
+        }
         theme
     }
 
@@ -619,13 +715,20 @@ impl FmdConfig {
             .as_ref()
             .map(|p| format!("\"{}\"", json_escape(&p.display().to_string())))
             .unwrap_or_else(|| "null".to_string());
+        let theme_colors = self
+            .theme_colors
+            .iter()
+            .map(|spec| format!("\"{}\"", json_escape(spec)))
+            .collect::<Vec<_>>()
+            .join(",");
         format!(
-            "{{\"font\":\"{}\",\"appearance\":\"{}\",\"dark_mode\":\"{}\",\"custom_css\":{},\"page_size\":\"{}\",\
+            "{{\"font\":\"{}\",\"appearance\":\"{}\",\"dark_mode\":\"{}\",\"theme_colors\":[{}],\"custom_css\":{},\"page_size\":\"{}\",\
              \"margins\":{{\"top_pt\":{},\"right_pt\":{},\"bottom_pt\":{},\"left_pt\":{}}},\
              \"emoji_strategy\":\"{}\",\"render\":{}}}",
             theme.font.as_str(),
             theme.appearance.as_str(),
             theme.dark_mode.as_str(),
+            theme_colors,
             custom_css,
             self.resolved_page_size(),
             json_num(theme.page.margins.top_pt),
@@ -665,6 +768,23 @@ impl FmdConfig {
             out.push_str("dark_mode=");
             out.push_str(dark_mode.as_str());
             out.push('\n');
+        }
+        if !self.theme_colors.is_empty() {
+            let mut normalized_entries = Vec::with_capacity(self.theme_colors.len());
+            for entry in &self.theme_colors {
+                match Theme::parse_color_override(entry) {
+                    Ok((scope, token, hex)) => {
+                        normalized_entries.push(scope.format_spec(token, &hex));
+                    }
+                    Err(err) if reject_invalid => return Err(ConfigError::Parse(err.to_string())),
+                    Err(_) => {}
+                }
+            }
+            if !normalized_entries.is_empty() {
+                out.push_str("theme_colors=");
+                out.push_str(&normalized_entries.join(","));
+                out.push('\n');
+            }
         }
         if let Some(path) = &self.custom_css {
             let path = path.display().to_string();
@@ -745,6 +865,46 @@ impl FmdConfig {
         self.margins = Some(margins);
         Ok(())
     }
+
+    fn upsert_theme_color(&mut self, scope: ThemeColorScope, token: &'static str, hex: String) {
+        self.remove_theme_color(scope, token);
+        self.theme_colors.push(scope.format_spec(token, &hex));
+    }
+
+    fn remove_theme_color(&mut self, scope: ThemeColorScope, token: &'static str) {
+        self.theme_colors.retain(|existing| {
+            Theme::parse_color_override(existing)
+                .map(|(s, t, _)| !(s == scope && t == token))
+                .unwrap_or(true)
+        });
+    }
+}
+
+fn parse_theme_color_key(
+    rest: &str,
+) -> std::result::Result<(ThemeColorScope, &'static str), String> {
+    let (scope, raw_token) = if let Some((prefix, token)) = rest.split_once('.') {
+        let scope = match prefix {
+            "light" => ThemeColorScope::Light,
+            "dark" => ThemeColorScope::Dark,
+            "both" => ThemeColorScope::Both,
+            other => {
+                return Err(format!(
+                    "unknown theme_color scope `{other}`; expected `theme_color.<token>`, `theme_color.light.<token>`, `theme_color.dark.<token>`, or `theme_color.both.<token>`"
+                ));
+            }
+        };
+        (scope, token)
+    } else {
+        (ThemeColorScope::Active, rest)
+    };
+    let canonical = ThemeColors::canonical_token_name(raw_token).ok_or_else(|| {
+        format!(
+            "unknown theme color token `{raw_token}`; valid tokens (snake_case or kebab-case): {}",
+            ThemeColors::TOKEN_NAMES.join(", ")
+        )
+    })?;
+    Ok((scope, canonical))
 }
 
 /// Default config path using explicit override, XDG, platform env, then HOME.
@@ -1094,5 +1254,65 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("must be `true` or `false`"));
         assert_eq!(config, previous);
+    }
+
+    #[test]
+    fn theme_colors_config_key_sections_and_layering_round_trip() {
+        assert!(CONFIG_KEYS.contains(&"theme_colors"));
+        let mut cfg = FmdConfig::default();
+        assert_eq!(cfg.get_resolved("theme_colors").as_deref(), Some(""));
+
+        cfg.set_key_value(
+            "theme_colors",
+            "accent=#7C3AED, code-bg=#EEF2FF, dark:bg=#10141C",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.get_resolved("theme_colors").as_deref(),
+            Some("accent=#7c3aed,code_bg=#eef2ff,dark:bg=#10141c")
+        );
+        assert_eq!(
+            cfg.get_resolved("theme_color.accent").as_deref(),
+            Some("#7c3aed")
+        );
+        assert_eq!(
+            cfg.get_resolved("theme_color.dark.bg").as_deref(),
+            Some("#10141c")
+        );
+
+        let serialized = cfg.try_to_file_string().unwrap();
+        assert!(
+            serialized.contains("theme_colors=accent=#7c3aed,code_bg=#eef2ff,dark:bg=#10141c\n")
+        );
+        let reparsed = FmdConfig::parse(&serialized).unwrap();
+        assert_eq!(reparsed, cfg);
+        assert!(cfg.to_json().contains(
+            "\"theme_colors\":[\"accent=#7c3aed\",\"code_bg=#eef2ff\",\"dark:bg=#10141c\"]"
+        ));
+
+        // `[theme.colors]` and scoped section syntax parse to the same model.
+        let sectioned = FmdConfig::parse(
+            "font=serif\n\
+             [theme.colors]\n\
+             accent = \"#7c3aed\"\n\
+             code-bg = #eef2ff\n\
+             [theme.colors.dark]\n\
+             bg = #10141c\n",
+        )
+        .unwrap();
+        assert_eq!(sectioned.theme_colors, cfg.theme_colors);
+        assert_eq!(sectioned.to_theme().colors.accent, "#7c3aed");
+        assert_eq!(sectioned.to_theme().colors.code_bg, "#eef2ff");
+        assert_eq!(sectioned.to_theme().dark_colors.bg, "#10141c");
+
+        // Clearing via `none` removes configured overrides.
+        cfg.set_key_value("theme_colors", "none").unwrap();
+        assert!(cfg.theme_colors.is_empty());
+
+        // Invalid override is rejected without mutating config.
+        let before = sectioned.clone();
+        let err = FmdConfig::parse("[theme.colors]\naccent = #12345678\n").unwrap_err();
+        assert!(err.to_string().contains("#RRGGBB"));
+        assert_eq!(sectioned, before);
     }
 }

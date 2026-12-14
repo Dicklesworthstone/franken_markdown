@@ -502,6 +502,7 @@ fn to_theme_overlays_font_dark_mode_and_margins() {
         font: Some(FontFamily::Serif),
         appearance: None,
         dark_mode: Some(DarkModePolicy::Disabled),
+        theme_colors: Vec::new(),
         custom_css: None,
         margins: Some(margins),
         emoji_strategy: None,
@@ -525,6 +526,7 @@ fn get_resolved_covers_every_key_and_unknown_returns_none() {
         font: Some(FontFamily::Serif),
         appearance: None,
         dark_mode: Some(DarkModePolicy::Disabled),
+        theme_colors: Vec::new(),
         custom_css: Some(PathBuf::from("/x/y.css")),
         margins: Some(PageMargins {
             top_pt: 10.0,
@@ -572,6 +574,7 @@ fn to_file_string_serializes_all_fields_and_round_trips() {
         font: Some(FontFamily::Serif),
         appearance: None,
         dark_mode: Some(DarkModePolicy::Disabled),
+        theme_colors: Vec::new(),
         custom_css: Some(PathBuf::from("/themes/custom.css")),
         margins: Some(PageMargins {
             top_pt: 54.5,

@@ -424,6 +424,12 @@ struct RenderStyleArgs {
     /// or high-contrast-dark. Overrides the configured appearance.
     #[arg(long, value_name = "APPEARANCE")]
     appearance: Option<SystemAppearance>,
+    /// Override a shared ThemeColors token across HTML, PDF, EPUB, and SVG as
+    /// `[light:|dark:|both:]TOKEN=#HEX` (repeatable; last wins). Supports
+    /// snake_case and kebab-case tokens and strict opaque `#RGB` or `#RRGGBB`
+    /// hex colors; layers over configured `theme_colors`.
+    #[arg(long = "theme-color", value_name = "[SCOPE:]TOKEN=#HEX")]
+    theme_colors: Vec<String>,
     /// Document title (defaults to the first heading).
     #[arg(long)]
     title: Option<String>,
@@ -1066,6 +1072,9 @@ fn run_watch(args: WatchArgs, global_json: bool, no_config: bool) -> ExitCode {
     }
     let profile = profile.or(config.render.profile);
     let mut page_theme = config.to_theme_with_appearance(args.style.appearance);
+    if let Err(err) = page_theme.apply_color_overrides(&args.style.theme_colors) {
+        return fail_json(64, "usage_error", &err.to_string(), json);
+    }
     if let Err(code) = apply_pdf_page_style(&args.style, args.to, &config, &mut page_theme, json) {
         return code;
     }
@@ -1876,6 +1885,9 @@ fn run_render_with_preview(
     let mut theme = config.to_theme_with_appearance(args.style.appearance);
     if let Some(font) = args.font {
         theme = theme.with_font(font.into());
+    }
+    if let Err(err) = theme.apply_color_overrides(&args.style.theme_colors) {
+        return fail_json(64, "usage_error", &err.to_string(), json);
     }
 
     let font_scale = match parse_font_scale_arg(&args.style, json) {
@@ -3014,6 +3026,9 @@ fn run_batch(mut args: BatchArgs, global_json: bool, no_config: bool) -> ExitCod
     let mut theme = config.to_theme_with_appearance(args.style.appearance);
     if let Some(font) = args.font {
         theme = theme.with_font(font.into());
+    }
+    if let Err(err) = theme.apply_color_overrides(&args.style.theme_colors) {
+        return fail_json(64, "usage_error", &err.to_string(), json);
     }
     let pdf_spacing = match apply_pdf_page_style(&args.style, args.to, &config, &mut theme, json) {
         Ok(enabled) => enabled,

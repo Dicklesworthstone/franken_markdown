@@ -416,6 +416,220 @@ impl ThemeColors {
             diagnostic_info: "#66b2ff".to_string(),
         }
     }
+
+    /// All supported `ThemeColors` token names in canonical `snake_case`.
+    ///
+    /// Both `snake_case` and `kebab-case` spellings (case-insensitive ASCII)
+    /// are accepted by [`Self::canonical_token_name`], [`Self::set_token`],
+    /// [`Self::get_token`], and [`Theme::apply_color_override`].
+    pub const TOKEN_NAMES: &'static [&'static str] = &[
+        "fg",
+        "fg_muted",
+        "bg",
+        "bg_subtle",
+        "border",
+        "border_muted",
+        "code_bg",
+        "stripe",
+        "quote_fg",
+        "quote_bar",
+        "accent",
+        "selection_bg",
+        "selection_fg",
+        "search_match_bg",
+        "search_match_fg",
+        "directory_border",
+        "diagnostic_error",
+        "diagnostic_warning",
+        "diagnostic_info",
+    ];
+
+    /// Resolve a `snake_case` or `kebab-case` token name (case-insensitive
+    /// ASCII) to its canonical `snake_case` name in [`Self::TOKEN_NAMES`].
+    #[must_use]
+    pub fn canonical_token_name(token: &str) -> Option<&'static str> {
+        let trimmed = token.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.is_empty() || bytes.len() > 32 {
+            return None;
+        }
+        let mut buf = [0u8; 32];
+        for (slot, &b) in buf.iter_mut().zip(bytes.iter()) {
+            *slot = match b {
+                b'-' => b'_',
+                b'A'..=b'Z' => b + 32,
+                b'a'..=b'z' | b'_' => b,
+                _ => return None,
+            };
+        }
+        let normalized = std::str::from_utf8(&buf[..bytes.len()]).ok()?;
+        match normalized {
+            "fg" => Some("fg"),
+            "fg_muted" => Some("fg_muted"),
+            "bg" => Some("bg"),
+            "bg_subtle" => Some("bg_subtle"),
+            "border" => Some("border"),
+            "border_muted" => Some("border_muted"),
+            "code_bg" => Some("code_bg"),
+            "stripe" => Some("stripe"),
+            "quote_fg" => Some("quote_fg"),
+            "quote_bar" => Some("quote_bar"),
+            "accent" => Some("accent"),
+            "selection_bg" => Some("selection_bg"),
+            "selection_fg" => Some("selection_fg"),
+            "search_match_bg" => Some("search_match_bg"),
+            "search_match_fg" => Some("search_match_fg"),
+            "directory_border" => Some("directory_border"),
+            "diagnostic_error" => Some("diagnostic_error"),
+            "diagnostic_warning" => Some("diagnostic_warning"),
+            "diagnostic_info" => Some("diagnostic_info"),
+            _ => None,
+        }
+    }
+
+    /// Validate and normalize an opaque ASCII hex color (`#RGB` or `#RRGGBB`).
+    ///
+    /// Alpha hex spellings (`#RGBA`, `#RRGGBBAA`), missing leading `#`, and
+    /// non-hex values are rejected so HTML, PDF, EPUB, and SVG share one
+    /// unambiguous RGB color contract.
+    ///
+    /// # Errors
+    /// Returns [`crate::RenderError::InvalidInput`] if `value` is not a valid
+    /// opaque 3-digit or 6-digit ASCII hex color with a leading `#`.
+    pub fn parse_hex_color(value: &str) -> crate::Result<String> {
+        let trimmed = value.trim();
+        let Some(hex) = trimmed.strip_prefix('#') else {
+            return Err(crate::RenderError::InvalidInput(format!(
+                "invalid theme color value {value:?}; expected opaque #RGB or #RRGGBB ASCII hex with a leading `#` (e.g. #7c3aed or #09f)"
+            )));
+        };
+        if !matches!(hex.len(), 3 | 6) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(crate::RenderError::InvalidInput(format!(
+                "invalid theme color value {value:?}; expected opaque #RGB or #RRGGBB ASCII hex (3 or 6 hex digits; alpha formats like #RGBA/#RRGGBBAA are not supported)"
+            )));
+        }
+        Ok(trimmed.to_ascii_lowercase())
+    }
+
+    /// Read a color token by `snake_case` or `kebab-case` name.
+    #[must_use]
+    pub fn get_token(&self, token: &str) -> Option<&str> {
+        let canonical = Self::canonical_token_name(token)?;
+        Some(match canonical {
+            "fg" => &self.fg,
+            "fg_muted" => &self.fg_muted,
+            "bg" => &self.bg,
+            "bg_subtle" => &self.bg_subtle,
+            "border" => &self.border,
+            "border_muted" => &self.border_muted,
+            "code_bg" => &self.code_bg,
+            "stripe" => &self.stripe,
+            "quote_fg" => &self.quote_fg,
+            "quote_bar" => &self.quote_bar,
+            "accent" => &self.accent,
+            "selection_bg" => &self.selection_bg,
+            "selection_fg" => &self.selection_fg,
+            "search_match_bg" => &self.search_match_bg,
+            "search_match_fg" => &self.search_match_fg,
+            "directory_border" => &self.directory_border,
+            "diagnostic_error" => &self.diagnostic_error,
+            "diagnostic_warning" => &self.diagnostic_warning,
+            "diagnostic_info" => &self.diagnostic_info,
+            _ => return None,
+        })
+    }
+
+    /// Set a single color token by `snake_case` or `kebab-case` name using a
+    /// validated opaque `#RGB` or `#RRGGBB` hex color.
+    ///
+    /// Both the token name and color value are validated before mutating
+    /// `self`.
+    ///
+    /// # Errors
+    /// Returns [`crate::RenderError::InvalidInput`] on an unknown token name
+    /// or malformed color string.
+    pub fn set_token(&mut self, token: &str, value: &str) -> crate::Result<()> {
+        let canonical = Self::canonical_token_name(token).ok_or_else(|| {
+            crate::RenderError::InvalidInput(format!(
+                "unknown theme color token {token:?}; valid tokens (snake_case or kebab-case): {}",
+                Self::TOKEN_NAMES.join(", ")
+            ))
+        })?;
+        let normalized = Self::parse_hex_color(value)?;
+        self.set_canonical_token(canonical, normalized);
+        Ok(())
+    }
+
+    fn set_canonical_token(&mut self, canonical: &'static str, value: String) {
+        match canonical {
+            "fg" => self.fg = value,
+            "fg_muted" => self.fg_muted = value,
+            "bg" => self.bg = value,
+            "bg_subtle" => self.bg_subtle = value,
+            "border" => self.border = value,
+            "border_muted" => self.border_muted = value,
+            "code_bg" => self.code_bg = value,
+            "stripe" => self.stripe = value,
+            "quote_fg" => self.quote_fg = value,
+            "quote_bar" => self.quote_bar = value,
+            "accent" => self.accent = value,
+            "selection_bg" => self.selection_bg = value,
+            "selection_fg" => self.selection_fg = value,
+            "search_match_bg" => self.search_match_bg = value,
+            "search_match_fg" => self.search_match_fg = value,
+            "directory_border" => self.directory_border = value,
+            "diagnostic_error" => self.diagnostic_error = value,
+            "diagnostic_warning" => self.diagnostic_warning = value,
+            "diagnostic_info" => self.diagnostic_info = value,
+            _ => {}
+        }
+    }
+}
+
+/// Target palette for a [`Theme`] color token override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum ThemeColorScope {
+    /// Target the theme's active static palette: `dark_colors` for
+    /// [`SystemAppearance::Dark`] and [`SystemAppearance::HighContrastDark`],
+    /// and `colors` for [`SystemAppearance::Auto`], [`SystemAppearance::Light`],
+    /// [`SystemAppearance::Charcoal`], and
+    /// [`SystemAppearance::HighContrastLight`].
+    ///
+    /// Under [`SystemAppearance::Auto`], targeting `colors` keeps HTML `:root`,
+    /// EPUB base CSS, PDF, and SVG aligned while leaving
+    /// `@media (prefers-color-scheme: dark)` (`dark_colors`) readable unless
+    /// overridden explicitly with [`Self::Dark`] (`dark:`) or [`Self::Both`]
+    /// (`both:`).
+    #[default]
+    Active,
+    /// Target the base/light palette (`Theme::colors`).
+    Light,
+    /// Target the dark palette (`Theme::dark_colors`).
+    Dark,
+    /// Target both `Theme::colors` and `Theme::dark_colors`.
+    Both,
+}
+
+impl ThemeColorScope {
+    /// Canonical prefix spelling for non-default scopes.
+    #[must_use]
+    pub const fn prefix(self) -> Option<&'static str> {
+        match self {
+            Self::Active => None,
+            Self::Light => Some("light"),
+            Self::Dark => Some("dark"),
+            Self::Both => Some("both"),
+        }
+    }
+
+    /// Format a validated override in canonical `[SCOPE:]TOKEN=#HEX` form.
+    #[must_use]
+    pub fn format_spec(self, token: &str, hex: &str) -> String {
+        match self.prefix() {
+            Some(prefix) => format!("{prefix}:{token}={hex}"),
+            None => format!("{token}={hex}"),
+        }
+    }
 }
 
 impl Default for ThemeColors {
@@ -753,6 +967,135 @@ impl Theme {
     #[must_use]
     pub fn with_larger_text(self) -> Self {
         self.with_font_scale(FontScale::Preset(TypeScalePreset::Large))
+    }
+
+    /// Parse one `[light:|dark:|both:]TOKEN=#HEX` color override specification.
+    ///
+    /// Accepts all [`ThemeColors::TOKEN_NAMES`] in `snake_case` or `kebab-case`
+    /// and strict opaque `#RGB` or `#RRGGBB` ASCII hex colors.
+    ///
+    /// # Errors
+    /// Returns [`crate::RenderError::InvalidInput`] with actionable guidance on
+    /// missing `=`, invalid scope prefix, unknown token name, or malformed hex.
+    pub fn parse_color_override(
+        spec: &str,
+    ) -> crate::Result<(ThemeColorScope, &'static str, String)> {
+        let Some((raw_lhs, raw_hex)) = spec.split_once('=') else {
+            return Err(crate::RenderError::InvalidInput(format!(
+                "invalid --theme-color override {spec:?}; expected [light:|dark:|both:]TOKEN=#HEX (e.g. accent=#7c3aed)"
+            )));
+        };
+        let lhs = raw_lhs.trim();
+        let (scope, raw_token) = if let Some((raw_scope, token_part)) = lhs.split_once(':') {
+            let scope = match raw_scope.trim().to_ascii_lowercase().as_str() {
+                "light" => ThemeColorScope::Light,
+                "dark" => ThemeColorScope::Dark,
+                "both" => ThemeColorScope::Both,
+                other => {
+                    return Err(crate::RenderError::InvalidInput(format!(
+                        "invalid theme color scope {other:?} in {spec:?}; expected `light:`, `dark:`, or `both:` (or omit prefix for the active palette)"
+                    )));
+                }
+            };
+            (scope, token_part)
+        } else {
+            (ThemeColorScope::Active, lhs)
+        };
+        let canonical = ThemeColors::canonical_token_name(raw_token).ok_or_else(|| {
+            crate::RenderError::InvalidInput(format!(
+                "unknown theme color token {:?} in {spec:?}; valid tokens (snake_case or kebab-case): {}",
+                raw_token.trim(),
+                ThemeColors::TOKEN_NAMES.join(", ")
+            ))
+        })?;
+        let hex = ThemeColors::parse_hex_color(raw_hex)?;
+        Ok((scope, canonical, hex))
+    }
+
+    /// Mutable handle to the palette returned by [`Self::effective_colors`] for
+    /// static outputs (`effective_colors(false, false)`).
+    fn active_colors_mut(&mut self) -> &mut ThemeColors {
+        match self.appearance {
+            SystemAppearance::Dark | SystemAppearance::HighContrastDark => &mut self.dark_colors,
+            SystemAppearance::Auto
+            | SystemAppearance::Light
+            | SystemAppearance::Charcoal
+            | SystemAppearance::HighContrastLight => &mut self.colors,
+        }
+    }
+
+    fn apply_parsed_color_override(
+        &mut self,
+        scope: ThemeColorScope,
+        token: &'static str,
+        hex: String,
+    ) {
+        match scope {
+            ThemeColorScope::Active => self.active_colors_mut().set_canonical_token(token, hex),
+            ThemeColorScope::Light => self.colors.set_canonical_token(token, hex),
+            ThemeColorScope::Dark => self.dark_colors.set_canonical_token(token, hex),
+            ThemeColorScope::Both => {
+                self.colors.set_canonical_token(token, hex.clone());
+                self.dark_colors.set_canonical_token(token, hex);
+            }
+        }
+    }
+
+    /// Apply a single `[light:|dark:|both:]TOKEN=#HEX` override in place.
+    ///
+    /// Unqualified overrides update the active static palette selected by
+    /// `self.appearance` (`dark_colors` for `Dark` and `HighContrastDark`, and
+    /// `colors` for `Auto`, `Light`, `Charcoal`, and `HighContrastLight`).
+    /// Under [`SystemAppearance::Auto`], unqualified overrides therefore move
+    /// HTML `:root`, EPUB base CSS, PDF, and SVG together without overwriting
+    /// `@media (prefers-color-scheme: dark)` (`dark_colors`); prefix with
+    /// `dark:` or `both:` to customize the automatic dark palette as well.
+    ///
+    /// # Errors
+    /// Returns [`crate::RenderError::InvalidInput`] without modifying `self` if
+    /// `spec` is invalid.
+    pub fn apply_color_override(&mut self, spec: &str) -> crate::Result<()> {
+        let (scope, token, hex) = Self::parse_color_override(spec)?;
+        self.apply_parsed_color_override(scope, token, hex);
+        Ok(())
+    }
+
+    /// Apply a sequence of `[light:|dark:|both:]TOKEN=#HEX` overrides in order.
+    ///
+    /// Repeated overrides for the same palette and token are deterministic
+    /// (last wins). All specifications are validated before mutating `self`, so
+    /// an invalid entry never leaves `self` partially updated.
+    ///
+    /// # Errors
+    /// Returns [`crate::RenderError::InvalidInput`] on the first invalid
+    /// override.
+    pub fn apply_color_overrides<I, S>(&mut self, specs: I) -> crate::Result<()>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut parsed = Vec::new();
+        for spec in specs {
+            parsed.push(Self::parse_color_override(spec.as_ref())?);
+        }
+        for (scope, token, hex) in parsed {
+            self.apply_parsed_color_override(scope, token, hex);
+        }
+        Ok(())
+    }
+
+    /// Return a copy with `[light:|dark:|both:]TOKEN=#HEX` overrides applied in
+    /// order (last wins).
+    ///
+    /// # Errors
+    /// Returns [`crate::RenderError::InvalidInput`] if any override is invalid.
+    pub fn with_color_overrides<I, S>(mut self, specs: I) -> crate::Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.apply_color_overrides(specs)?;
+        Ok(self)
     }
 
     /// Resolve the effective active colour palette based on appearance policy and host state.
@@ -1577,5 +1920,154 @@ mod type_scale_tests {
         );
         assert_eq!(FontScale::parse(""), None);
         assert_eq!(FontScale::parse("   "), None);
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod color_override_tests {
+    use super::*;
+
+    #[test]
+    fn set_token_supports_every_token_in_snake_and_kebab_case() {
+        let mut colors = ThemeColors::light();
+        for (index, &token) in ThemeColors::TOKEN_NAMES.iter().enumerate() {
+            let hex = format!("#{:02x}{:02x}{:02x}", index + 1, index + 20, index + 40);
+            colors.set_token(token, &hex).unwrap();
+            assert_eq!(colors.get_token(token), Some(hex.as_str()));
+
+            let kebab = token.replace('_', "-");
+            let upper_hex = format!("#{:02X}{:02X}{:02X}", index + 50, index + 60, index + 70);
+            colors.set_token(&kebab, &upper_hex).unwrap();
+            assert_eq!(
+                colors.get_token(&kebab),
+                Some(upper_hex.to_ascii_lowercase().as_str())
+            );
+            assert_eq!(
+                colors.get_token(token),
+                Some(upper_hex.to_ascii_lowercase().as_str())
+            );
+        }
+        // Short #RGB hex is accepted and canonicalized to lowercase.
+        colors.set_token("CODE-BG", "#AbC").unwrap();
+        assert_eq!(colors.code_bg, "#abc");
+    }
+
+    #[test]
+    fn set_token_and_override_reject_malformed_inputs_without_mutating() {
+        let original_colors = ThemeColors::light();
+        let mut colors = original_colors.clone();
+        for bad_hex in [
+            "",
+            "#",
+            "ff00aa",
+            "#12",
+            "#1234",
+            "#12345",
+            "#1234567",
+            "#12345678",
+            "#gggggg",
+            "#12 345",
+            "red",
+            "rgb(1,2,3)",
+            "#fff; color: red",
+        ] {
+            let err = colors.set_token("accent", bad_hex).unwrap_err();
+            assert!(
+                err.to_string().contains("#RGB") && err.to_string().contains("#RRGGBB"),
+                "expected clear hex guidance for {bad_hex:?}, got: {err}"
+            );
+            assert_eq!(colors, original_colors);
+        }
+
+        for bad_token in ["", "bogus", "code--bg", "fg_muted_", "accent "] {
+            if bad_token == "accent " {
+                // Trailing whitespace around a valid token trims cleanly.
+                continue;
+            }
+            let err = colors.set_token(bad_token, "#112233").unwrap_err();
+            assert!(
+                err.to_string().contains("valid tokens") && err.to_string().contains("code_bg"),
+                "expected valid token listing for {bad_token:?}, got: {err}"
+            );
+            assert_eq!(colors, original_colors);
+        }
+
+        // Transactional batch validation: second invalid entry leaves Theme untouched.
+        let original_theme = Theme::default();
+        let mut theme = original_theme.clone();
+        for bad_spec in [
+            "accent",
+            "= #112233",
+            "neon:accent=#112233",
+            "accent=#11223344",
+            "unknown=#112233",
+        ] {
+            let err = theme
+                .apply_color_overrides(["accent=#7c3aed", bad_spec])
+                .unwrap_err();
+            assert!(!err.to_string().is_empty());
+            assert_eq!(
+                theme, original_theme,
+                "failed spec {bad_spec:?} mutated theme"
+            );
+        }
+    }
+
+    #[test]
+    fn overrides_respect_appearance_and_explicit_scopes() {
+        // Auto: unqualified updates active static/light palette without breaking dark contrast.
+        let auto = Theme::default()
+            .with_color_overrides(["bg=#faf5eb", "accent=#7c3aed"])
+            .unwrap();
+        assert_eq!(auto.colors.bg, "#faf5eb");
+        assert_eq!(auto.colors.accent, "#7c3aed");
+        assert_eq!(auto.dark_colors, ThemeColors::dark());
+
+        // Auto with explicit dark: and both: scopes.
+        let auto_scoped = Theme::default()
+            .with_color_overrides([
+                "light:bg=#fffdf7",
+                "dark:bg=#111318",
+                "both:accent=#7c3aed",
+                "dark:accent=#c084fc",
+            ])
+            .unwrap();
+        assert_eq!(auto_scoped.colors.bg, "#fffdf7");
+        assert_eq!(auto_scoped.dark_colors.bg, "#111318");
+        assert_eq!(auto_scoped.colors.accent, "#7c3aed");
+        assert_eq!(auto_scoped.dark_colors.accent, "#c084fc");
+
+        // Dark and HighContrastDark: unqualified targets dark_colors (active static palette).
+        for appearance in [SystemAppearance::Dark, SystemAppearance::HighContrastDark] {
+            let theme = Theme::for_appearance(appearance)
+                .with_color_overrides(["accent=#ff55aa", "code-bg=#1b2028"])
+                .unwrap();
+            assert_eq!(theme.effective_colors(false, false).accent, "#ff55aa");
+            assert_eq!(theme.effective_colors(false, false).code_bg, "#1b2028");
+            assert_eq!(theme.dark_colors.accent, "#ff55aa");
+            assert_eq!(theme.dark_colors.code_bg, "#1b2028");
+        }
+
+        // Light, Charcoal, HighContrastLight: unqualified targets colors (active static palette).
+        for appearance in [
+            SystemAppearance::Light,
+            SystemAppearance::Charcoal,
+            SystemAppearance::HighContrastLight,
+        ] {
+            let theme = Theme::for_appearance(appearance)
+                .with_color_overrides(["accent=#008855", "quote-bar=#008855"])
+                .unwrap();
+            assert_eq!(theme.effective_colors(false, false).accent, "#008855");
+            assert_eq!(theme.effective_colors(false, false).quote_bar, "#008855");
+            assert_eq!(theme.colors.accent, "#008855");
+        }
+
+        // Repeated overrides are deterministic (last wins).
+        let repeated = Theme::default()
+            .with_color_overrides(["accent=#111111", "accent=#222222", "accent=#333333"])
+            .unwrap();
+        assert_eq!(repeated.colors.accent, "#333333");
     }
 }

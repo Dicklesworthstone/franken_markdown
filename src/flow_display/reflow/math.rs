@@ -7,13 +7,12 @@ use std::mem::size_of;
 
 use fmd_math::{Color, Engine, Layout, PathContour, PathSeg, Placed, Style};
 
-use super::{FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow};
+use super::{FlowLayoutError, FlowTextRole, Reflow};
 use crate::display::{
     AccessibleReadingRole, DisplayItem, DisplayPath, DisplayPathCommand, DisplayRect,
     MAX_DISPLAY_PATH_COMMANDS, MAX_DISPLAY_TOTAL_PATH_COMMANDS,
 };
 use crate::span::SourceSpan;
-use crate::text::OwnedTextRun;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_PRIMITIVES: usize = 4096;
@@ -405,7 +404,7 @@ pub(in crate::flow_display) fn fallback_explanation(reason: &str) -> String {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     pub(super) fn math_block(
         &mut self,

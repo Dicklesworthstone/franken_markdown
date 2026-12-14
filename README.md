@@ -179,6 +179,16 @@ original alt text, and hosts still authorize each resource explicitly. See
 [Flow inline images](docs/FLOW_INLINE_IMAGES.md). Browser consumers must rebuild
 the WASM package with its matching wrappers.
 
+### Bidirectional text in native Flow
+
+Caller-shaped Flow can resolve mixed Latin/basic Arabic paragraphs before
+wrapping, retaining number context, mirrored punctuation, styled links and
+original UTF-8/UTF-16 selection ranges. The opt-in directional callback receives
+the exact script and direction for each shaped fragment. Headings, lists, quotes
+and tables share the same bounded layout path. Applications supply their own
+qualified fonts; the bundled browser profile keeps its existing coverage. See
+[Flow bidirectional text](docs/FLOW_BIDIRECTIONAL_TEXT.md) for the API and limits.
+
 ### Portable Flow projects
 
 The browser workspace can save an editable `.fmdflow.bundle.json` project with

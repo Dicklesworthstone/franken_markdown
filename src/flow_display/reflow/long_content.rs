@@ -7,6 +7,7 @@
 use super::discretionary;
 use super::styled::{measurement_window_end, validate_ranges};
 use super::{FlowInlineRun, FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow};
+#[cfg(test)]
 use crate::text::OwnedTextRun;
 use std::ops::Range;
 
@@ -18,7 +19,7 @@ struct MetricCluster {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     /// Only a window's cluster metrics survive each shaping call. Every cell
     /// is still inspected, including late wide clusters and pending rows.

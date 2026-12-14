@@ -26,7 +26,7 @@ struct Fragment {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_text(
@@ -42,6 +42,10 @@ where
         color: &str,
         span: SourceSpan,
     ) -> Result<f32, FlowLayoutError> {
+        if self.shape.bidi_direction().is_some() && !runs.iter().any(|run| run.math.is_some()) {
+            return self
+                .bidirectional_text(text, runs, x, y, width, size, leading, role, color, span);
+        }
         if runs.iter().any(|run| run.math.is_some()) {
             return self
                 .inline_math_text(text, runs, x, y, width, size, leading, role, color, span);

@@ -11,7 +11,7 @@ use super::discretionary;
 use super::inline_images::ImageBox;
 use super::math::{COMMAND_BYTES, Formula, InlineMetrics, MathFailure};
 use super::styled::validate_ranges;
-use super::{Align, FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow};
+use super::{Align, FlowLayoutError, FlowTextRole, Reflow};
 use crate::display::{
     DisplayItem, DisplayRect, DisplayTextRun, MAX_DISPLAY_TOTAL_PATH_COMMANDS, VectorShapeType,
 };
@@ -178,7 +178,7 @@ fn fit_protected_images(fragments: &mut [Fragment], width: f32) -> Option<f32> {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_math_text(
@@ -224,6 +224,7 @@ where
         color: &str,
         span: SourceSpan,
     ) -> Result<f32, FlowLayoutError> {
+        self.admit_bidi_objects(text)?;
         validate_ranges(text, runs)?;
         let mut inventory = Inventory::from_images(images);
         let mut start = 0usize;
@@ -612,6 +613,7 @@ where
         role: FlowTextRole,
         available_width: f32,
     ) -> Result<(f64, f64), FlowLayoutError> {
+        self.admit_bidi_objects(text)?;
         validate_ranges(text, runs)?;
         let mut intrinsic = text
             .chars()

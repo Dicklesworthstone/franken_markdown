@@ -8,6 +8,9 @@
 
 use super::{BlockMeta, DisplayBlock, FlowDisplayError, FlowInlineStyle, ResumableFlowDisplay};
 
+mod bidi;
+pub use bidi::FlowShapingContext;
+use bidi::{BidiShaper, ShapeProvider};
 mod breaks;
 mod diagram;
 mod discretionary;
@@ -82,6 +85,10 @@ pub enum FlowLayoutError {
     InvalidOptions,
     Shaping(String),
     InvalidShapedRun,
+    /// Bounded paragraph bidi admission or a malformed physical-line range.
+    Bidirectional(crate::text::text_run::bidi::LineError),
+    /// An admitted directional text profile cannot represent this composition.
+    UnsupportedBidirectional(&'static str),
     BudgetExceeded(&'static str),
     ClusterTooWide {
         advance: f32,
@@ -105,6 +112,10 @@ impl fmt::Display for FlowLayoutError {
             Self::Shaping(message) => write!(f, "flow text shaping failed: {message}"),
             Self::InvalidShapedRun => {
                 write!(f, "shaper returned inconsistent text, clusters, or metrics")
+            }
+            Self::Bidirectional(error) => write!(f, "flow bidirectional text: {error}"),
+            Self::UnsupportedBidirectional(feature) => {
+                write!(f, "flow bidirectional profile does not support {feature}")
             }
             Self::BudgetExceeded(name) => write!(f, "flow layout budget exceeded: {name}"),
             Self::ClusterTooWide { advance, available } => {
@@ -206,6 +217,44 @@ impl ResumableFlowDisplay {
         F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
     {
         self.layout_with_styles(options, &mut shape, true)
+    }
+
+    /// Reflow Latin/basic Arabic prose with paragraph-level directional context.
+    ///
+    /// The explicit base direction applies to each physical source paragraph.
+    /// The callback receives the resolved direction and OpenType script for
+    /// every final fragment, including punctuation and numerals. Shape exactly
+    /// the supplied original text with that context; returned logical text and
+    /// UTF-8/UTF-16 clusters must retain the original, unmirrored source.
+    ///
+    /// Directional resolution precedes wrapping. A selected line retains the
+    /// paragraph's number and bracket decisions, resets trailing spaces, and
+    /// reorders whole shaped fragments. Reading text and emitted text-item order
+    /// remain logical; glyph positions, links and decorations follow visual order.
+    /// The existing shaping, line, item and byte budgets apply to all work.
+    ///
+    /// This opt-in profile supports ordinary text, inline styles/links, headings,
+    /// lists and tables. It has the same repertoire and limits as fmd-font's
+    /// `BidiParagraph`; explicit controls and other scripts are refused. Arabic
+    /// joining across an intra-word style boundary and bidirectional inline
+    /// images/formulas remain explicit errors. Existing shaping APIs are unchanged.
+    pub fn to_bidirectional_display_list<F>(
+        &self,
+        options: FlowLayoutOptions,
+        direction: Direction,
+        mut shape: F,
+    ) -> Result<DisplayList, FlowLayoutError>
+    where
+        F: FnMut(
+            &str,
+            f32,
+            FlowTextRole,
+            FlowInlineStyle,
+            FlowShapingContext,
+        ) -> Result<OwnedTextRun, String>,
+    {
+        let mut provider = BidiShaper::new(direction, &mut shape);
+        self.layout_with_styles(options, &mut provider, true)
     }
 
     /// One non-generic body for every caller: shaping goes through a trait
@@ -618,8 +667,7 @@ impl ResumableFlowDisplay {
 }
 
 /// The shaping callback every reflow pass calls through.
-type ShapeFn<'s> =
-    dyn FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String> + 's;
+type ShapeFn<'s> = dyn ShapeProvider + 's;
 
 struct Reflow<'a, F: ?Sized> {
     list: DisplayList,
@@ -654,7 +702,7 @@ pub(super) struct LinePlacement {
 
 impl<'a, F: ?Sized> Reflow<'a, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: ShapeProvider,
 {
     fn new(options: FlowLayoutOptions, shape: &'a mut F) -> Result<Self, FlowLayoutError> {
         if [
@@ -744,14 +792,19 @@ where
             .ok_or(FlowLayoutError::BudgetExceeded("total shaping bytes"))?;
         if discretionary::enabled(role, style) && text.chars().any(discretionary::is_hint) {
             let projection = discretionary::Projection::new(text, selected);
-            let run = (self.shape)(&projection.visible, size, role, style)
+            let run = self
+                .shape
+                .shape_run(&projection.visible, size, role, style, None)
                 .map_err(FlowLayoutError::Shaping)?;
             // External shapers retain the strict glyph/source contract. Only
             // this internal projection may add a source-only hidden cluster.
             validate_run(&run, &projection.visible, size)?;
             return projection.restore(text, run);
         }
-        let run = (self.shape)(text, size, role, style).map_err(FlowLayoutError::Shaping)?;
+        let run = self
+            .shape
+            .shape_run(text, size, role, style, None)
+            .map_err(FlowLayoutError::Shaping)?;
         validate_run(&run, text, size)?;
         Ok(run)
     }
@@ -820,7 +873,12 @@ where
                     .get(column)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                let (min, ideal) = if !images.is_empty() {
+                let (min, ideal) = if self.shape.bidi_direction().is_some()
+                    && images.is_empty()
+                    && !runs.iter().any(|run| run.math.is_some())
+                {
+                    self.bidirectional_measures(text, &runs, role)?
+                } else if !images.is_empty() {
                     self.inline_image_measures(text, &runs, images, image_sources, role, width)?
                 } else if runs.iter().any(|run| run.math.is_some()) {
                     self.inline_math_measures(text, &runs, role, width)?
@@ -905,6 +963,9 @@ where
         runs: &[FlowInlineRun],
         role: FlowTextRole,
     ) -> Result<(f64, f64), FlowLayoutError> {
+        if self.shape.bidi_direction().is_some() {
+            return self.bidirectional_measures(text, runs, role);
+        }
         // Match inline_text's unstyled fast path, including shaping across
         // adjacent default spans (otherwise ligature metrics could disagree).
         let rich = !runs.is_empty()
@@ -1164,6 +1225,20 @@ where
         color: &str,
         span: SourceSpan,
     ) -> Result<f32, FlowLayoutError> {
+        if self.shape.bidi_direction().is_some() {
+            return self.bidirectional_text(
+                text,
+                &[],
+                x,
+                y,
+                width,
+                size,
+                leading,
+                role,
+                color,
+                span,
+            );
+        }
         // Code reaches this method directly. Long lines and authored prose
         // opportunities share the continuation renderer. Its short plain path
         // returns here only when no hint needs interpretation, so there is no

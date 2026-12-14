@@ -27,6 +27,7 @@ pub struct BidiParagraph<'a> {
     text: &'a str,
     direction: Direction,
     logical: Vec<DirectionalSpan>,
+    scripts: Vec<(DirectionalSpan, [u8; 4])>,
     /// Scalar boundaries, including the end, as (UTF-8, UTF-16) offsets.
     boundaries: Vec<(usize, usize)>,
 }
@@ -34,6 +35,7 @@ pub struct BidiParagraph<'a> {
 impl<'a> BidiParagraph<'a> {
     pub fn new(text: &'a str, direction: Direction) -> Result<Self, LineError> {
         let logical = resolve_spans(text, direction, MAX_PARAGRAPH_SCALARS, MAX_PARAGRAPH_RUNS)?;
+        let scripts = super::itemize_spans(text, logical.clone(), MAX_PARAGRAPH_RUNS)?;
         let mut boundaries = Vec::new();
         let mut units = 0;
         for (byte, scalar) in text.char_indices() {
@@ -45,6 +47,7 @@ impl<'a> BidiParagraph<'a> {
             text,
             direction,
             logical,
+            scripts,
             boundaries,
         })
     }
@@ -167,7 +170,58 @@ impl<'a> BidiParagraph<'a> {
         &self,
         range: Range<usize>,
     ) -> Result<Vec<(DirectionalSpan, [u8; 4])>, LineError> {
-        super::shaping_spans(self.text, self.visual_spans(range)?)
+        let mut result: Vec<(DirectionalSpan, [u8; 4])> = Vec::new();
+        for visual in self.visual_spans(range)? {
+            let first = self
+                .scripts
+                .partition_point(|(span, _)| span.byte_range.end <= visual.byte_range.start);
+            for (logical, inherited) in &self.scripts[first..] {
+                if logical.byte_range.start >= visual.byte_range.end {
+                    break;
+                }
+                let start = logical.byte_range.start.max(visual.byte_range.start);
+                let end = logical.byte_range.end.min(visual.byte_range.end);
+                // Retain the paragraph's script assignment, including common
+                // digits/punctuation before its first definite script. Only L1
+                // whitespace whose level actually changed takes the new base
+                // direction's default script.
+                let script = if logical.level == visual.level {
+                    *inherited
+                } else if visual.direction() == Direction::RightToLeft {
+                    *b"arab"
+                } else {
+                    *b"latn"
+                };
+                let units = |byte| {
+                    self.boundaries
+                        .binary_search_by_key(&byte, |b| b.0)
+                        .map(|i| self.boundaries[i].1)
+                        .map_err(|_| LineError::InvalidRange)
+                };
+                let unit_end = units(end)?;
+                if let Some((last, _)) = result.last_mut().filter(|(last, previous)| {
+                    *previous == script
+                        && last.level == visual.level
+                        && last.byte_range.end == start
+                }) {
+                    last.byte_range.end = end;
+                    last.utf16_range.end = unit_end;
+                } else {
+                    if result.len() == MAX_LINE_RUNS {
+                        return Err(LineError::BudgetExceeded);
+                    }
+                    result.push((
+                        DirectionalSpan {
+                            byte_range: start..end,
+                            utf16_range: units(start)?..unit_end,
+                            level: visual.level,
+                        },
+                        script,
+                    ));
+                }
+            }
+        }
+        Ok(result)
     }
 
     /// Shape one physical line with a single face. The result's source spans,

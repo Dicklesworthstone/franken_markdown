@@ -232,3 +232,23 @@ fn paragraph_line_range_and_shared_work_limits_are_independent() {
         .is_ok()
     );
 }
+
+#[test]
+fn wrapping_preserves_paragraph_script_context_for_common_numerals() {
+    // Both lookbehind and leading lookahead must survive a physical wrap.
+    // Unicode level 2 alone cannot distinguish Latin from Arabic numerals.
+    for (text, range) in [("١2,34", 2..6), ("1١", 0..1), ("١2a34", 2..3)] {
+        let p = BidiParagraph::new(text, Rtl).unwrap();
+        let clipped = p.shaping_spans(range.clone()).unwrap();
+        assert_eq!(clipped.len(), 1);
+        assert_eq!(clipped[0].0.byte_range, range);
+        assert_eq!(clipped[0].1, *b"arab");
+    }
+    let p = BidiParagraph::new("١2 a34", Rtl).unwrap();
+    assert_eq!(p.shaping_spans(5..7).unwrap()[0].1, *b"latn");
+    // Resetting trailing whitespace still establishes the line's base level.
+    let p = BidiParagraph::new("a   b", Rtl).unwrap();
+    let spans = p.shaping_spans(0..4).unwrap();
+    assert_eq!((spans[0].0.level, spans[0].1), (1, *b"arab"));
+    assert_eq!((spans[1].0.level, spans[1].1), (2, *b"latn"));
+}

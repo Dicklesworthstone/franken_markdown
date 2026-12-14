@@ -36,7 +36,7 @@ pub use lists::FlowListItem;
 mod reflow;
 pub use limits::FlowDisplayLimits;
 use limits::Projection;
-pub use reflow::{FlowLayoutError, FlowLayoutOptions, FlowTextRole};
+pub use reflow::{FlowLayoutError, FlowLayoutOptions, FlowShapingContext, FlowTextRole};
 
 /// Strongly-typed identifier for an external asset request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

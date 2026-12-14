@@ -3,6 +3,7 @@
 
 use super::{Direction, FlowInlineRun, FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow};
 use crate::table_format::FootingRule;
+#[cfg(test)]
 use crate::text::OwnedTextRun;
 
 #[derive(Clone, Copy, Default)]
@@ -29,7 +30,7 @@ pub(super) fn footing_height(rules: &[FootingRule]) -> f32 {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     pub(super) fn decimal_measure(
         &mut self,
@@ -53,6 +54,9 @@ where
         // including those labels, while retaining the number's original anchor.
         if !text.is_char_boundary(anchor) {
             return Err(FlowLayoutError::InvalidShapedRun);
+        }
+        if self.shape.bidi_direction().is_some() {
+            return self.bidirectional_decimal_measure(text, runs, role, anchor);
         }
         let plain = runs.is_empty()
             || runs

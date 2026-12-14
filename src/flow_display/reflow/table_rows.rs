@@ -1,15 +1,13 @@
 //! Final-width height planning for vertical table owners.
 
 use super::{
-    BlockMeta, DisplayBlock, FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow, discretionary,
-    inline_images,
+    BlockMeta, DisplayBlock, FlowLayoutError, FlowTextRole, Reflow, discretionary, inline_images,
 };
 use crate::ast::Align;
-use crate::text::OwnedTextRun;
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     /// Use the same rich-cell layout as paint, with final column edges and
     /// authorized image dimensions. Scratch display items are released after

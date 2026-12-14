@@ -49,7 +49,7 @@ enum PreparedItem {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn diagram_block(

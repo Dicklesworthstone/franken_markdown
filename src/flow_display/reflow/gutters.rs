@@ -1,8 +1,7 @@
 //! Font-measured list marker gutters shared by every item of an admitted list.
 //! AST identities, not source spans or digit-count guesses, define ownership.
 
-use super::{BlockMeta, FlowInlineStyle, FlowLayoutError, FlowTextRole, Reflow};
-use crate::text::OwnedTextRun;
+use super::{BlockMeta, FlowLayoutError, FlowTextRole, Reflow};
 use std::collections::HashMap;
 
 const MIN_GUTTER: f32 = 20.0;
@@ -40,7 +39,7 @@ impl ListGutters {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     pub(super) fn measure_list_gutters<'b, I>(
         &mut self,

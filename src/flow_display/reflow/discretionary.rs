@@ -389,7 +389,7 @@ impl Intrinsic {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     /// Extra measured ink when a table's current atomic unit ends at SHY.
     /// An unused hint contributes no preferred width. Same-face prefixes are

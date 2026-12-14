@@ -14,7 +14,6 @@ use crate::flow_display::{
     AssetRequestId, AssetResult, FlowInlineRun, ResumableFlowDisplay, UnresolvedAsset,
 };
 use crate::span::SourceSpan;
-use crate::text::OwnedTextRun;
 
 /// All already-admitted occurrences, including pending table continuation rows.
 /// Lookup is by occurrence ID; equal destinations never share authorization.
@@ -336,7 +335,7 @@ impl Composition {
 
 impl<F: ?Sized> Reflow<'_, F>
 where
-    F: FnMut(&str, f32, FlowTextRole, FlowInlineStyle) -> Result<OwnedTextRun, String>,
+    F: super::ShapeProvider,
 {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_image_text(

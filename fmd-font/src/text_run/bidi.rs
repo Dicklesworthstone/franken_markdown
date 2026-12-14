@@ -330,9 +330,17 @@ fn shaping_spans(
     text: &str,
     spans: Vec<DirectionalSpan>,
 ) -> Result<Vec<(DirectionalSpan, [u8; 4])>, LineError> {
+    itemize_spans(text, spans, MAX_LINE_RUNS)
+}
+
+fn itemize_spans(
+    text: &str,
+    spans: Vec<DirectionalSpan>,
+    max_runs: usize,
+) -> Result<Vec<(DirectionalSpan, [u8; 4])>, LineError> {
     let mut result = Vec::with_capacity(spans.len());
     let mut push = |span, script| {
-        if result.len() == MAX_LINE_RUNS {
+        if result.len() == max_runs {
             return Err(LineError::BudgetExceeded);
         }
         result.push((span, script));

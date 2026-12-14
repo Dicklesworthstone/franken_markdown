@@ -15,6 +15,9 @@ use crate::Font;
 use crate::shaping::{ShapeBudget, ShapeError, ShapeOptions};
 use std::ops::Range;
 
+mod paragraph;
+pub use paragraph::{BidiParagraph, MAX_PARAGRAPH_RUNS, MAX_PARAGRAPH_SCALARS};
+
 /// The directional and OpenType budgets apply to the whole input line.
 pub const MAX_LINE_SCALARS: usize = 4096;
 pub const MAX_LINE_RUNS: usize = 256;
@@ -30,6 +33,8 @@ pub enum LineError {
     /// Shaping text offsets are relative to the whole logical line.
     Shape(ShapeError),
     InvalidGeometry,
+    /// A requested line lies outside its paragraph or splits a UTF-8 scalar.
+    InvalidRange,
 }
 
 impl std::fmt::Display for LineError {
@@ -45,6 +50,7 @@ impl std::fmt::Display for LineError {
             Self::BudgetExceeded => f.write_str("bidirectional line exceeds the layout budget"),
             Self::Shape(e) => e.fmt(f),
             Self::InvalidGeometry => f.write_str("invalid bidirectional line geometry"),
+            Self::InvalidRange => f.write_str("invalid bidirectional line source range"),
         }
     }
 }
@@ -243,6 +249,17 @@ pub fn directional_spans(
     text: &str,
     direction: Direction,
 ) -> Result<Vec<DirectionalSpan>, LineError> {
+    let mut spans = resolve_spans(text, direction, MAX_LINE_SCALARS, MAX_LINE_RUNS)?;
+    reorder_spans(&mut spans);
+    Ok(spans)
+}
+
+fn resolve_spans(
+    text: &str,
+    direction: Direction,
+    max_scalars: usize,
+    max_runs: usize,
+) -> Result<Vec<DirectionalSpan>, LineError> {
     use Class::*;
     let base = if direction == Direction::RightToLeft {
         R
@@ -251,7 +268,7 @@ pub fn directional_spans(
     };
     let mut classes = Vec::new();
     for (byte, scalar) in text.char_indices() {
-        if classes.len() == MAX_LINE_SCALARS {
+        if classes.len() == max_scalars {
             return Err(LineError::BudgetExceeded);
         }
         classes.push(classify(byte, scalar, classes.last().copied())?);
@@ -259,7 +276,8 @@ pub fn directional_spans(
     weak(&mut classes, base);
     brackets(text, &mut classes, base);
     // N1 and N2. Numbers act like R on either side of neutral sequences.
-    // The end-of-line sentinel also resets trailing spaces to the base (L1).
+    // Resolve the whole paragraph before wrapping. Its ending sentinel is
+    // the paragraph direction; physical lines apply L1 separately.
     let mut before = base;
     let mut start = 0;
     for i in 0..=classes.len() {
@@ -286,7 +304,7 @@ pub fn directional_spans(
             last.byte_range.end = end;
             last.utf16_range.end = units;
         } else {
-            if spans.len() == MAX_LINE_RUNS {
+            if spans.len() == max_runs {
                 return Err(LineError::BudgetExceeded);
             }
             spans.push(DirectionalSpan {
@@ -297,12 +315,15 @@ pub fn directional_spans(
         }
         utf16 = units;
     }
+    Ok(spans)
+}
+
+fn reorder_spans(spans: &mut [DirectionalSpan]) {
     // L2 at span granularity. Level-2 runs are already maximal, and the
     // shaper itself handles the visual glyph order within each span.
     for group in spans.split_mut(|s| s.level == 0) {
         group.reverse();
     }
-    Ok(spans)
 }
 
 fn shaping_spans(
@@ -398,6 +419,8 @@ pub struct BidiLine {
     visual: Vec<BidiRun>,
     logical: Vec<usize>,
     advance: f32,
+    bytes: Range<usize>,
+    utf16: Range<usize>,
 }
 
 impl BidiLine {
@@ -416,9 +439,33 @@ impl BidiLine {
             return Err(LineError::InvalidGeometry);
         }
         let spans = shaping_spans(text, directional_spans(text, direction)?)?;
+        Self::shape_spans(
+            font,
+            text,
+            0..text.len(),
+            0..text.encode_utf16().count(),
+            spans,
+            font_id,
+            font_origin,
+            font_size,
+            &mut ShapeBudget::new(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_spans(
+        font: &Font,
+        text: &str,
+        bytes: Range<usize>,
+        utf16: Range<usize>,
+        spans: Vec<(DirectionalSpan, [u8; 4])>,
+        font_id: FontId,
+        font_origin: FontOrigin,
+        font_size: f32,
+        budget: &mut ShapeBudget,
+    ) -> Result<Self, LineError> {
         let mut visual = Vec::with_capacity(spans.len());
         let mut pen = 0.0;
-        let mut budget = ShapeBudget::new();
         for (span, script) in spans {
             let direction = span.direction();
             let options = ShapeOptions {
@@ -427,7 +474,7 @@ impl BidiLine {
                 ..ShapeOptions::default()
             };
             let shaped = font
-                .shape_budgeted(&text[span.byte_range.clone()], &options, &mut budget)
+                .shape_budgeted(&text[span.byte_range.clone()], &options, budget)
                 .map_err(|mut e| {
                     if let Some(byte) = &mut e.text_offset {
                         *byte += span.byte_range.start;
@@ -468,7 +515,30 @@ impl BidiLine {
             visual,
             logical,
             advance: pen,
+            bytes,
+            utf16,
         })
+    }
+
+    /// Original source byte interval. Paragraph-shaped lines retain absolute
+    /// paragraph offsets; standalone `shape` starts at zero.
+    #[must_use]
+    pub fn byte_range(&self) -> Range<usize> {
+        self.bytes.clone()
+    }
+
+    /// Original source UTF-16 interval, with the same origin as `byte_range`.
+    #[must_use]
+    pub fn utf16_range(&self) -> Range<usize> {
+        self.utf16.clone()
+    }
+
+    fn empty_caret(&self, affinity: CaretAffinity) -> CaretPosition {
+        CaretPosition {
+            byte_offset: self.bytes.start,
+            utf16_offset: self.utf16.start,
+            ..super::interaction::empty_caret(affinity)
+        }
     }
 
     /// Paint order, from the left edge. Each run preserves its source span.
@@ -500,8 +570,8 @@ impl BidiLine {
     /// Leading chooses the following cluster, trailing the preceding one.
     #[must_use]
     pub fn caret_at_byte(&self, byte: usize, affinity: CaretAffinity) -> Option<CaretPosition> {
-        if self.visual.is_empty() && byte == 0 {
-            return Some(super::interaction::empty_caret(affinity));
+        if self.visual.is_empty() && byte == self.bytes.start {
+            return Some(self.empty_caret(affinity));
         }
         let part = self.find(byte, affinity, false)?;
         let caret = part
@@ -512,8 +582,8 @@ impl BidiLine {
 
     #[must_use]
     pub fn caret_at_utf16(&self, unit: usize, affinity: CaretAffinity) -> Option<CaretPosition> {
-        if self.visual.is_empty() && unit == 0 {
-            return Some(super::interaction::empty_caret(affinity));
+        if self.visual.is_empty() && unit == self.utf16.start {
+            return Some(self.empty_caret(affinity));
         }
         let part = self.find(unit, affinity, true)?;
         let caret = part
@@ -536,7 +606,7 @@ impl BidiLine {
         let Some(part) = self.visual.get(i).or_else(|| self.visual.last()) else {
             return HitTestResult {
                 cluster_index: 0,
-                caret: super::interaction::empty_caret(CaretAffinity::Leading),
+                caret: self.empty_caret(CaretAffinity::Leading),
                 is_exact: false,
             };
         };

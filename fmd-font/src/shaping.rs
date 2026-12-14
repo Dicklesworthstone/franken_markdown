@@ -710,19 +710,37 @@ fn position(
     }
     Ok(())
 }
-// Segmenting a mixed line must not restart expensive OpenType work limits
-// on every script transition.
-pub(crate) struct ShapeBudget {
+/// Shared allowance for OpenType layout work across script/style fragments,
+/// physical lines and speculative fits. Neither failed shaping nor a new font
+/// restores spent work. Per-run source and cluster limits apply separately.
+///
+/// Fields remain private so consumers can only use the default ceilings or
+/// tighten them. Allocate once for each bounded layout transaction.
+pub struct ShapeBudget {
     fuel: usize,
     reads: std::cell::Cell<usize>,
 }
 
 impl ShapeBudget {
-    pub(crate) fn new() -> Self {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_limits(1_000_000, 2_000_000)
+    }
+
+    /// Tighten the default one-million operation/two-million table-read
+    /// ceilings. Larger requests are capped; zero permits no corresponding work.
+    #[must_use]
+    pub fn with_limits(operations: usize, table_reads: usize) -> Self {
         Self {
-            fuel: 1_000_000,
-            reads: std::cell::Cell::new(2_000_000),
+            fuel: operations.min(1_000_000),
+            reads: std::cell::Cell::new(table_reads.min(2_000_000)),
         }
+    }
+}
+
+impl Default for ShapeBudget {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -732,7 +750,10 @@ impl Font {
         self.shape_budgeted(text, opts, &mut ShapeBudget::new())
     }
 
-    pub(crate) fn shape_budgeted(
+    /// Shape a segmented run while consuming a caller-owned shared work
+    /// allowance. Use this for styled/bidirectional paragraphs so splitting a
+    /// document cannot multiply the allowed OpenType work.
+    pub fn shape_budgeted(
         &self,
         text: &str,
         opts: &ShapeOptions<'_>,

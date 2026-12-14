@@ -198,6 +198,24 @@ comparison signs `<` and `>` mirror at odd levels but do not form bracket pairs.
 shaping can further split an even-level range between Latin and Arabic numbers.
 Logical UTF-8 and UTF-16 positions, caret affinity, visual movement and
 selection rectangles remain available across directional boundaries.
+
+For wrapping, resolve a `BidiParagraph` **before choosing line breaks**. Its
+`logical_spans` preserve whole-paragraph context; `visual_spans(range)` applies
+the trailing-space reset and reorders only the selected line.
+`shaping_spans(range)` also supplies each span's OpenType script to a host
+shaper. A fresh resolver on every wrapped substring would lose earlier Arabic
+context for European numbers and bracket pairs that cross line boundaries.
+`shape_line` supplies the single-face path, retaining paragraph-relative UTF-8
+and UTF-16 ranges in its runs and interaction queries. Glyph origins stay local
+to the physical line. The caller chooses breaks between shaping clusters.
+
+Paragraph admission permits 65,536 scalars and 4,096 directional runs; each
+selected line retains the existing 4,096-scalar/256-run ceilings. Separators,
+explicit controls and unsupported scripts are refused. `with_auto_direction`
+selects the first admitted strong character's direction, defaulting to LTR.
+Keep a caller-owned `shaping::ShapeBudget` across `shape_line_budgeted` or
+`Font::shape_budgeted` calls when composing styled lines or retrying fits. Its
+limits can be tightened, and neither failures nor new fragments replenish it.
 The profile rejects explicit bidi controls, non-ASCII brackets, unsupported
 scripts and oversized inputs. Marks still require a preceding supported letter.
 The caller still owns wrapping and font selection. The 63-entry bracket stack

@@ -24221,6 +24221,11 @@ fn serialize(
                 slot_texts[slot_idx].texts.push(text);
             }
         }
+        for (slot, text, run) in chrome.positioned_texts() {
+            if let Some(slot_idx) = pdf_font_slot_index(slot) {
+                slot_texts[slot_idx].positioned.push((text, run));
+            }
+        }
         for svg in chrome.images().filter_map(|image| image.vector.as_ref()) {
             collect_svg_font_slot_text_refs(svg, &mut slot_texts);
         }

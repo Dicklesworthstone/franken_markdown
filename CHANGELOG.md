@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Bidirectional PDF running headers and footers:** expanded titles, chapter
+  and section names, and page templates retain contextual Arabic glyphs and
+  logical text inside pagination artifacts. Physical slot alignment uses shaped
+  widths; truncation preserves joining clusters and the original base direction,
+  reshapes the retained prefix and places the ellipsis at its visual end. The
+  complete source is validated before truncation, including hidden suffixes.
 - **Bidirectional PDF table cells:** Arabic and mixed Latin/Arabic cells use the
   existing strict paragraph shaper, retaining contextual glyphs and mark
   positions through wrapping, subsetting and painting. Cell lines preserve

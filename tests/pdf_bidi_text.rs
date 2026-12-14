@@ -295,11 +295,8 @@ fn unsupported_controls_missing_glyphs_and_cross_style_clusters_refuse_publicati
 }
 
 #[test]
-fn unadapted_code_running_content_and_svg_fail_before_publication() {
+fn unadapted_code_and_svg_fail_before_publication() {
     let mut cases = vec![("```\nب\n```".to_owned(), options())];
-    let mut running = options();
-    running.running.header.left = Some("ب".into());
-    cases.push(("ab".into(), running));
     let mut svg = options();
     svg.image_assets.push(franken_markdown::PdfImageAsset {
         destination: "bidi.svg".into(),

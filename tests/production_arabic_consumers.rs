@@ -251,15 +251,35 @@ fn normalized(mut positions: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     positions
 }
 
-fn assert_pdf_consumer_geometry(table: bool) {
+#[derive(Clone, Copy)]
+enum PdfConsumer {
+    Prose,
+    Table,
+    Header,
+    Footer,
+}
+
+fn assert_pdf_consumer_geometry(consumer: PdfConsumer) {
     for &(bytes, oracle) in FACES {
         for case in references(oracle) {
             let mut options = pdf_options(bytes);
-            let source = if table {
-                options.table_font_size = Some(SIZE);
-                format!("| |\n|---|\n| {} |\n", case.source)
-            } else {
-                case.source.to_owned()
+            let (source, size) = match consumer {
+                PdfConsumer::Prose => (case.source.to_owned(), SIZE),
+                PdfConsumer::Table => {
+                    options.table_font_size = Some(SIZE);
+                    (format!("| |\n|---|\n| {} |\n", case.source), SIZE)
+                }
+                PdfConsumer::Header | PdfConsumer::Footer => {
+                    // Running text has the documented 9 pt size at the 11 pt
+                    // body default. An empty body isolates its painted glyphs.
+                    options.base_font_size = Some(11.0);
+                    let band = match consumer {
+                        PdfConsumer::Header => &mut options.running.header,
+                        _ => &mut options.running.footer,
+                    };
+                    band.left = Some(case.source.to_owned());
+                    (String::new(), 9.0)
+                }
             };
             let pdf = render_pdf(&source, &options).unwrap();
             let streams = pdf_content::page_content_streams(&pdf);
@@ -294,8 +314,8 @@ fn assert_pdf_consumer_geometry(table: bool) {
                 .iter()
                 .map(|glyph| {
                     let position = (
-                        (pen + glyph[5] as f32) * SIZE / 1000.0,
-                        glyph[6] as f32 * SIZE / 1000.0,
+                        (pen + glyph[5] as f32) * size / 1000.0,
+                        glyph[6] as f32 * size / 1000.0,
                     );
                     pen += glyph[3] as f32;
                     position
@@ -307,16 +327,30 @@ fn assert_pdf_consumer_geometry(table: bool) {
                 near(painted.1, expected.1, case.name);
             }
             let layer = verification_text_layer(&parse_markdown(&source), &options).unwrap();
+            let running = matches!(consumer, PdfConsumer::Header | PdfConsumer::Footer);
+            // Running slots are pagination artifacts. Their logical source
+            // lives in the PDF ActualText checked above, and must not leak
+            // into the verification API's body reading text.
             assert_eq!(
                 layer.pages[0]
                     .runs
                     .iter()
                     .filter(|run| run.text == case.source)
                     .count(),
-                1,
+                usize::from(!running),
                 "{}",
                 case.name
             );
+            if running {
+                assert!(layer.pages[0].runs.iter().all(|run| run.text.is_empty()));
+                let kind = match consumer {
+                    PdfConsumer::Header => "Header",
+                    _ => "Footer",
+                };
+                assert!(stream.contains(&format!(
+                    "/Artifact <</Type /Pagination /Subtype /{kind}>> BDC"
+                )));
+            }
             assert!(
                 layer.pages[0]
                     .runs
@@ -329,12 +363,22 @@ fn assert_pdf_consumer_geometry(table: bool) {
 
 #[test]
 fn production_arabic_pdf_paints_independent_mark_positions_and_original_actual_text() {
-    assert_pdf_consumer_geometry(false);
+    assert_pdf_consumer_geometry(PdfConsumer::Prose);
 }
 
 #[test]
 fn production_arabic_table_cells_paint_independent_glyph_positions_and_logical_text() {
-    assert_pdf_consumer_geometry(true);
+    assert_pdf_consumer_geometry(PdfConsumer::Table);
+}
+
+#[test]
+fn production_arabic_running_headers_paint_independent_glyph_positions_and_logical_text() {
+    assert_pdf_consumer_geometry(PdfConsumer::Header);
+}
+
+#[test]
+fn production_arabic_running_footers_paint_independent_glyph_positions_and_logical_text() {
+    assert_pdf_consumer_geometry(PdfConsumer::Footer);
 }
 
 #[test]

@@ -12,13 +12,17 @@
 use super::{
     EmbeddedFace, EmbeddedFaceLookup, F_BODY, Faces, Fill, HeadingSource, ImageLine, Line,
     LinkAnnotation, PageBreakPlan, PageGeom, PageNotes, Palette, PdfImageData, Seg, ShapedRunCache,
-    SvgPageResources, append_oriented_image_xobject_do, append_rgb_stroke_line_operator,
-    append_svg_text_viewport_clip, draw_seg, draw_svg_image, fallback_slot_runs, font_size_of,
-    next_placed_page, parse_pdf_image_asset, seg_text_hash, text_composition, text_positioning,
+    SvgPageResources, append_actual_text_start, append_oriented_image_xobject_do,
+    append_rgb_stroke_line_operator, append_svg_text_viewport_clip, draw_seg, draw_svg_image,
+    fallback_slot_runs, font_size_of, next_placed_page, parse_pdf_image_asset, seg_text_hash,
+    text_composition, text_positioning,
 };
 use crate::ast::{Block, Document};
+use crate::text::Direction;
+use crate::text::shaping::ShapeBudget;
+use crate::text::text_run::bidi::BidiParagraph;
 use crate::{PdfOptions, PdfRunningBand, PdfRunningImage, PdfRunningImagePosition, RenderError};
-use std::{collections::BTreeMap, fmt, rc::Rc};
+use std::{collections::BTreeMap, fmt, rc::Rc, sync::Arc};
 
 /// Minimum horizontal clearance between neighbouring slots.
 const SLOT_GAP_PT: f32 = 12.0;
@@ -234,6 +238,30 @@ pub(super) struct ChromeRun {
     text: String,
     /// `(slot, text, width)` in drawing order; concatenated texts == `text`.
     pieces: Vec<(u8, String, f32)>,
+    /// Directional source clusters stay in logical order, with independently
+    /// retained visual positions. An appended ellipsis is a generated piece.
+    shaped: Vec<ChromePiece>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct ChromePiece {
+    x: f32,
+    slot: u8,
+    text: String,
+    width: f32,
+    positioned: Option<Arc<text_positioning::Run>>,
+}
+
+impl From<Seg> for ChromePiece {
+    fn from(seg: Seg) -> Self {
+        Self {
+            x: seg.x,
+            slot: seg.slot,
+            text: seg.text,
+            width: seg.width,
+            positioned: seg.positioned,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -253,6 +281,9 @@ pub(super) struct ChromePages {
     size: f32,
     left: f32,
     content_w: f32,
+    /// Layout is collected before the writer's fallible pre-subset admission.
+    /// A failed slot must never become an unshaped or silently omitted title.
+    failure: Option<String>,
 }
 
 /// Borrowed text and geometry from a final, page-expanded running band.
@@ -299,6 +330,9 @@ impl ChromePages {
         faces: &Faces,
         page: PageGeom,
     ) -> crate::Result<()> {
+        if let Some(reason) = &self.failure {
+            return Err(RenderError::InvalidInput(reason.clone()));
+        }
         for svg in self.images().filter_map(|image| image.vector.as_ref()) {
             super::bidi::validate_svg(svg)?;
         }
@@ -310,6 +344,18 @@ impl ChromePages {
             for (slot, text, _) in band.runs.iter().flat_map(|run| &run.pieces) {
                 super::bidi::validate_unretained(text)?;
                 if let Some(run) = text_positioning::prepare(faces.face(*slot), text).run {
+                    positioned = true;
+                    let ink = run.ink(size);
+                    above = above.max(ink.0);
+                    below = below.max(ink.1);
+                }
+            }
+            for piece in band.runs.iter().flat_map(|run| &run.shaped) {
+                let run = piece
+                    .positioned
+                    .clone()
+                    .or_else(|| text_positioning::prepare(faces.face(piece.slot), &piece.text).run);
+                if let Some(run) = run {
                     positioned = true;
                     let ink = run.ink(size);
                     above = above.max(ink.0);
@@ -364,6 +410,29 @@ impl ChromePages {
                 run.pieces
                     .iter()
                     .map(|(slot, text, _)| (*slot, text.as_str()))
+                    .chain(
+                        run.shaped
+                            .iter()
+                            .filter(|piece| piece.positioned.is_none())
+                            .map(|piece| (piece.slot, piece.text.as_str())),
+                    )
+            })
+        })
+    }
+
+    /// Contextual forms and marks must enter the subset as the exact retained
+    /// glyphs that will be painted, rather than reshaping isolated clusters.
+    pub(super) fn positioned_texts(
+        &self,
+    ) -> impl Iterator<Item = (u8, &str, &text_positioning::Run)> {
+        self.pages.iter().flatten().flat_map(|band| {
+            band.runs.iter().flat_map(|run| {
+                run.shaped.iter().filter_map(|piece| {
+                    piece
+                        .positioned
+                        .as_deref()
+                        .map(|positioned| (piece.slot, piece.text.as_str(), positioned))
+                })
             })
         })
     }
@@ -963,6 +1032,7 @@ impl RunningSpec {
             ellipsis,
         };
         let mut pages = Vec::with_capacity(page_count);
+        let mut failure = None;
         let empty = PageContext::default();
         for page_idx in 0..page_count {
             if page_idx == 0 && self.skip_first_page {
@@ -973,17 +1043,24 @@ impl RunningSpec {
                 .bands
                 .iter()
                 .filter_map(|band| {
+                    let runs = match fitter.fit_band(
+                        band,
+                        page_idx + 1,
+                        page_count,
+                        page,
+                        contexts.get(page_idx).unwrap_or(&empty),
+                    ) {
+                        Ok(runs) => runs,
+                        Err(reason) => {
+                            failure.get_or_insert(reason);
+                            Vec::new()
+                        }
+                    };
                     let paint = BandPaint {
                         kind: band.kind,
                         baseline: band.baseline,
                         rule_y: band.rule_y,
-                        runs: fitter.fit_band(
-                            band,
-                            page_idx + 1,
-                            page_count,
-                            page,
-                            contexts.get(page_idx).unwrap_or(&empty),
-                        ),
+                        runs,
                         image: band.image,
                     };
                     let contextual = band
@@ -1017,6 +1094,7 @@ impl RunningSpec {
             size: self.size,
             left: page.left,
             content_w: page.content_w,
+            failure,
         }
     }
 }
@@ -1050,16 +1128,41 @@ impl Fitter<'_> {
         pages: usize,
         page: PageGeom,
         context: &PageContext,
-    ) -> Vec<ChromeRun> {
+    ) -> Result<Vec<ChromeRun>, String> {
         let texts: [String; 3] =
             std::array::from_fn(|i| expand(&band.slots[i], page_no, pages, context));
-        let natural: [f32; 3] = std::array::from_fn(|i| {
-            if texts[i].is_empty() {
-                0.0
-            } else {
-                self.width(&texts[i])
+        let mut natural = [0.0; 3];
+        let mut directional: [Option<(Direction, Vec<ChromePiece>)>; 3] =
+            std::array::from_fn(|_| None);
+        // Natural measurement and every speculative shortened prefix spend
+        // the same allowance. Truncation cannot multiply OpenType work by
+        // starting a fresh transaction for each candidate.
+        let mut budgets: [ShapeBudget; 3] = std::array::from_fn(|_| ShapeBudget::new());
+        for i in 0..3 {
+            if super::bidi::needed(&texts[i]) {
+                // Admit the complete expanded source before fitting. A long
+                // prefix cannot conceal an unsupported script or control in
+                // the portion that an ellipsis would otherwise hide.
+                let paragraph = BidiParagraph::with_auto_direction(&texts[i])
+                    .map_err(|error| format!("PDF bidirectional text: {error}"))?;
+                let direction = paragraph.base_direction();
+                let (segments, width) = super::bidi::single_line(
+                    &texts[i],
+                    F_BODY,
+                    self.size,
+                    self.faces,
+                    Some(direction),
+                    &mut budgets[i],
+                )?;
+                natural[i] = width;
+                directional[i] = Some((
+                    direction,
+                    segments.into_iter().map(ChromePiece::from).collect(),
+                ));
+            } else if !texts[i].is_empty() {
+                natural[i] = self.width(&texts[i]);
             }
-        });
+        }
         let present: [bool; 3] = std::array::from_fn(|i| !texts[i].is_empty());
         let mut budget_natural = natural;
         let mut budget_present = present;
@@ -1084,11 +1187,26 @@ impl Fitter<'_> {
             if !present[i] {
                 continue;
             }
-            let (text, width) = if natural[i] <= limits[i] {
-                (texts[i].clone(), natural[i])
+            let (text, width, shaped) = if let Some((direction, shaped)) = directional[i].take() {
+                if natural[i] <= limits[i] {
+                    (texts[i].clone(), natural[i], shaped)
+                } else {
+                    match self.truncate_directional(
+                        &texts[i],
+                        &shaped,
+                        direction,
+                        limits[i],
+                        &mut budgets[i],
+                    )? {
+                        Some(fitted) => fitted,
+                        None => continue,
+                    }
+                }
+            } else if natural[i] <= limits[i] {
+                (texts[i].clone(), natural[i], Vec::new())
             } else {
                 match self.truncate(&texts[i], limits[i]) {
-                    Some(fitted) => fitted,
+                    Some((text, width)) => (text, width, Vec::new()),
                     None => continue,
                 }
             };
@@ -1097,15 +1215,119 @@ impl Fitter<'_> {
                 1 => page.left + (page.content_w - width) / 2.0,
                 _ => page.left + page.content_w - width - image_reserve[2],
             };
-            let pieces = self.pieces(&text);
+            let pieces = if shaped.is_empty() {
+                self.pieces(&text)
+            } else {
+                Vec::new()
+            };
             runs.push(ChromeRun {
                 x,
                 width,
                 text,
                 pieces,
+                shaped,
             });
         }
-        runs
+        Ok(runs)
+    }
+
+    /// Retain whole shaping clusters, then shape the actual shortened source
+    /// again: Arabic joining at its new end may select different glyphs. The
+    /// generated ellipsis keeps the existing face policy and is positioned at
+    /// the logical end, outside the strict source repertoire of the bidi API.
+    fn truncate_directional(
+        &self,
+        text: &str,
+        original: &[ChromePiece],
+        direction: Direction,
+        limit: f32,
+        budget: &mut ShapeBudget,
+    ) -> Result<Option<(String, f32, Vec<ChromePiece>)>, String> {
+        let tail = self.pieces(self.ellipsis);
+        let tail_width: f32 = tail.iter().map(|(_, _, width)| width).sum();
+        if tail_width > limit {
+            return Ok(None);
+        }
+        let boundaries: Vec<usize> = original
+            .iter()
+            .scan(0usize, |offset, piece| {
+                let start = *offset;
+                *offset += piece.text.len();
+                Some(start)
+            })
+            .collect();
+        let mut candidate = |count: usize| -> Result<(String, f32, Vec<ChromePiece>), String> {
+            let end = boundaries.get(count).copied().unwrap_or(text.len());
+            let prefix = text[..end].trim_end();
+            let (segments, width) = if prefix.is_empty() {
+                (Vec::new(), 0.0)
+            } else {
+                super::bidi::single_line(
+                    prefix,
+                    F_BODY,
+                    self.size,
+                    self.faces,
+                    Some(direction),
+                    budget,
+                )?
+            };
+            let rtl = direction == Direction::RightToLeft;
+            let mut shaped: Vec<ChromePiece> = segments
+                .into_iter()
+                .map(|seg| {
+                    let mut piece = ChromePiece::from(seg);
+                    if rtl {
+                        piece.x += tail_width;
+                    }
+                    piece
+                })
+                .collect();
+            let mut x = if rtl { 0.0 } else { width };
+            for (slot, text, width) in &tail {
+                shaped.push(ChromePiece {
+                    x,
+                    slot: *slot,
+                    text: text.clone(),
+                    width: *width,
+                    positioned: None,
+                });
+                x += width;
+            }
+            Ok((
+                format!("{prefix}{}", self.ellipsis),
+                width + tail_width,
+                shaped,
+            ))
+        };
+        let (mut lo, mut hi) = (0usize, boundaries.len().saturating_sub(1));
+        let mut probe = 1usize;
+        while probe < hi {
+            if candidate(probe)?.1 <= limit {
+                lo = probe;
+                probe = probe.saturating_mul(2);
+            } else {
+                hi = probe - 1;
+                break;
+            }
+        }
+        while lo < hi {
+            let mid = lo + (hi - lo).div_ceil(2);
+            if candidate(mid)?.1 <= limit {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        loop {
+            let fitted = candidate(lo)?;
+            if fitted.1 <= limit {
+                return Ok(Some(fitted));
+            }
+            let Some(previous) = lo.checked_sub(1) else {
+                return Ok(None);
+            };
+            lo = previous;
+        }
     }
 
     /// Longest prefix (at a cluster boundary, so a combining mark never
@@ -1275,6 +1497,44 @@ pub(super) fn draw_page(
             body.push_str("Q\n");
         }
         for run in &band.runs {
+            if !run.shaped.is_empty() {
+                // One logical source belongs to the entire slot, even when
+                // its glyphs and generated ellipsis paint in visual order.
+                append_actual_text_start(body, &run.text);
+                for piece in &run.shaped {
+                    let seg = Seg {
+                        x: run.x + piece.x,
+                        slot: piece.slot,
+                        text_hash: seg_text_hash(&piece.text),
+                        text: piece.text.clone(),
+                        link: None,
+                        fill: Fill::Muted,
+                        strike: false,
+                        task: None,
+                        list_label: false,
+                        note_spans: crate::pdf::note_tags::Spans::default(),
+                        width: piece.width,
+                        expansion_permille: 0,
+                        positioned: piece.positioned.clone(),
+                    };
+                    draw_seg(
+                        body,
+                        annots,
+                        current_fill,
+                        owner_mcid,
+                        &seg,
+                        chrome.size,
+                        band.baseline,
+                        subsets,
+                        subset_lookup,
+                        faces,
+                        shaped_cache,
+                        palette,
+                    );
+                }
+                body.push_str("EMC\n");
+                continue;
+            }
             let mut x = run.x;
             for (slot, text, width) in &run.pieces {
                 let seg = Seg {

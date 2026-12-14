@@ -1,8 +1,8 @@
 //! Paragraph-resolved Arabic and mixed Latin/Arabic PDF text.
 //!
-//! Ordinary Latin keeps the historical path. Directional prose resolves its
-//! complete logical source before wrapping, then retains each final cluster's
-//! real glyphs and visual position through subsetting and PDF painting.
+//! Ordinary Latin keeps the historical path. Directional text resolves its
+//! complete logical source before wrapping or fitting, then retains each final
+//! cluster's real glyphs and visual position through subsetting and painting.
 
 use super::*;
 use crate::text::shaping::{Direction, ShapeBudget, ShapeOptions};
@@ -52,7 +52,7 @@ pub(super) fn check(faces: &Faces) -> Result<()> {
 pub(super) fn validate_unretained(text: &str) -> Result<()> {
     if needed(text) {
         Err(RenderError::InvalidInput(failure(
-            "this text container has no paragraph-aware layout; use a prose paragraph, heading or list item",
+            "this text container has no paragraph-aware layout; use a prose paragraph, heading, list item, table cell or running text",
         )))
     } else {
         Ok(())
@@ -146,6 +146,64 @@ pub(super) fn measure(
     Ok(result)
 }
 
+/// Shape a complete unwrapped source such as resolved running text. A caller
+/// that truncates the source keeps the original paragraph base while shaping
+/// the final prefix afresh, so joining and neutral/digit order remain sound.
+/// Initial shaping and speculative prefixes share the caller's work budget.
+pub(super) fn single_line(
+    text: &str,
+    slot: u8,
+    size: f32,
+    faces: &Faces,
+    direction: Option<Direction>,
+    budget: &mut ShapeBudget,
+) -> std::result::Result<(Vec<Seg>, f32), String> {
+    if !size.is_finite() || size <= 0.0 {
+        return Err(failure(
+            "an unwrapped line needs a finite positive font size",
+        ));
+    }
+    // One non-glue token preserves the resolved title's exact spaces. It is
+    // still subject to the same source admission and retained glyph contract.
+    let source = Source::new(&[Tok {
+        text: text.to_owned(),
+        slot,
+        space: false,
+        hard_break: false,
+        literal: false,
+        list_label: false,
+        note_spans: note_tags::Spans::default(),
+        link: None,
+        strike: false,
+    }])?;
+    let paragraph = match direction {
+        Some(direction) => BidiParagraph::new(&source.text, direction),
+        None => BidiParagraph::with_auto_direction(&source.text),
+    }
+    .map_err(failure)?;
+    let mut clusters = shape_line(
+        &source,
+        &paragraph,
+        0..source.text.len(),
+        size,
+        ShapingCx {
+            faces,
+            link_targets: &[],
+        },
+        budget,
+    )?;
+    let mut advance = 0.0;
+    for (_, segment) in &mut clusters {
+        segment.x = advance;
+        advance += segment.width;
+    }
+    clusters.sort_by_key(|(at, _)| *at);
+    Ok((
+        clusters.into_iter().map(|(_, segment)| segment).collect(),
+        advance,
+    ))
+}
+
 fn retained(
     face: &Face,
     shaped: &OwnedTextRun,
@@ -235,7 +293,7 @@ impl Source {
         for token in tokens {
             if is_inline_object(token.slot) || discretionary::hint(token).is_some() {
                 return Err(failure(
-                    "inline objects and discretionary controls are not admitted in bidirectional prose",
+                    "inline objects and discretionary controls are not admitted in bidirectional text",
                 ));
             }
             let part = if token.space { " " } else { &token.text };

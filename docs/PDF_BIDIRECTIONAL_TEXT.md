@@ -1,9 +1,10 @@
 # Bidirectional text in PDF
 
 The PDF renderer recognizes directional text in prose, headings, list items,
-blockquotes and table cells and uses the bounded Latin/basic Arabic paragraph profile from
-`fmd-font`. It resolves the complete logical paragraph before line breaking,
-then shapes and visually reorders each final line. An authored hard break keeps
+blockquotes, table cells and running headers/footers. It uses the bounded
+Latin/basic Arabic paragraph profile from `fmd-font` and resolves the complete
+logical paragraph before line breaking, then shapes and visually reorders each
+final line. An authored hard break keeps
 the enclosing paragraph's direction and natural interword spacing.
 
 ## Supplying fonts
@@ -80,6 +81,22 @@ their existing layout and painting path.
 Failure returns no partially rendered PDF. The verification text-layer API
 uses the same admission and layout rules as publication.
 
+### Running headers and footers
+
+Each running slot resolves its complete text after title, author, page-count,
+chapter and section tokens are expanded. Contextual glyphs, mark positions and
+logical text survive font subsetting and painting. Left, center and right slots
+keep their physical alignment, using the final shaped width. Running text stays
+inside pagination artifacts and does not become body reading-order content.
+
+An overlong slot is shortened only at retained source-cluster boundaries. The
+remaining prefix is shaped again, preserving the original base direction even
+when its first strong character has been removed. The generated ellipsis sits
+at the visual end: on the left for a right-to-left slot. The complete expanded
+source must pass script, font and shaping admission before truncation, so an
+unsupported suffix cannot disappear behind an ellipsis. Retained glyph ink is
+checked against the available running margins and rule clearance.
+
 ## Current boundaries
 
 This is a bounded native paragraph adapter, not full Unicode script support.
@@ -90,9 +107,8 @@ shaping budgets remain errors.
 The paragraph limit is 65,536 scalars; each shaped word and physical line
 also obeys the narrower 4,096-scalar shaping limit.
 
-Directional fenced code, table-of-contents entries, running
-headers/footers and SVG text do not yet have paragraph-aware integration and
-are explicitly refused. Within directional prose, inline images, formulas,
+Directional fenced code, table-of-contents entries and SVG text do not yet have
+paragraph-aware integration and are explicitly refused. Within directional prose, inline images, formulas,
 discretionary controls and generated superscript footnote citations remain
 outside the profile, including inside directional cells. An Arabic word must
 retain one font face, and a shaping
@@ -123,6 +139,11 @@ text path. These are native checks, not generated WASM or browser qualification.
 output and checks mixed cells, links, wrapping, repeated headers, logical text,
 emitter parity and strict shaping refusals. The production-font consumer suite
 also checks Noto Kufi and Naskh geometry inside table cells.
+
+`tests/pdf_bidi_running.rs` checks independent running glyph coordinates,
+physical alignment, per-page template expansion, artifact isolation, emission
+parity, cluster-safe truncation and complete-source admission. Production Kufi
+and Naskh references also run independently in both headers and footers.
 
 `tests/production_arabic_consumers.rs` also renders nine independent HarfBuzz
 cases with each complete production Kufi and Naskh face. It checks actual PDF

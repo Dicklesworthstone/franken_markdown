@@ -34,6 +34,7 @@ mod gvar;
 pub mod macos;
 pub mod native_route;
 pub mod outline;
+pub mod raster;
 pub mod shaping;
 mod subset;
 pub mod text_run;

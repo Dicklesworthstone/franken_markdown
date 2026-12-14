@@ -75,7 +75,7 @@ fn cubic_point(p0: Point, p1: Point, p2: Point, p3: Point, t: f64) -> Point {
 /// Tight curve bounds, rather than the larger control-point envelope. Moves
 /// without a drawing segment have no ink; a closing edge cannot extend the
 /// bounds beyond its already included endpoints.
-fn outline_bbox(outline: &CffOutline) -> Result<Option<[i16; 4]>, SubsetError> {
+pub(crate) fn outline_bbox(outline: &CffOutline) -> Result<Option<[i16; 4]>, SubsetError> {
     let mut bounds = None;
     let mut current = None;
     for command in &outline.commands {

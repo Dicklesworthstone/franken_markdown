@@ -302,3 +302,155 @@ fn nested_definitions_keep_first_definition_order_and_exact_destination_spans() 
         assert_eq!(&source[span.range.clone()], expected);
     }
 }
+
+#[test]
+fn official_commonmark_list_and_hard_break_examples_preserve_ast_spans_and_surfaces() {
+    // CommonMark 0.31.2 examples 308, 309 (lists) and 642, 643 (hard line breaks).
+    let ex308 = "- foo\n- bar\n\n<!-- -->\n\n- baz\n- bim\n";
+    let ex309 = "-   foo\n\n    notcode\n\n-   foo\n\n<!-- -->\n\n    code\n";
+    let ex642 = "<a href=\"foo  \nbar\">\n";
+    let ex643 = "<a href=\"foo\\\nbar\">\n";
+
+    let trusted = HtmlOptions {
+        allow_raw_html: true,
+        ..HtmlOptions::default()
+    };
+    let trusted_wasm = franken_markdown::wasm::WasmRenderOptions {
+        allow_raw_html: true,
+        ..Default::default()
+    };
+
+    let cases: [(&str, &str); 4] = [
+        (
+            ex308,
+            "<ul>\n<li>foo</li>\n<li>bar</li>\n</ul>\n<!-- -->\n<ul>\n<li>baz</li>\n<li>bim</li>\n</ul>\n",
+        ),
+        (
+            ex309,
+            "<ul>\n<li>\n<p>foo</p>\n<p>notcode</p>\n</li>\n<li>\n<p>foo</p>\n</li>\n</ul>\n<!-- -->\n<pre><code>code\n</code></pre>\n",
+        ),
+        (ex642, "<p><a href=\"foo  \nbar\"></p>\n"),
+        (ex643, "<p><a href=\"foo\\\nbar\"></p>\n"),
+    ];
+
+    for (source, expected_trusted) in cases {
+        let doc = parse_markdown(source);
+        assert_eq!(
+            franken_markdown::parse_markdown_profiled(source).document,
+            doc,
+            "{source:?}"
+        );
+        let spanned = parse_markdown_spanned(source);
+        assert!(spanned.diagnostics.is_empty(), "{source:?}");
+        assert_eq!(spanned.to_document(), doc, "{source:?}");
+        for block in &spanned.blocks {
+            assert!(block.span.start <= block.span.end && block.span.end <= source.len());
+        }
+        assert_eq!(
+            franken_markdown::html::render_fragment(&doc.blocks, &trusted),
+            expected_trusted,
+            "{source:?}"
+        );
+        let native_safe =
+            franken_markdown::render_html_document(&doc, &HtmlOptions::default()).unwrap();
+        let wasm_safe = franken_markdown::wasm::render_html(source, &Default::default()).unwrap();
+        assert_eq!(wasm_safe.bytes, native_safe.as_bytes(), "{source:?}");
+        let native_trusted = franken_markdown::render_html_document(&doc, &trusted).unwrap();
+        let wasm_trusted = franken_markdown::wasm::render_html(source, &trusted_wasm).unwrap();
+        assert_eq!(wasm_trusted.bytes, native_trusted.as_bytes(), "{source:?}");
+        let (_, _, svg_warnings) =
+            franken_markdown::svg::render_svg_with_diagnostics(&doc, &Default::default());
+        assert!(svg_warnings.is_empty(), "{source:?}: {svg_warnings:?}");
+        let epub = franken_markdown::epub::render_epub(&doc, &HtmlOptions::default()).unwrap();
+        assert!(!epub.is_empty(), "{source:?}");
+    }
+
+    // Exact AST structure for 308: two tight lists separated by HtmlBlock comment.
+    let doc308 = parse_markdown(ex308);
+    assert_eq!(doc308.blocks.len(), 3);
+    assert!(matches!(&doc308.blocks[0], Block::List(list) if list.tight && list.items.len() == 2));
+    assert_eq!(doc308.blocks[1], Block::HtmlBlock("<!-- -->".into()));
+    assert!(matches!(&doc308.blocks[2], Block::List(list) if list.tight && list.items.len() == 2));
+    let safe308 = franken_markdown::html::render_fragment(&doc308.blocks, &HtmlOptions::default());
+    assert_eq!(safe308.matches("<ul>").count(), 2);
+
+    // Exact AST structure for 309: loose list, HtmlBlock comment, indented CodeBlock.
+    let doc309 = parse_markdown(ex309);
+    assert_eq!(doc309.blocks.len(), 3);
+    let Block::List(list309) = &doc309.blocks[0] else {
+        panic!("expected list for ex309");
+    };
+    assert!(!list309.tight);
+    assert_eq!(list309.items.len(), 2);
+    assert_eq!(
+        list309.items[0].blocks,
+        vec![paragraph("foo"), paragraph("notcode")]
+    );
+    assert_eq!(list309.items[1].blocks, vec![paragraph("foo")]);
+    assert_eq!(doc309.blocks[1], Block::HtmlBlock("<!-- -->".into()));
+    assert_eq!(
+        doc309.blocks[2],
+        Block::CodeBlock {
+            lang: None,
+            code: "code\n".into(),
+        }
+    );
+    let safe309 = franken_markdown::html::render_fragment(&doc309.blocks, &HtmlOptions::default());
+    assert!(safe309.contains("<pre><code>code\n</code></pre>"));
+    assert!(safe309.contains("<p>notcode</p>"));
+
+    // Exact AST structure for 642/643: multi-line HTML tags contain no HardBreak.
+    for (source, raw) in [
+        (ex642, "<a href=\"foo  \nbar\">"),
+        (ex643, "<a href=\"foo\\\nbar\">"),
+    ] {
+        let doc = parse_markdown(source);
+        assert_eq!(
+            doc.blocks,
+            vec![Block::Paragraph(vec![Inline::Html(raw.into())])]
+        );
+        let safe = franken_markdown::html::render_fragment(&doc.blocks, &HtmlOptions::default());
+        assert!(!safe.contains("<br"), "{source:?}: {safe}");
+    }
+
+    // Sibling nested and escaped forms: blockquote/list/footnote splits and adjacent real breaks.
+    let quoted = "> - foo\n> - bar\n>\n> <!-- -->\n>\n> - baz\n> - bim\n";
+    let quoted_doc = parse_markdown(quoted);
+    assert!(matches!(
+        quoted_doc.blocks.as_slice(),
+        [Block::BlockQuote(inner)] if inner.len() == 3
+            && matches!(inner[0], Block::List(_))
+            && matches!(inner[1], Block::HtmlBlock(_))
+            && matches!(inner[2], Block::List(_))
+    ));
+    let nested_split = "- outer\n\n  - one\n\n  <!-- -->\n\n  - two\n";
+    let nested_doc = parse_markdown(nested_split);
+    let Block::List(outer) = &nested_doc.blocks[0] else {
+        panic!("expected outer list");
+    };
+    assert_eq!(
+        outer.items[0]
+            .blocks
+            .iter()
+            .filter(|b| matches!(b, Block::List(_)))
+            .count(),
+        2
+    );
+    let adjacent_breaks = "line1  \n<a href=\"foo  \nbar\">text</a>\\\nline2\n";
+    let adj_doc = parse_markdown(adjacent_breaks);
+    let Block::Paragraph(inlines) = &adj_doc.blocks[0] else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(
+        inlines
+            .iter()
+            .filter(|i| matches!(i, Inline::HardBreak))
+            .count(),
+        2
+    );
+    assert!(
+        inlines
+            .iter()
+            .any(|i| matches!(i, Inline::Html(h) if h == "<a href=\"foo  \nbar\">"))
+    );
+}

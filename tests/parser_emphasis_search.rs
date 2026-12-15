@@ -1,9 +1,13 @@
 //! Failed emphasis searches must remain bounded after their neighbors are wrapped.
 #![allow(clippy::unwrap_used)]
 
+use franken_markdown::ast::{Block, Inline};
 use franken_markdown::html::render_fragment;
 use franken_markdown::wasm::{WasmRenderOptions, render_html};
-use franken_markdown::{HtmlOptions, TextSelectionRange, parse_markdown, parse_markdown_spanned};
+use franken_markdown::{
+    HtmlOptions, TextSelectionRange, parse_markdown, parse_markdown_profiled,
+    parse_markdown_spanned, render_html_document,
+};
 
 #[test]
 fn styled_identifiers_keep_their_literal_underscores_and_later_styles() {
@@ -116,4 +120,132 @@ fn official_html_attributes_cannot_donate_delimiters_or_trigger_decoding() {
     let safe = render_fragment(&parse_markdown(hostile).blocks, &HtmlOptions::default());
     assert!(!safe.contains("javascript:"));
     assert!(safe.contains("visible"));
+}
+
+#[test]
+fn official_inline_html_examples_preserve_ast_spans_unicode_flanking_and_wasm_parity() {
+    // CommonMark 0.31.2 examples 21, 31, 344, 475, 476, 477: distinguish exact
+    // AST parsing (and trusted raw-HTML serialization) from default sanitization.
+    let cases: [(&str, Vec<Block>, &str); 6] = [
+        (
+            "<a href=\"/bar\\/)\">\n",
+            vec![Block::HtmlBlock("<a href=\"/bar\\/)\">".into())],
+            "<a href=\"/bar\\/)\">\n",
+        ),
+        (
+            "<a href=\"&ouml;&ouml;.html\">\n",
+            vec![Block::HtmlBlock("<a href=\"&ouml;&ouml;.html\">".into())],
+            "<a href=\"&ouml;&ouml;.html\">\n",
+        ),
+        (
+            "<a href=\"`\">`\n",
+            vec![Block::Paragraph(vec![
+                Inline::Html("<a href=\"`\">".into()),
+                Inline::Text("`".into()),
+            ])],
+            "<p><a href=\"`\">`</p>\n",
+        ),
+        (
+            "*<img src=\"foo\" title=\"*\"/>\n",
+            vec![Block::Paragraph(vec![
+                Inline::Text("*".into()),
+                Inline::Html("<img src=\"foo\" title=\"*\"/>".into()),
+            ])],
+            "<p>*<img src=\"foo\" title=\"*\"/></p>\n",
+        ),
+        (
+            "**<a href=\"**\">\n",
+            vec![Block::Paragraph(vec![
+                Inline::Text("**".into()),
+                Inline::Html("<a href=\"**\">".into()),
+            ])],
+            "<p>**<a href=\"**\"></p>\n",
+        ),
+        (
+            "__<a href=\"__\">\n",
+            vec![Block::Paragraph(vec![
+                Inline::Text("__".into()),
+                Inline::Html("<a href=\"__\">".into()),
+            ])],
+            "<p>__<a href=\"__\"></p>\n",
+        ),
+    ];
+
+    let trusted_opts = HtmlOptions {
+        allow_raw_html: true,
+        ..HtmlOptions::default()
+    };
+    let trusted_wasm = WasmRenderOptions {
+        allow_raw_html: true,
+        ..WasmRenderOptions::default()
+    };
+    for (source, expected_blocks, expected_html) in cases {
+        let doc = parse_markdown(source);
+        assert_eq!(doc.blocks, expected_blocks, "{source:?}");
+        assert_eq!(parse_markdown_profiled(source).document, doc, "{source:?}");
+        let spanned = parse_markdown_spanned(source);
+        assert!(spanned.diagnostics.is_empty(), "{source:?}");
+        assert_eq!(spanned.to_document(), doc, "{source:?}");
+        for block in &spanned.blocks {
+            assert!(block.span.start <= block.span.end && block.span.end <= source.len());
+        }
+        assert_eq!(
+            render_fragment(&doc.blocks, &trusted_opts),
+            expected_html,
+            "{source:?}"
+        );
+        // Native and WASM HTML must agree byte-for-byte in both default and trusted modes.
+        let native_safe = render_html_document(&doc, &HtmlOptions::default()).unwrap();
+        let wasm_safe = render_html(source, &WasmRenderOptions::default()).unwrap();
+        assert_eq!(wasm_safe.bytes, native_safe.as_bytes(), "{source:?}");
+        let native_trusted = render_html_document(&doc, &trusted_opts).unwrap();
+        let wasm_trusted = render_html(source, &trusted_wasm).unwrap();
+        assert_eq!(wasm_trusted.bytes, native_trusted.as_bytes(), "{source:?}");
+    }
+
+    // Neighboring Unicode punctuation, flanking delimiters, entities, escapes, and code spans.
+    for (source, expected) in [
+        (
+            "café *<img src=\"foo\" title=\"*\"/>* naïve\n",
+            "<p>café <em><img src=\"foo\" title=\"*\"/></em> naïve</p>\n",
+        ),
+        (
+            "«*<img src=\"foo\" title=\"*\"/>*»\n",
+            "<p>«<em><img src=\"foo\" title=\"*\"/></em>»</p>\n",
+        ),
+        (
+            "**<a href=\"**\">café</a>**\n",
+            "<p><strong><a href=\"**\">café</a></strong></p>\n",
+        ),
+        (
+            "__<a href=\"__\">café</a>__\n",
+            "<p><strong><a href=\"__\">café</a></strong></p>\n",
+        ),
+        (
+            "<a href=\"`\">`code`</a>\n",
+            "<p><a href=\"`\"><code>code</code></a></p>\n",
+        ),
+        (
+            "<a href=\"/bar\\/)\">\n\n\\*escaped\\*\n",
+            "<a href=\"/bar\\/)\">\n<p>*escaped*</p>\n",
+        ),
+        (
+            "<a href=\"&ouml;&ouml;.html\">\n\n&ouml;\n",
+            "<a href=\"&ouml;&ouml;.html\">\n<p>ö</p>\n",
+        ),
+    ] {
+        let doc = parse_markdown(source);
+        assert_eq!(
+            render_fragment(&doc.blocks, &trusted_opts),
+            expected,
+            "{source:?}"
+        );
+    }
+
+    // Deep/unbalanced raw-HTML attribute delimiters stay bounded without spurious emphasis.
+    let repeated = "**<a href=\"**\"> ".repeat(1024);
+    let parsed = parse_markdown_spanned(&repeated);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let safe = render_fragment(&parsed.to_document().blocks, &HtmlOptions::default());
+    assert!(!safe.contains("<strong>"));
 }

@@ -610,3 +610,54 @@ fn mixed_task_lists_use_custom_numbering_without_reclassifying_literal_body_text
         ["[x] is prose here", "10. is prose here"]
     );
 }
+
+#[test]
+fn comment_separated_lists_code_and_multiline_html_tags_keep_pdf_structure() {
+    // CommonMark 0.31.2 example 308: HTML comment keeps two distinct /L lists even
+    // after safe HTML lowering discards the comment node.
+    let ex308 = "- foo\n- bar\n\n<!-- -->\n\n- baz\n- bim\n";
+    let doc308 = franken_markdown::parse_markdown(ex308);
+    assert!(franken_markdown::render_warnings(&doc308, &options(300.0, 300.0)).is_empty());
+    let pdf308 = render_pdf(ex308, &options(300.0, 300.0)).unwrap();
+    let tagged308 = TaggedPdf::new(&pdf308);
+    tagged308.assert_list_structure();
+    assert_eq!(tagged308.tagged("L").len(), 2);
+    assert_eq!(tagged308.tagged("LI").len(), 4);
+    assert_eq!(
+        tagged308
+            .tagged("P")
+            .iter()
+            .map(|node| tagged308.text(node))
+            .collect::<Vec<_>>(),
+        ["foo", "bar", "baz", "bim"]
+    );
+
+    // CommonMark 0.31.2 example 309: loose list stays one /L and indented code stays outside it.
+    let ex309 = "-   foo\n\n    notcode\n\n-   foo\n\n<!-- -->\n\n    code\n";
+    let doc309 = franken_markdown::parse_markdown(ex309);
+    assert!(franken_markdown::render_warnings(&doc309, &options(300.0, 300.0)).is_empty());
+    let pdf309 = render_pdf(ex309, &options(300.0, 300.0)).unwrap();
+    let tagged309 = TaggedPdf::new(&pdf309);
+    tagged309.assert_list_structure();
+    assert_eq!(tagged309.tagged("L").len(), 1);
+    assert_eq!(tagged309.tagged("LI").len(), 2);
+    let list_id = tagged309.tagged("L")[0].id;
+    let body_paragraphs: Vec<_> = tagged309
+        .tagged("P")
+        .iter()
+        .map(|node| tagged309.text(node))
+        .collect();
+    assert_eq!(body_paragraphs, ["foo", "notcode", "foo"]);
+    let code_nodes = tagged309.tagged("Code");
+    assert_eq!(code_nodes.len(), 1);
+    assert_eq!(tagged309.text(code_nodes[0]).trim(), "code");
+    assert_ne!(code_nodes[0].parent, list_id);
+
+    // CommonMark 0.31.2 examples 642 & 643: multi-line HTML open tags render cleanly.
+    for source in ["<a href=\"foo  \nbar\">\n", "<a href=\"foo\\\nbar\">\n"] {
+        let doc = franken_markdown::parse_markdown(source);
+        assert!(franken_markdown::render_warnings(&doc, &options(300.0, 300.0)).is_empty());
+        let pdf = render_pdf(source, &options(300.0, 300.0)).unwrap();
+        assert_eq!(pdf, render_pdf(source, &options(300.0, 300.0)).unwrap());
+    }
+}

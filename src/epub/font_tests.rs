@@ -971,3 +971,23 @@ fn default_epub_cjk_entities_are_collected_and_custom_css_keeps_precedence() {
     result.link(&mut xhtml, true).unwrap();
     assert!(xhtml.find(FONT_LINK).unwrap() < xhtml.find(STYLE_LINK).unwrap());
 }
+
+#[cfg(feature = "cjk-face")]
+#[test]
+fn epub_repertoire_defers_cjk_lookup_until_needed_and_borrows_static_bytes() {
+    let mut latin = Repertoire::new(false);
+    latin.add("<p>Résumé — café &amp; plain Latin</p>").unwrap();
+    assert!(!latin.cjk_loaded);
+    assert!(latin.cjk.is_none());
+    let empty = latin.finish(&HtmlOptions::default()).unwrap();
+    assert!(empty.resources.is_empty());
+
+    let mut cjk = Repertoire::new(false);
+    cjk.add("<p>中文</p>").unwrap();
+    assert!(cjk.cjk_loaded);
+    let borrowed = cjk.cjk.expect("CJK face loaded on demand");
+    assert_eq!(
+        borrowed.as_sfnt().as_ptr(),
+        fonts::cjk_bytes().unwrap().as_ptr()
+    );
+}

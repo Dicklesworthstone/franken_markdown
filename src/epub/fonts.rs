@@ -56,6 +56,7 @@ pub(super) fn enabled(opts: &HtmlOptions) -> Result<bool> {
 pub(super) struct Repertoire {
     enabled: bool,
     cjk: Option<&'static Font>,
+    cjk_loaded: bool,
     bytes: usize,
     characters: BTreeSet<char>,
 }
@@ -64,10 +65,6 @@ impl Repertoire {
     pub(super) fn new(enabled: bool) -> Self {
         let mut result = Self {
             enabled,
-            // The broad fallback is cached once; publications borrow it.
-            cjk: fonts::cjk_font()
-                .and_then(|loaded| loaded.ok())
-                .map(|(font, _)| font),
             ..Self::default()
         };
         if enabled {
@@ -79,8 +76,16 @@ impl Repertoire {
         result
     }
 
+    fn cjk_face(&mut self) -> Option<&'static Font> {
+        if !self.cjk_loaded {
+            self.cjk_loaded = true;
+            self.cjk = fonts::cjk_face();
+        }
+        self.cjk
+    }
+
     pub(super) fn add(&mut self, text: &str) -> Result<()> {
-        if !self.enabled && self.cjk.is_none() {
+        if !self.enabled && !cfg!(feature = "cjk-face") {
             return Ok(());
         }
         if self.enabled && text.len() > MAX_TEXT_BYTES.saturating_sub(self.bytes) {
@@ -126,13 +131,13 @@ impl Repertoire {
     fn insert(&mut self, ch: char) -> Result<bool> {
         // A default publication needs only actual CJK glyphs, not the ASCII
         // markup/Latin seed that would force primary font resources into it.
-        if !self.enabled
-            && self
-                .cjk
-                .as_ref()
-                .is_none_or(|font| ch.is_ascii() || font.glyph_index(ch) == 0)
-        {
-            return Ok(false);
+        if !self.enabled {
+            if ch.is_ascii() || !fonts::cjk_face_may_map(ch) {
+                return Ok(false);
+            }
+            if self.cjk_face().is_none_or(|font| font.glyph_index(ch) == 0) {
+                return Ok(false);
+            }
         }
         if self.characters.contains(&ch) {
             return Ok(true);
@@ -146,12 +151,20 @@ impl Repertoire {
         Ok(true)
     }
 
-    pub(super) fn finish(self, opts: &HtmlOptions) -> Result<Package> {
-        let cjk = self.cjk.filter(|font| {
-            self.characters
-                .iter()
-                .any(|&ch| !ch.is_ascii() && font.glyph_index(ch) != 0)
-        });
+    pub(super) fn finish(mut self, opts: &HtmlOptions) -> Result<Package> {
+        let has_cjk_candidate = self
+            .characters
+            .iter()
+            .any(|&ch| !ch.is_ascii() && fonts::cjk_face_may_map(ch));
+        let cjk = if has_cjk_candidate {
+            self.cjk_face().filter(|font| {
+                self.characters
+                    .iter()
+                    .any(|&ch| !ch.is_ascii() && font.glyph_index(ch) != 0)
+            })
+        } else {
+            None
+        };
         if !self.enabled && cjk.is_none() {
             return Ok(Package::default());
         }
@@ -202,7 +215,7 @@ impl Repertoire {
                     opts.font_embedding,
                 )?;
             }
-            let symbols = Font::parse(fonts::symbol_bytes().to_vec()).map_err(invalid)?;
+            let symbols = fonts::load_symbol().map_err(invalid)?;
             package.face(
                 &symbols,
                 &keep,

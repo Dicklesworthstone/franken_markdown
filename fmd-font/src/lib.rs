@@ -232,13 +232,18 @@ impl Cmap12Index {
         let start = off(base, 16)?;
         let groups = start..off_mul(start, count, 12)?;
         let mut previous = None;
-        let ordered = data.get(groups.clone())?.chunks_exact(12).all(|g| {
-            let first = u32::from_be_bytes([g[0], g[1], g[2], g[3]]);
-            let last = u32::from_be_bytes([g[4], g[5], g[6], g[7]]);
-            let valid = first <= last && previous.is_none_or(|end| end < first);
-            previous = Some(last);
-            valid
-        });
+        let ordered = data
+            .get(groups.clone())?
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .all(|g| {
+                let first = u32::from_be_bytes([g[0], g[1], g[2], g[3]]);
+                let last = u32::from_be_bytes([g[4], g[5], g[6], g[7]]);
+                let valid = first <= last && previous.is_none_or(|end| end < first);
+                previous = Some(last);
+                valid
+            });
         Some(Self { groups, ordered })
     }
 

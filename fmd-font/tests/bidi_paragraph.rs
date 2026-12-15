@@ -201,7 +201,7 @@ fn paragraph_line_range_and_shared_work_limits_are_independent() {
         Err(LineError::BudgetExceeded)
     ));
     let p = BidiParagraph::new("a ب", Rtl).unwrap();
-    for range in [0..10, 3..2, 0..3, 3..4] {
+    for range in [0..10, std::ops::Range { start: 3, end: 2 }, 0..3, 3..4] {
         assert_eq!(p.visual_spans(range), Err(LineError::InvalidRange));
     }
     for text in ["a\nب", "a\tب", "a\u{2067}ب", "aא"] {

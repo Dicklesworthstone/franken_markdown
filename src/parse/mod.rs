@@ -11137,7 +11137,7 @@ mod footnote_tests {
 
     #[test]
     fn nested_footnote_definitions_fit_in_a_bounded_debug_stack() {
-        std::thread::Builder::new()
+        let handle = match std::thread::Builder::new()
             .stack_size(1024 * 1024)
             .spawn(|| {
                 let source = format!("{}leaf", "[^a]: ".repeat(1024));
@@ -11158,10 +11158,13 @@ mod footnote_tests {
                     }
                 }
                 assert_eq!(depth, MAX_BLOCK_NESTING_DEPTH + 1);
-            })
-            .expect("spawn bounded-stack parser test thread")
-            .join()
-            .expect("bounded-stack nested footnote parse panicked");
+            }) {
+            Ok(handle) => handle,
+            Err(err) => panic!("spawn bounded-stack parser test thread: {err}"),
+        };
+        if let Err(payload) = handle.join() {
+            panic!("bounded-stack nested footnote parse panicked: {payload:?}");
+        }
     }
 }
 

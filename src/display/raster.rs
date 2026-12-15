@@ -155,7 +155,7 @@ mod tests {
             mask.composite_over(tile, 11, &mut rows).unwrap();
         }
         assert!(rows.iter().any(|&v| v != 0));
-        for (r, row) in rows.chunks_exact(11).enumerate() {
+        for (r, row) in rows.as_chunks::<11>().0.iter().enumerate() {
             let start = (25 + r) * 48 + 14;
             assert_eq!(&row[..8], &pixels[start..start + 8]);
             assert_eq!(&row[8..], &[0; 3]);

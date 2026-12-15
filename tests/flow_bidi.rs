@@ -96,7 +96,8 @@ fn texts(list: &DisplayList) -> Vec<&DisplayTextRun> {
 /// Source offsets follow emitted logical fragments. Visual order comes only
 /// from actual glyph cluster positions, independently of the bidi resolver.
 fn visual_lines(list: &DisplayList) -> Vec<(Range<usize>, Vec<usize>)> {
-    let mut rows: Vec<(f32, Range<usize>, Vec<(f32, usize)>)> = Vec::new();
+    type VisualRow = (f32, Range<usize>, Vec<(f32, usize)>);
+    let mut rows: Vec<VisualRow> = Vec::new();
     let mut byte = 0;
     for text in texts(list) {
         let run = text.font_run.as_ref().unwrap();

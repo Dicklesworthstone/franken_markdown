@@ -217,4 +217,150 @@ fn malformed_and_deep_attachments_fail_at_a_source_boundary() {
             ..
         })
     ));
+    let deep_sideset = format!(
+        r"\sideset{{_{{{}a{}}}}}{{}}\sum",
+        "{".repeat(65),
+        "}".repeat(65)
+    );
+    let err = parse(&deep_sideset).unwrap_err();
+    assert!(matches!(
+        err,
+        MathError::Budget {
+            kind: BudgetKind::Nesting,
+            ..
+        }
+    ));
+    assert!(err.span().start < deep_sideset.len());
+    let deep_tag = format!(r"x\tag{{{}1{}}}", "{".repeat(65), "}".repeat(65));
+    let err = parse_display(&deep_tag).unwrap_err();
+    assert!(matches!(
+        err,
+        MathError::Budget {
+            kind: BudgetKind::Nesting,
+            ..
+        }
+    ));
+    assert!(err.span().start < deep_tag.len());
+}
+
+#[test]
+fn asymmetric_sideset_centers_limits_over_the_operator_and_clears_adjacent_delimiters() {
+    let engine = Engine::bundled().unwrap();
+    for src in [
+        r"\sideset{_{aaaa}^{bbbb}}{}\sum_i^n",
+        r"\sideset{}{_{cccc}^{dddd}}\sum_i^n",
+        r"\sideset{}{'}\sum_{i=1}^{1000}",
+    ] {
+        let layout = engine.typeset(src, Style::Display).unwrap();
+        assert!(layout.glyphs.iter().all(|g| g.gid != 0), "{src}");
+        let op = ink(&engine, &layout, '∑');
+        let op_center = (op[0] + op[2]) * 0.5;
+        let low = ink(&engine, &layout, 'i');
+        assert!(low[3] < op[1], "lower limit must sit below operator: {src}");
+        if src.contains("^n") {
+            let high = ink(&engine, &layout, 'n');
+            assert!(
+                high[1] > op[3],
+                "upper limit must sit above operator: {src}"
+            );
+            let low_center = (low[0] + low[2]) * 0.5;
+            let high_center = (high[0] + high[2]) * 0.5;
+            // Independent reference: limits center over the operator rather than
+            // the asymmetric side-script composite midpoint.
+            assert!(
+                (low_center - op_center).abs() < 0.12,
+                "{src}: lower center {low_center} drifted from operator center {op_center}"
+            );
+            assert!(
+                (high_center - op_center).abs() < 0.12,
+                "{src}: upper center {high_center} drifted from operator center {op_center}"
+            );
+        }
+        for g in &layout.glyphs {
+            let font = engine.faces().font(g.face).unwrap();
+            let [l, b, r, t] = font.glyph_bbox(g.gid).unwrap().map(f64::from);
+            let em = g.size / f64::from(font.units_per_em);
+            assert!(
+                g.x + em * l >= -1e-6,
+                "{src}: glyph '{}' clipped left",
+                g.ch
+            );
+            assert!(
+                g.x + em * r <= layout.width + 1e-6,
+                "{src}: glyph '{}' clipped right",
+                g.ch
+            );
+            assert!(g.y + em * b >= -layout.depth - 1e-6, "{src}");
+            assert!(g.y + em * t <= layout.height + 1e-6, "{src}");
+        }
+    }
+
+    // Post-scripts must keep trailing script_space before zero-spaced Close/Punct atoms.
+    for (src, follower) in [
+        (r"(\sideset{_a^b}{_c^d}\sum)", ')'),
+        (r"\sideset{_a^b}{_c^d}\sum,", ','),
+    ] {
+        let layout = engine.typeset(src, Style::Display).unwrap();
+        let c_ink = ink(&engine, &layout, 'c');
+        let d_ink = ink(&engine, &layout, 'd');
+        let next_ink = ink(&engine, &layout, follower);
+        assert!(
+            c_ink[2].max(d_ink[2]) < next_ink[0],
+            "{src}: post-script ink collided with '{follower}'"
+        );
+    }
+}
+
+#[test]
+fn nested_cancellations_and_side_scripts_preserve_baselines_ink_and_reference_tag_metrics() {
+    let engine = Engine::bundled().unwrap();
+    for src in [
+        r"\frac{\cancelto{0}{x}}{\sideset{_a^b}{_c^d}\sum_i^n}",
+        r"\cancelto{\cancelto{0}{a}}{b}",
+        r"\cancelto{0}{\sideset{_a^b}{_c^d}\sum}",
+        r"\sqrt{\cancelto{0}{x}}",
+        r"y^{\cancelto{0}{x}}",
+    ] {
+        let tree = parse(src).unwrap();
+        let xml = to_mathml(&tree, true);
+        fmd_math::mathml_well_formed(&xml).unwrap();
+        for style in [Style::Display, Style::Text] {
+            let layout = engine.typeset(src, style).unwrap();
+            assert!(!layout.glyphs.is_empty(), "{src}");
+            assert!(
+                layout.glyphs.iter().all(|g| g.gid != 0),
+                "{src}: missing glyph box in {style:?}"
+            );
+            assert!(
+                layout.width.is_finite() && layout.height.is_finite() && layout.depth.is_finite(),
+                "{src}"
+            );
+        }
+    }
+
+    // Independent reference comparison for parenthesized \tag{7} label metrics.
+    let tagged = r"\sideset{_a^b}{_c^d}\sum_i^n\cancelto{0}{x}\tag{7}";
+    let layout = engine.typeset_display(tagged, 40.0).unwrap();
+    let reference_label = engine.typeset_text("(7)").unwrap();
+    let tag_start = tagged.find(r"\tag").unwrap();
+    let tag_glyphs: Vec<_> = layout
+        .glyphs
+        .iter()
+        .filter(|g| g.span.start >= tag_start)
+        .collect();
+    assert_eq!(tag_glyphs.len(), reference_label.glyphs.len());
+    for (actual, expected) in tag_glyphs.iter().zip(&reference_label.glyphs) {
+        assert_eq!(
+            (actual.ch, actual.face, actual.gid, actual.size),
+            (expected.ch, expected.face, expected.gid, expected.size)
+        );
+    }
+    let close_paren = ink(&engine, &layout, ')');
+    let ref_close_paren = ink(&engine, &reference_label, ')');
+    assert!(close_paren[2] <= layout.width + 1e-9);
+    assert!(
+        ((layout.width - close_paren[2]) - (reference_label.width - ref_close_paren[2])).abs()
+            < 1e-6,
+        "right-hand tag advance and ink sidebearing must align cleanly with the display edge"
+    );
 }

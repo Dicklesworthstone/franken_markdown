@@ -2103,21 +2103,44 @@ impl Engine {
         operator: &Node,
         ctx: LayCtx,
     ) -> Result<Laid, MathError> {
+        self.side_set_with_center(left, right, operator, ctx)
+            .map(|(laid, _)| laid)
+    }
+
+    /// Lay out `\sideset` and return both the composite box and the
+    /// horizontal center of the operator inside it, so display limits center
+    /// over the operator rather than over asymmetric side scripts.
+    fn side_set_with_center(
+        &self,
+        left: Option<&Node>,
+        right: Option<&Node>,
+        operator: &Node,
+        ctx: LayCtx,
+    ) -> Result<(Laid, f64), MathError> {
         let op = crate::display::enclose(self, self.formula_box(operator, ctx)?)?;
+        let op_width = op.width;
         let mut columns = Vec::with_capacity(3);
-        if let Some(side) = left {
-            columns.push(self.side_column(side, &op, true, ctx)?);
-        }
+        let left_width = if let Some(side) = left {
+            let col = self.side_column(side, &op, true, ctx)?;
+            let width = col.width;
+            columns.push(col);
+            width
+        } else {
+            0.0
+        };
         let right = right
             .map(|side| self.side_column(side, &op, false, ctx))
             .transpose()?;
         columns.push(op);
         columns.extend(right);
-        Ok(Laid {
-            boxx: hcat(columns),
-            italic: 0.0,
-            char_glyph: None,
-        })
+        Ok((
+            Laid {
+                boxx: hcat(columns),
+                italic: 0.0,
+                char_glyph: None,
+            },
+            left_width + op_width / 2.0,
+        ))
     }
 
     fn side_column(
@@ -2160,7 +2183,9 @@ impl Engine {
             )?
             .boxx;
         // The advance from rule 18 includes script space on the right.
-        // Align each pre-script against the operator, retaining that gap.
+        // Align each pre-script against the operator, retaining that gap;
+        // post-scripts keep the same clearance from the operator and retain
+        // trailing script space so immediately adjacent delimiters cannot clip.
         let gap = self.consts_at(&ctx).script_space;
         for child in column.children.iter_mut().skip(1) {
             if let MNode::Box(script) = &child.node {
@@ -2170,6 +2195,9 @@ impl Engine {
                     gap
                 };
             }
+        }
+        if !left {
+            column.width += gap;
         }
         Ok(column)
     }
@@ -2983,7 +3011,22 @@ impl Engine {
         if let Some(base_node) = base
             && self.limits_active(base_node, ctx)
         {
-            let base_laid = self.lay_node(base_node, ctx)?;
+            let (base_laid, op_center) = match &base_node.kind {
+                NodeKind::SideSet {
+                    left,
+                    right,
+                    operator,
+                } => {
+                    let (laid, center) = self.side_set_with_center(
+                        left.as_deref(),
+                        right.as_deref(),
+                        operator,
+                        ctx,
+                    )?;
+                    (laid, Some(center))
+                }
+                _ => (self.lay_node(base_node, ctx)?, None),
+            };
             let upper = if primes.is_empty() {
                 sup.map(|n| self.formula_box(n, ctx.map(StyleCtx::sup)))
                     .transpose()?
@@ -2994,8 +3037,14 @@ impl Engine {
                 .map(|n| self.clean_box(n, ctx.map(StyleCtx::sub)))
                 .transpose()?
                 .map(|l| l.boxx);
+            let boxx = match op_center {
+                Some(center) => {
+                    self.with_limits_at_center(base_laid.boxx, center, upper, lower, ctx)
+                }
+                None => self.with_limits(base_laid.boxx, upper, lower, ctx, base_laid.italic),
+            };
             return Ok(Laid {
-                boxx: self.with_limits(base_laid.boxx, upper, lower, ctx, base_laid.italic),
+                boxx,
                 italic: 0.0,
                 char_glyph: None,
             });
@@ -3348,6 +3397,80 @@ impl Engine {
         // TeX's emission order: upper limit, operator, lower limit.
         children.push(Positioned {
             dx: op_dx,
+            dy: 0.0,
+            node: MNode::Box(op),
+        });
+        children.extend(lower);
+        MBox {
+            kind: BoxKind::Horizontal,
+            width,
+            height,
+            depth,
+            children,
+        }
+    }
+
+    /// Rules 13/13a centered horizontally on `center_x` (the operator midpoint
+    /// inside an asymmetric `\sideset` composite) rather than the full box
+    /// midpoint, while preserving vertical clearance above and below the whole
+    /// composite so limits never collide with side scripts.
+    fn with_limits_at_center(
+        &self,
+        op: MBox,
+        center_x: f64,
+        upper: Option<MBox>,
+        lower: Option<MBox>,
+        ctx: LayCtx,
+    ) -> MBox {
+        let size = ctx.size();
+        let c = &self.consts_at(&ctx);
+        let up_left = upper.as_ref().map(|b| center_x - b.width / 2.0);
+        let low_left = lower.as_ref().map(|b| center_x - b.width / 2.0);
+        let min_x = 0.0_f64
+            .min(up_left.unwrap_or(0.0))
+            .min(low_left.unwrap_or(0.0));
+        let max_x = op
+            .width
+            .max(upper.as_ref().map_or(0.0, |b| center_x + b.width / 2.0))
+            .max(lower.as_ref().map_or(0.0, |b| center_x + b.width / 2.0));
+        let shift_x = -min_x;
+        let width = max_x - min_x;
+        let extent = |b: &MBox| {
+            if b.width < width {
+                (b.height.max(0.0), b.depth.max(0.0))
+            } else {
+                (b.height, b.depth)
+            }
+        };
+        let (op_height, op_depth) = extent(&op);
+        let mut height = op_height;
+        let mut depth = op_depth;
+        let mut children = Vec::new();
+        if let (Some(up), Some(left)) = (upper, up_left) {
+            let (up_height, up_depth) = extent(&up);
+            let gap = (c.big_op_spacing1 * size).max(c.big_op_spacing3 * size - up_depth);
+            let dy = op_height + gap + up_depth;
+            height = dy + up_height + c.big_op_spacing5 * size;
+            children.push(Positioned {
+                dx: left + shift_x,
+                dy,
+                node: MNode::Box(up),
+            });
+        }
+        let lower = lower.zip(low_left).map(|(low, left)| {
+            let (low_height, low_depth) = extent(&low);
+            let gap = (c.big_op_spacing2 * size).max(c.big_op_spacing4 * size - low_height);
+            let dy = -(op_depth + gap + low_height);
+            depth = -dy + low_depth + c.big_op_spacing5 * size;
+            Positioned {
+                dx: left + shift_x,
+                dy,
+                node: MNode::Box(low),
+            }
+        });
+        // TeX's emission order: upper limit, operator, lower limit.
+        children.push(Positioned {
+            dx: shift_x,
             dy: 0.0,
             node: MNode::Box(op),
         });

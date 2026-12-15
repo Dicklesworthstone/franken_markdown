@@ -400,12 +400,13 @@ fn operator_attachments_and_cancellation_survive_narrow_tagged_displays() {
     assert!(warnings.is_empty(), "{warnings:?}");
     // Four side scripts, one sum, two limits, x, zero and one tag.
     assert_eq!(report.glyphs_drawn, 10);
+    let svg_text = String::from_utf8(svg).unwrap();
+    assert_eq!(svg_text.matches("<use href=").count(), 10);
+    // The drawn cancellation arrow must survive SVG export once, without clipping or loss.
     assert_eq!(
-        String::from_utf8(svg)
-            .unwrap()
-            .matches("<use href=")
-            .count(),
-        10
+        svg_text.matches("<path d=\"M").count(),
+        1,
+        "SVG must emit exactly one cancellation arrow path"
     );
     for width in [160.0, 500.0] {
         let session = flow(&source, width);
@@ -413,5 +414,58 @@ fn operator_attachments_and_cancellation_survive_narrow_tagged_displays() {
         assert_eq!(painted.len(), 11, "ten glyphs and one arrow");
         assert!(painted.iter().all(|path| path.is_valid()));
         assert_eq!(session.display().reading_order()[0].text, formula);
+    }
+}
+
+#[test]
+fn nested_and_inline_attachments_and_parenthesized_tags_render_across_surfaces() {
+    let display_formula = r"\frac{\cancelto{0}{x}}{\sideset{_a^b}{_c^d}\sum_i^n}\tag{7}";
+    let inline_md = "Inline $\\sideset{_a^b}{_c^d}\\sum$ and $\\cancelto{0}{x}$ end.\n";
+    let display_md = markdown(display_formula);
+    let combined = format!("{inline_md}\n{display_md}");
+    let doc = parse_markdown(&combined);
+
+    let html = render_html(&combined, &HtmlOptions::default()).unwrap();
+    assert_mathml_well_formed(&html);
+    assert_eq!(html.matches("<mmultiscripts>").count(), 2);
+    assert_eq!(html.matches("<mprescripts>").count(), 2);
+    assert_eq!(
+        html.matches(r#"<menclose notation="updiagonalarrow">"#)
+            .count(),
+        2
+    );
+    assert_eq!(html.matches(r#"class="fmd-equation-tag""#).count(), 1);
+    assert!(html.contains("<mtext>(</mtext>") && html.contains("<mtext>)</mtext>"));
+    let browser_html = franken_markdown::wasm::render_html(&combined, &Default::default()).unwrap();
+    assert_eq!(browser_html.bytes, html.as_bytes());
+    assert!(browser_html.diagnostics.is_empty());
+
+    assert!(render_warnings(&doc, &PdfOptions::default()).is_empty());
+    for width in [100.0, 420.0] {
+        pdf_formula_bounds(display_formula, width);
+    }
+    let pdf = render_pdf(&combined, &PdfOptions::default()).unwrap();
+    let browser_pdf = franken_markdown::wasm::render_pdf(&combined, &Default::default()).unwrap();
+    assert_eq!(browser_pdf.bytes, pdf);
+    assert!(browser_pdf.diagnostics.is_empty());
+
+    let (svg_bytes, report, warnings) =
+        franken_markdown::svg::render_svg_with_diagnostics(&doc, &Default::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(report.glyphs_drawn > 0);
+    let svg_text = String::from_utf8(svg_bytes).unwrap();
+    // Both the inline \cancelto and the display \cancelto emit one arrow path each.
+    assert_eq!(svg_text.matches("<path d=\"M").count(), 2);
+
+    // Unsupported inline \tag and undeclared corpus macro \dx stay fallback-visible with warnings.
+    for bad in ["Inline $x\\tag{1}$ here.\n", "$$\n\\dx\n$$\n"] {
+        let bad_doc = parse_markdown(bad);
+        let bad_warnings = render_warnings(&bad_doc, &PdfOptions::default());
+        assert!(
+            bad_warnings
+                .iter()
+                .any(|w| matches!(w, RenderWarning::MathFallback { .. })),
+            "expected math fallback warning for {bad:?}"
+        );
     }
 }

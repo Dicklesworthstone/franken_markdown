@@ -94,3 +94,40 @@ fn rejected_pair_grids_keep_complete_source_without_a_false_mathml_manifest_prop
         assert!(!opf.contains("properties=\"mathml\""));
     }
 }
+
+#[test]
+fn tagged_side_scripts_and_cancellation_survive_single_and_book_epubs() {
+    let source = concat!(
+        "# Operator attachments\n\n",
+        "Inline $\\sideset{_a^b}{_c^d}\\sum$ and $\\cancelto{0}{x}$.\n\n",
+        "$$\n\\sideset{_a^b}{_c^d}\\sum_i^n\\cancelto{0}{x}\\tag{7}\n$$\n",
+    );
+    let document = parse_markdown(source);
+    let book = franken_markdown::build_book(&[franken_markdown::BookInput {
+        path: "attachments.md".into(),
+        source: source.into(),
+    }])
+    .unwrap();
+    for archive in [
+        epub::render_epub(&document, &HtmlOptions::default()).unwrap(),
+        epub::render_book_epub(&book, &HtmlOptions::default()).unwrap(),
+    ] {
+        let chapter = entry_text(&archive, "OEBPS/chapter-1.xhtml");
+        assert_well_formed_xml(&chapter);
+        assert_eq!(chapter.matches("<mmultiscripts>").count(), 2);
+        assert_eq!(chapter.matches("<mprescripts></mprescripts>").count(), 2);
+        assert_eq!(chapter.matches("<munderover>").count(), 1);
+        assert_eq!(
+            chapter
+                .matches("<menclose notation=\"updiagonalarrow\">")
+                .count(),
+            2
+        );
+        assert_eq!(chapter.matches("class=\"fmd-equation-tag\"").count(), 1);
+        assert!(chapter.contains("<mtext>(</mtext>") && chapter.contains("<mtext>7</mtext>"));
+        assert!(!chapter.contains("<span class=\"math display\">\\["));
+        let opf = entry_text(&archive, "OEBPS/content.opf");
+        assert_well_formed_xml(&opf);
+        assert!(opf.contains("properties=\"mathml\""));
+    }
+}

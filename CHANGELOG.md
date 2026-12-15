@@ -9,27 +9,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-15
+
+A maintenance and typography release (8 commits since 0.11.0) shipping
+bidirectional PDF tables/headers/TOC, zero-copy bundled math font borrowing and
+lazy EPUB CJK loading, hardened smart punctuation and parser/watch fixes (#29,
+#30), asymmetric `\sideset` math layout and `#37` acceptance coverage, and
+CommonMark 0.31.2 parity regressions.
+
 ### Added
 
-- **Bidirectional PDF tables of contents:** generated heading and chapter titles
+- **Bidirectional PDF tables of contents (`3162434e`):** generated heading and chapter titles
   retain contextual Arabic glyphs, mark positions and logical reading text
   through wrapping, font subsetting and painting. Physical indentation, leaders,
   page-number columns and destination links stay aligned. Narrow titles can use
   the full width and place the page label on its own baseline, with both fitting
   attempts sharing one shaping budget and participating in page convergence.
-- **Bidirectional PDF running headers and footers:** expanded titles, chapter
+- **Bidirectional PDF running headers and footers (`0d43095f`):** expanded titles, chapter
   and section names, and page templates retain contextual Arabic glyphs and
   logical text inside pagination artifacts. Physical slot alignment uses shaped
   widths; truncation preserves joining clusters and the original base direction,
   reshapes the retained prefix and places the ellipsis at its visual end. The
   complete source is validated before truncation, including hidden suffixes.
-- **Bidirectional PDF table cells:** Arabic and mixed Latin/Arabic cells use the
+- **Bidirectional PDF table cells (`aecd1f67`):** Arabic and mixed Latin/Arabic cells use the
   existing strict paragraph shaper, retaining contextual glyphs and mark
   positions through wrapping, subsetting and painting. Cell lines preserve
   complete joining clusters, logical copy text, styles and links. Column order
   and physical alignment stay as authored, and repeated headers retain their
   shaped text. Hosts supply supported fonts through the existing font assets;
   unsupported scripts, font mechanisms and inline objects remain explicit errors.
+- **CommonMark 0.31.2 raw-HTML inline, list, and hard-break parity tests (`0ebc323e`):**
+  locked AST, byte-span, Unicode flanking, HTML/WASM, EPUB, SVG, and tagged-PDF
+  `/L`/`/Code` structure parity for CommonMark examples 21, 31, 308, 309, 344,
+  475–477, 642, and 643.
+
+### Fixed
+
+- **Smart punctuation escapes, parser stack safety, and symlinked watch paths (`49162d37`, fixes #29, #30):**
+  fixed even/odd backslash escape runs, HTML entity preservation, and image
+  alt-text handling in smart punctuation; hardened parser debug stack usage and
+  `under_base` path prefix checks for symlinked watch paths.
+- **Asymmetric `\sideset` display limits and postscript clearance (`e92b41b1`, fixes #37):**
+  centered `\sideset` display limits on the operator midpoint while preserving
+  vertical clearance above/below tall side scripts, preserved trailing
+  `\scriptspace` after postscripts, and expanded cross-surface `#37` acceptance
+  coverage for `\tag`/`\tag*`, `\sideset`, `\cancelto`, and `\dx` refusal.
+- **Zero-copy bundled math fonts and lazy EPUB CJK loading (`c4d777b8`):**
+  switched all 41 bundled `fmd-math` faces to `Font::parse_static`, reused
+  cached bundled symbols in EPUB embedding, and deferred 9.9 MB bundled CJK
+  face loading on non-CJK EPUBs.
+- **Workspace clippy cleanliness (`6f68504b`):** resolved pinned-nightly clippy
+  warnings across `fmd-font`, `franken_markdown`, and integration tests.
 
 ## [0.11.0] - 2026-12-14
 

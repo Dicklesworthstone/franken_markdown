@@ -396,10 +396,13 @@ fn smarten_inlines(inlines: &mut [Inline], literal: &[usize]) {
             }
         }
     }
+    let mut literal_flags = vec![false; chars.len()];
     for &index in literal {
-        owner[index] = None;
+        if let Some(slot) = literal_flags.get_mut(index) {
+            *slot = true;
+        }
     }
-    let actions = plan(&chars, &owner);
+    let actions = plan(&chars, &owner, &literal_flags);
     let mut cursor = 0;
     for piece in &mut pieces {
         match piece {
@@ -498,17 +501,11 @@ fn is_address(token: &[char]) -> bool {
 }
 
 /// Decide every character's action. Multi-character sequences (dashes,
-/// ellipses) are replaced only when they lie inside one text piece.
-fn plan(chars: &[char], owner: &[Option<usize>]) -> Vec<Action> {
+/// ellipses) are replaced only when they lie inside one text piece and none of
+/// their characters came from an escape or character reference.
+fn plan(chars: &[char], owner: &[Option<usize>], literal: &[bool]) -> Vec<Action> {
     let protected = addresses(chars);
     let mut actions = vec![Action::Keep; chars.len()];
-    let run_len = |start: usize, ch: char| {
-        chars[start..]
-            .iter()
-            .zip(&owner[start..])
-            .take_while(|(c, o)| **c == ch && **o == owner[start])
-            .count()
-    };
     let mut i = 0;
     while i < chars.len() {
         if owner[i].is_none() || protected[i] {
@@ -518,25 +515,33 @@ fn plan(chars: &[char], owner: &[Option<usize>]) -> Vec<Action> {
         let ch = chars[i];
         match ch {
             '-' | '.' => {
-                // Runs are consumed whole, so "----" or "...." is left alone
-                // rather than partly converted.
-                let len = run_len(i, ch);
-                let replacement = match (ch, len) {
-                    ('-', 2) => Some('\u{2013}'),
-                    ('-', 3) => Some('\u{2014}'),
-                    ('.', 3) => Some('\u{2026}'),
-                    _ => None,
-                };
-                if let Some(new) = replacement {
-                    actions[i] = Action::Replace(new);
-                    for action in &mut actions[i + 1..i + len] {
-                        *action = Action::Drop;
+                // Consume the whole contiguous run in this text piece so
+                // "----", "....", "\---", "--\-" and "a\....b" stay literal
+                // rather than partly converting an unescaped suffix or prefix.
+                let len = chars[i..]
+                    .iter()
+                    .zip(&owner[i..])
+                    .zip(&protected[i..])
+                    .take_while(|((c, o), p)| **c == ch && **o == owner[i] && !**p)
+                    .count();
+                if !literal[i..i + len].iter().any(|&escaped| escaped) {
+                    let replacement = match (ch, len) {
+                        ('-', 2) => Some('\u{2013}'),
+                        ('-', 3) => Some('\u{2014}'),
+                        ('.', 3) => Some('\u{2026}'),
+                        _ => None,
+                    };
+                    if let Some(new) = replacement {
+                        actions[i] = Action::Replace(new);
+                        for action in &mut actions[i + 1..i + len] {
+                            *action = Action::Drop;
+                        }
                     }
                 }
                 i += len;
                 continue;
             }
-            '"' | '\'' => {
+            '"' | '\'' if !literal[i] => {
                 let prev = previous(chars, &actions, i);
                 let next = chars.get(i + 1).copied();
                 if let Some(new) = quote(ch, prev, next, &chars[i + 1..]) {

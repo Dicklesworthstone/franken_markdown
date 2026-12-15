@@ -690,6 +690,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn oversized_include_through_symlinked_directory_emits_caller_path_after_shrinking() {
+        let base = fresh_dir("oversized-symlink-base");
+        let real = base.join("real");
+        let alias = base.join("alias");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let input = alias.join("doc.md");
+        let included = alias.join("large.txt");
+        std::fs::write(&input, "{{#include large.txt}}\n").unwrap();
+        std::fs::File::create(&included)
+            .unwrap()
+            .set_len(MAX_FINGERPRINT_BYTES + 1)
+            .unwrap();
+
+        let mut watcher = primed(&input, Duration::ZERO, ManualClock::new());
+        assert!(watcher.dependency_failures().contains(&input));
+        assert!(watcher.paths().contains(&included));
+        assert!(watcher.poll().is_empty());
+
+        std::fs::write(&included, "Now small enough.\n").unwrap();
+        let events = watcher.poll();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.path == included && event.kind == ChangeKind::Modified),
+            "expected Modified event for caller path {}: {events:?}",
+            included.display()
+        );
+        assert!(watcher.dependency_failures().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn in_place_write_emits_modified_after_debounce() {
         let dir = fresh_dir("in-place");

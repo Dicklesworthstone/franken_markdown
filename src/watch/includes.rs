@@ -38,10 +38,12 @@ pub(crate) fn expand_file_includes_with_profile(
         if !crate::transclude::has_includes(src) {
             return Ok(src.to_owned());
         }
-        let base = input
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let watch_base = input.parent().unwrap_or_else(|| Path::new(""));
+        let base = if watch_base.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            watch_base
+        };
         let root = base
             .canonicalize()
             .map_err(|e| format!("include sandbox root {}: {e}", base.display()))?;
@@ -52,12 +54,14 @@ pub(crate) fn expand_file_includes_with_profile(
                 Path::new(origin).parent().unwrap_or(&root)
             };
             let candidate = base.join(requested);
-            observe_aliases(&candidate, &root, &entries);
+            observe_aliases(&candidate, &root, watch_base, &entries);
             let canonical = match candidate.canonicalize() {
                 Ok(path) => path,
                 Err(_) => {
                     if let Some(path) = missing_inside_root(&candidate, &root) {
-                        dependencies.borrow_mut().insert(path, None);
+                        dependencies
+                            .borrow_mut()
+                            .insert(under_base(&path, &root, watch_base), None);
                     }
                     return Ok(None);
                 }
@@ -71,8 +75,11 @@ pub(crate) fn expand_file_includes_with_profile(
             }
             // Content and alias identity are separate dependencies. Replacing
             // a symlink can change nested include origins even when the two
-            // target files have identical content.
-            dependencies.borrow_mut().insert(canonical.clone(), None);
+            // target files have identical content. Keep the caller's directory
+            // prefix (e.g. macOS `/var/...` before `/private/var/...` expansion)
+            // so watch events and root/image dependencies share one path spelling.
+            let watched = under_base(&canonical, &root, watch_base);
+            dependencies.borrow_mut().insert(watched.clone(), None);
             let metadata = std::fs::metadata(&canonical)
                 .map_err(|e| format!("include_read: {}: {e}", candidate.display()))?;
             if !metadata.is_file() {
@@ -122,9 +129,7 @@ pub(crate) fn expand_file_includes_with_profile(
                     (hash ^ u64::from(*byte)).wrapping_mul(super::FNV_PRIME)
                 }),
             };
-            dependencies
-                .borrow_mut()
-                .insert(canonical.clone(), Some(fingerprint));
+            dependencies.borrow_mut().insert(watched, Some(fingerprint));
             let source = String::from_utf8(bytes).map_err(|_| {
                 format!("include_invalid_utf8: {} is not UTF-8", canonical.display())
             })?;
@@ -162,9 +167,15 @@ pub(crate) fn expand_file_includes_with_profile(
     }
 }
 
+fn under_base(path: &Path, root: &Path, watch_base: &Path) -> PathBuf {
+    path.strip_prefix(root)
+        .map_or_else(|_| path.to_path_buf(), |relative| watch_base.join(relative))
+}
+
 fn observe_aliases(
     candidate: &Path,
     root: &Path,
+    watch_base: &Path,
     entries: &RefCell<BTreeMap<PathBuf, Option<Fingerprint>>>,
 ) {
     let Ok(relative) = candidate.strip_prefix(root) else {
@@ -174,9 +185,10 @@ fn observe_aliases(
     for component in relative.components() {
         prefix.push(component);
         if std::fs::symlink_metadata(&prefix).is_ok_and(|metadata| metadata.is_symlink()) {
-            entries
-                .borrow_mut()
-                .insert(prefix.clone(), super::fingerprint_entry(&prefix));
+            entries.borrow_mut().insert(
+                under_base(&prefix, root, watch_base),
+                super::fingerprint_entry(&prefix),
+            );
         }
         // Stop before inspecting descendants through an escaping alias. The
         // symlink entry itself is sufficient to notice an in-root repair.

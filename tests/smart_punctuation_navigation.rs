@@ -325,3 +325,192 @@ fn escaped_and_smartened_headings_keep_distinct_source_targets() {
     assert_eq!(links(&document), ["#range-1-3", "#range-13"]);
     assert!(html(&document).contains(">Range 1--3</h1>"));
 }
+
+#[test]
+fn mixed_escaped_dashes_ellipses_quotes_and_references_stay_literal() {
+    for (source, expected) in [
+        // Partial escapes inside dash and ellipsis runs keep the entire run literal.
+        (
+            r#"\--- and --\- and -\-- and \-\-\- and ---"#,
+            "--- and --- and --- and --- and —",
+        ),
+        (r#"a\--b, a-\-b, a\-\-b, a--b"#, "a--b, a--b, a--b, a–b"),
+        (
+            r#"a\----b and a---\-b and a----b"#,
+            "a----b and a----b and a----b",
+        ),
+        (
+            r#"\... and .\.. and ..\. and \.\.\. and ..."#,
+            "... and ... and ... and ... and …",
+        ),
+        (
+            r#"a\....b and a...\.b and a....b"#,
+            "a....b and a....b and a....b",
+        ),
+        (
+            "&#45;-- and --&#45; and &#45;&#45; and &#x2d;&#x2d; and --",
+            "--- and --- and -- and -- and –",
+        ),
+        (
+            "&#46;.. and ..&#46; and &#46;&#46;&#46; and ...",
+            "... and ... and ... and …",
+        ),
+        // Escaped and referenced quotes stay straight while unescaped neighbours still curl.
+        (
+            r#"\"hi\" and \'hi\' and "hi" and 'hi'"#,
+            "\"hi\" and 'hi' and “hi” and ‘hi’",
+        ),
+        (
+            r#"\"hello" and "hello\" and \'hello' and 'hello\'"#,
+            "\"hello” and “hello\" and 'hello’ and ‘hello'",
+        ),
+        (
+            r#"\"'nested'\" and '\"nested\"'"#,
+            "\"‘nested’\" and ‘\"nested\"’",
+        ),
+        (
+            r#""it\'s" and \"it's\" and \'tis and \'90s"#,
+            "“it's” and \"it’s\" and 'tis and '90s",
+        ),
+        (r#"\\"hi\\" and \\\"hi\\\""#, r#"\\“hi\\” and \\"hi\\""#),
+        (
+            "&quot;hi&quot; and &#34;hi&#34; and &#x22;hi&#x22;",
+            "\"hi\" and \"hi\" and \"hi\"",
+        ),
+        (
+            "&apos;hi&apos; and &#39;hi&#39; and &#x27;hi&#x27;",
+            "'hi' and 'hi' and 'hi'",
+        ),
+    ] {
+        let parsed = franken_markdown::parse::parse_with_smart_punctuation(source, None);
+        assert!(
+            !format!("{parsed:?}").contains("\\0"),
+            "private marker leaked into AST for {source}: {parsed:?}"
+        );
+        assert_eq!(
+            parsed,
+            parse_markdown(expected),
+            "mismatch for source: {source}"
+        );
+    }
+}
+
+#[test]
+fn escaped_punctuation_agrees_across_html_pdf_epub_and_svg_containers() {
+    let source = "\
+# \"Smart\" \\--- \\\"Literal\\\"
+
+> A\\--B and \"quoted\" and &quot;ref&quot; and &#39;single&#39; and \\.\\.\\. vs ...
+
+- *\\'kept\\'* and 'curled'
+- ![\"alt\" \\-\\-](pic.png)
+
+| Col |
+| --- |
+| \\--- and --- |
+
+Term \"t\"
+: \\\"def\\\" and a--b
+
+Note[^n].
+
+[^n]: \\\"note\\\" and 'ok'
+";
+    let document = franken_markdown::parse::parse_with_smart_punctuation(source, None);
+    let debug = format!("{document:?}");
+    assert!(!debug.contains("\\0"), "NUL sentinel leaked: {debug}");
+
+    let expected = "\
+# “Smart” --- \"Literal\"
+
+> A--B and “quoted” and \"ref\" and 'single' and ... vs …
+
+- *'kept'* and ‘curled’
+- ![\"alt\" --](pic.png)
+
+| Col |
+| --- |
+| --- and — |
+
+Term “t”
+: \"def\" and a–b
+
+Note[^n].
+
+[^n]: \"note\" and ‘ok’
+";
+    let expected_doc = parse_markdown(expected);
+    let plain_doc = parse_markdown(source);
+    assert_eq!(document, expected_doc);
+    assert_ne!(document, plain_doc);
+
+    let html_opts = HtmlOptions::default();
+    let pdf_opts = PdfOptions::default();
+    let svg_opts = franken_markdown::svg::SvgOptions::default();
+
+    let rendered_html = render_html_document(&document, &html_opts).unwrap();
+    assert_eq!(
+        rendered_html,
+        render_html_document(&expected_doc, &html_opts).unwrap()
+    );
+    assert_ne!(
+        rendered_html,
+        render_html_document(&plain_doc, &html_opts).unwrap()
+    );
+    assert!(
+        rendered_html.contains("“Smart” --- \"Literal\""),
+        "{rendered_html}"
+    );
+    assert!(
+        rendered_html.contains("A--B and “quoted” and \"ref\" and 'single' and ... vs …"),
+        "{rendered_html}"
+    );
+    assert!(
+        rendered_html.contains("<em>'kept'</em> and ‘curled’"),
+        "{rendered_html}"
+    );
+    assert!(
+        rendered_html.contains("alt=\"&quot;alt&quot; --\""),
+        "{rendered_html}"
+    );
+    assert!(rendered_html.contains("--- and —"), "{rendered_html}");
+    assert!(rendered_html.contains("\"def\" and a–b"), "{rendered_html}");
+    assert!(
+        rendered_html.contains("\"note\" and ‘ok’"),
+        "{rendered_html}"
+    );
+
+    let pdf_bytes = render_pdf_document(&document, &pdf_opts).unwrap();
+    assert!(pdf_bytes.starts_with(b"%PDF-"));
+    assert_eq!(
+        pdf_bytes,
+        render_pdf_document(&expected_doc, &pdf_opts).unwrap()
+    );
+    assert_ne!(
+        pdf_bytes,
+        render_pdf_document(&plain_doc, &pdf_opts).unwrap()
+    );
+
+    let epub_bytes = franken_markdown::epub::render_epub(&document, &html_opts).unwrap();
+    assert!(epub_bytes.starts_with(b"PK\x03\x04"));
+    assert_eq!(
+        epub_bytes,
+        franken_markdown::epub::render_epub(&expected_doc, &html_opts).unwrap()
+    );
+    assert_ne!(
+        epub_bytes,
+        franken_markdown::epub::render_epub(&plain_doc, &html_opts).unwrap()
+    );
+
+    let svg_bytes = franken_markdown::svg::render_svg(&document, &svg_opts);
+    let svg_text = std::str::from_utf8(&svg_bytes).unwrap();
+    assert!(svg_text.contains("<svg"));
+    assert_eq!(
+        svg_bytes,
+        franken_markdown::svg::render_svg(&expected_doc, &svg_opts)
+    );
+    assert_ne!(
+        svg_bytes,
+        franken_markdown::svg::render_svg(&plain_doc, &svg_opts)
+    );
+}

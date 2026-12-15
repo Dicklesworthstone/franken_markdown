@@ -1369,6 +1369,12 @@ fn is_safe_footnote_id_char(c: char) -> bool {
     !matches!(c, '[' | ']')
 }
 
+enum ReferenceContainer<'a> {
+    Quote,
+    Footnote { content: &'a str },
+    List(Marker<'a>),
+}
+
 fn collect_link_reference_metadata_at_depth(
     lines: &[&str],
     mut consumed: Option<&mut ConsumedReferenceLines>,
@@ -1379,6 +1385,184 @@ fn collect_link_reference_metadata_at_depth(
     padding: &mut LazyLinePadding,
 ) -> bool {
     let mut i = 0usize;
+    let mut kept_reference_candidate = false;
+
+    while let Some((start, container)) = scan_reference_metadata_until_container(
+        lines,
+        i,
+        consumed.as_deref_mut(),
+        refs.as_deref_mut(),
+        tracker.as_deref_mut(),
+        profile,
+        depth,
+        padding,
+        &mut kept_reference_candidate,
+    ) {
+        i = start;
+        let used = match container {
+            ReferenceContainer::Quote => collect_blockquote_reference_metadata(
+                &lines[i..],
+                refs.as_deref_mut(),
+                tracker.as_deref_mut(),
+                profile,
+                depth,
+                padding,
+                &mut kept_reference_candidate,
+            ),
+            ReferenceContainer::Footnote { content } => collect_footnote_reference_metadata(
+                &lines[i..],
+                content,
+                refs.as_deref_mut(),
+                tracker.as_deref_mut(),
+                profile,
+                depth,
+                padding,
+                &mut kept_reference_candidate,
+            ),
+            ReferenceContainer::List(marker) => collect_list_reference_metadata(
+                &lines[i..],
+                marker,
+                refs.as_deref_mut(),
+                tracker.as_deref_mut(),
+                profile,
+                depth,
+                padding,
+                &mut kept_reference_candidate,
+            ),
+        };
+        i += used;
+    }
+    kept_reference_candidate
+}
+
+#[inline(never)]
+fn collect_blockquote_reference_metadata(
+    lines: &[&str],
+    refs: Option<&mut ReferenceMap>,
+    mut tracker: Option<&mut destinations::DestinationTracker>,
+    profile: Profile,
+    depth: usize,
+    padding: &mut LazyLinePadding,
+    kept_reference_candidate: &mut bool,
+) -> usize {
+    let checkpoint = tracker.as_ref().map_or(0, |tracker| tracker.checkpoint());
+    let padding_checkpoint = padding.checkpoint();
+    let (inner, used) =
+        split_blockquote_lines_tracked(profile, lines, tracker.as_deref_mut(), padding, None);
+    *kept_reference_candidate |= lines[..used].iter().any(|line| line.contains("]:"));
+    if depth < MAX_BLOCK_NESTING_DEPTH
+        && let Some(refs) = refs
+    {
+        let inner_lines: Vec<&str> = inner.iter().map(|line| line.as_ref()).collect();
+        collect_link_reference_metadata_at_depth(
+            &inner_lines,
+            None,
+            Some(refs),
+            tracker.as_deref_mut(),
+            profile,
+            depth + 1,
+            padding,
+        );
+    }
+    if let Some(tracker) = &mut tracker {
+        tracker.restore(checkpoint);
+    }
+    padding.restore(padding_checkpoint);
+    used
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn collect_footnote_reference_metadata(
+    lines: &[&str],
+    content: &str,
+    refs: Option<&mut ReferenceMap>,
+    tracker: Option<&mut destinations::DestinationTracker>,
+    profile: Profile,
+    depth: usize,
+    padding: &mut LazyLinePadding,
+    kept_reference_candidate: &mut bool,
+) -> usize {
+    let (body, used) = footnote_body_lines(lines, content);
+    *kept_reference_candidate |= lines[..used].iter().any(|line| line.contains("]:"));
+    if depth < MAX_BLOCK_NESTING_DEPTH
+        && let Some(refs) = refs
+    {
+        collect_link_reference_metadata_at_depth(
+            &body,
+            None,
+            Some(refs),
+            tracker,
+            profile,
+            depth + 1,
+            padding,
+        );
+    }
+    used
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn collect_list_reference_metadata(
+    lines: &[&str],
+    marker: Marker<'_>,
+    refs: Option<&mut ReferenceMap>,
+    mut tracker: Option<&mut destinations::DestinationTracker>,
+    profile: Profile,
+    depth: usize,
+    padding: &mut LazyLinePadding,
+    kept_reference_candidate: &mut bool,
+) -> usize {
+    let checkpoint = tracker.as_ref().map_or(0, |tracker| tracker.checkpoint());
+    let padding_checkpoint = padding.checkpoint();
+    let split = split_list_items_with_first_marker_tracked(
+        profile,
+        lines,
+        marker,
+        tracker.as_deref_mut(),
+        padding,
+        None,
+    );
+    let used = split.used.max(1);
+    *kept_reference_candidate |= lines[..used].iter().any(|line| line.contains("]:"));
+    if depth < MAX_BLOCK_NESTING_DEPTH
+        && let Some(refs) = refs
+    {
+        for (_, body) in &split.items {
+            let body_lines: Vec<&str> = body.iter().map(|line| line.as_ref()).collect();
+            collect_link_reference_metadata_at_depth(
+                &body_lines,
+                None,
+                Some(refs),
+                tracker.as_deref_mut(),
+                profile,
+                depth + 1,
+                padding,
+            );
+        }
+    }
+    if let Some(tracker) = &mut tracker {
+        tracker.restore(checkpoint);
+    }
+    padding.restore(padding_checkpoint);
+    used
+}
+
+/// Keep leaf metadata scanning off the recursive container stack so deeply
+/// nested footnotes, quotes and lists stay well within a small debug stack.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn scan_reference_metadata_until_container<'a>(
+    lines: &[&'a str],
+    mut i: usize,
+    mut consumed: Option<&mut ConsumedReferenceLines>,
+    mut refs: Option<&mut ReferenceMap>,
+    mut tracker: Option<&mut destinations::DestinationTracker>,
+    profile: Profile,
+    depth: usize,
+    padding: &mut LazyLinePadding,
+    kept_reference_candidate: &mut bool,
+) -> Option<(usize, ReferenceContainer<'a>)> {
     // Whether the current position is a lazy continuation of an open top-level
     // paragraph. A link reference definition can only be *defined* at a block
     // boundary; per CommonMark it cannot interrupt a paragraph. Tracking this
@@ -1387,7 +1571,6 @@ fn collect_link_reference_metadata_at_depth(
     // (e.g. `foo\n[bar]: /url\nbaz` dropped the middle line).
     let mut in_paragraph = false;
     let mut after_definition = false;
-    let mut kept_reference_candidate = false;
 
     while i < lines.len() {
         let line = lines[i];
@@ -1447,7 +1630,7 @@ fn collect_link_reference_metadata_at_depth(
                 && !(can_define_reference && looks_like_reference_definition(line))
             {
                 in_paragraph = true;
-                kept_reference_candidate |= scan_markdown_line(line).maybe_reference;
+                *kept_reference_candidate |= scan_markdown_line(line).maybe_reference;
                 i += 1;
                 continue;
             }
@@ -1516,37 +1699,7 @@ fn collect_link_reference_metadata_at_depth(
         // phantom-defined the label. Recurse at this source position so earlier
         // quoted definitions keep precedence over later top-level/list ones.
         if scan.maybe_blockquote && blockquote_marker_start(line) {
-            let checkpoint = tracker.as_ref().map_or(0, |tracker| tracker.checkpoint());
-            let padding_checkpoint = padding.checkpoint();
-            let (inner, used) = split_blockquote_lines_tracked(
-                profile,
-                &lines[i..],
-                tracker.as_deref_mut(),
-                padding,
-                None,
-            );
-            kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
-            i += used;
-            if depth < MAX_BLOCK_NESTING_DEPTH
-                && let Some(refs) = refs.as_deref_mut()
-            {
-                let inner_lines: Vec<&str> = inner.iter().map(|line| line.as_ref()).collect();
-                collect_link_reference_metadata_at_depth(
-                    &inner_lines,
-                    None,
-                    Some(refs),
-                    tracker.as_deref_mut(),
-                    profile,
-                    depth + 1,
-                    padding,
-                );
-            }
-            if let Some(tracker) = &mut tracker {
-                tracker.restore(checkpoint);
-            }
-            padding.restore(padding_checkpoint);
-            in_paragraph = false;
-            continue;
+            return Some((i, ReferenceContainer::Quote));
         }
 
         // HTML block contents are literal text, never reference definitions.
@@ -1567,24 +1720,7 @@ fn collect_link_reference_metadata_at_depth(
         // (which would silently delete the footnote). Resolve its nested
         // definitions after removing the note indent, in source order.
         if !in_paragraph && let Some((_, content)) = scan_footnote_definition(line) {
-            let (body, used) = footnote_body_lines(&lines[i..], content);
-            kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
-            if depth < MAX_BLOCK_NESTING_DEPTH
-                && let Some(refs) = refs.as_deref_mut()
-            {
-                collect_link_reference_metadata_at_depth(
-                    &body,
-                    None,
-                    Some(refs),
-                    tracker.as_deref_mut(),
-                    profile,
-                    depth + 1,
-                    padding,
-                );
-            }
-            i += used;
-            in_paragraph = false;
-            continue;
+            return Some((i, ReferenceContainer::Footnote { content }));
         }
 
         // A GFM table is a distinct block, so a definition after it is at a block
@@ -1604,7 +1740,7 @@ fn collect_link_reference_metadata_at_depth(
                 // This is the paragraph's first line, not its continuation.
                 // Reprocessing a rejected `===` with in_paragraph=true would
                 // wrongly close a setext heading and expose the next definition.
-                kept_reference_candidate |= scan_markdown_line(lines[i]).maybe_reference;
+                *kept_reference_candidate |= scan_markdown_line(lines[i]).maybe_reference;
                 i += 1;
             }
             continue;
@@ -1618,41 +1754,7 @@ fn collect_link_reference_metadata_at_depth(
             && let Some(marker) = list_marker(line)
             && (!in_paragraph || marker_interrupts_paragraph(&marker))
         {
-            let checkpoint = tracker.as_ref().map_or(0, |tracker| tracker.checkpoint());
-            let padding_checkpoint = padding.checkpoint();
-            let split = split_list_items_with_first_marker_tracked(
-                profile,
-                &lines[i..],
-                marker,
-                tracker.as_deref_mut(),
-                padding,
-                None,
-            );
-            let used = split.used.max(1);
-            kept_reference_candidate |= lines[i..i + used].iter().any(|line| line.contains("]:"));
-            if depth < MAX_BLOCK_NESTING_DEPTH
-                && let Some(refs) = refs.as_deref_mut()
-            {
-                for (_, body) in &split.items {
-                    let body_lines: Vec<&str> = body.iter().map(|line| line.as_ref()).collect();
-                    collect_link_reference_metadata_at_depth(
-                        &body_lines,
-                        None,
-                        Some(refs),
-                        tracker.as_deref_mut(),
-                        profile,
-                        depth + 1,
-                        padding,
-                    );
-                }
-            }
-            if let Some(tracker) = &mut tracker {
-                tracker.restore(checkpoint);
-            }
-            padding.restore(padding_checkpoint);
-            i += used;
-            in_paragraph = false;
-            continue;
+            return Some((i, ReferenceContainer::List(marker)));
         }
 
         // Extract a reference definition only at a block boundary, never as a
@@ -1691,7 +1793,7 @@ fn collect_link_reference_metadata_at_depth(
             {
                 tracker.malformed_reference(line);
             }
-            kept_reference_candidate = true;
+            *kept_reference_candidate = true;
         }
 
         // A setext underline (`===`/`---`) following paragraph text closes that
@@ -1713,7 +1815,7 @@ fn collect_link_reference_metadata_at_depth(
             || (in_paragraph && html_kind.is_some_and(|end| !end.interrupts_paragraph()));
         i += 1;
     }
-    kept_reference_candidate
+    None
 }
 
 fn push_consumed_reference_range(consumed: &mut ConsumedReferenceLines, range: Range<usize>) {
@@ -1978,40 +2080,50 @@ fn parse_blocks_bounded(
         );
     }
     if profiler.block_depth >= MAX_BLOCK_NESTING_DEPTH {
-        let kept = strip_consumed_references(profiler.profile, lines, &consumed);
-        let text = kept.join("\n");
-        let trimmed = trim_unicode_ws(&text);
-        if trimmed.is_empty() {
-            return Vec::new();
-        }
-        let checkpoint = profiler.destination_checkpoint();
-        if profiler.diagnostics_enabled() {
-            let mut offset = 0;
-            let parts: Vec<_> = kept
-                .iter()
-                .map(|line| {
-                    let part = (offset, *line);
-                    offset += line.len() + 1;
-                    part
-                })
-                .collect();
-            profiler.destination_parts(&text, &parts);
-            if let Some(tracker) = &mut profiler.destinations {
-                tracker.parse_limit(
-                    &[trimmed],
-                    "block_depth_limit",
-                    "block nesting limit reached; remaining block structure is rendered as one paragraph",
-                );
-            }
-        }
-        let inlines = parse_inlines_with_refs_profiled(trimmed, refs, profiler);
-        profiler.destination_restore(checkpoint);
-        return vec![Block::Paragraph(inlines)];
+        return parse_blocks_depth_fallback(lines, &consumed, refs, profiler);
     }
     profiler.block_depth += 1;
     let blocks = parse_blocks_with_reference_boundaries(lines, &consumed, refs, profiler);
     profiler.block_depth -= 1;
     blocks
+}
+
+#[inline(never)]
+fn parse_blocks_depth_fallback(
+    lines: &[&str],
+    consumed: &[Range<usize>],
+    refs: &ReferenceMap,
+    profiler: &mut ParseProfiler,
+) -> Vec<Block> {
+    let kept = strip_consumed_references(profiler.profile, lines, consumed);
+    let text = kept.join("\n");
+    let trimmed = trim_unicode_ws(&text);
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let checkpoint = profiler.destination_checkpoint();
+    if profiler.diagnostics_enabled() {
+        let mut offset = 0;
+        let parts: Vec<_> = kept
+            .iter()
+            .map(|line| {
+                let part = (offset, *line);
+                offset += line.len() + 1;
+                part
+            })
+            .collect();
+        profiler.destination_parts(&text, &parts);
+        if let Some(tracker) = &mut profiler.destinations {
+            tracker.parse_limit(
+                &[trimmed],
+                "block_depth_limit",
+                "block nesting limit reached; remaining block structure is rendered as one paragraph",
+            );
+        }
+    }
+    let inlines = parse_inlines_with_refs_profiled(trimmed, refs, profiler);
+    profiler.destination_restore(checkpoint);
+    vec![Block::Paragraph(inlines)]
 }
 
 #[derive(Clone, Copy)]
@@ -2178,85 +2290,15 @@ fn parse_blocks_with_refs_profiled(
         i = start;
         match container {
             BlockContainer::Footnote { id, content } => {
-                let started = profiler.checkpoint();
-                let checkpoint = profiler.destination_checkpoint();
-                let (body, used) = footnote_body_lines(&lines[i..], content);
-                let byte_len = body.iter().map(|line| line.len()).sum();
-                let inner_blocks = if footnote_body_is_plain_paragraph(profiler.profile, &body) {
-                    let mut text = String::new();
-                    let mut parts = profiler.destinations.is_some().then(Vec::new);
-                    for (index, line) in body.iter().enumerate() {
-                        // The plain-note shortcut historically trimmed the first
-                        // line after its marker. Keep those bytes stable when no
-                        // explicit hard break requires the physical-line parser.
-                        let line = if index == 0 {
-                            trim_end_space_tab(line)
-                        } else {
-                            *line
-                        };
-                        if index > 0 {
-                            text.push(' ');
-                        }
-                        if let Some(parts) = &mut parts {
-                            parts.push((text.len(), line));
-                        }
-                        text.push_str(line);
-                    }
-                    if let Some(parts) = parts {
-                        profiler.destination_parts(&text, &parts);
-                    }
-                    vec![Block::Paragraph(parse_inlines_with_refs_profiled(
-                        &text, refs, profiler,
-                    ))]
-                } else {
-                    parse_blocks_bounded(&body, refs, profiler)
-                };
-                profiler.record_since(
-                    "footnote_definition",
-                    used,
-                    byte_len,
-                    inner_blocks.len(),
-                    "parse one GFM footnote definition and its block content",
-                    started,
-                );
-                blocks.push(Block::FootnoteDefinition {
-                    id,
-                    blocks: inner_blocks,
-                });
-                profiler.destination_restore(checkpoint);
+                let (block, used) =
+                    parse_footnote_container(&lines[i..], id, content, refs, profiler);
+                blocks.push(block);
                 i += used;
             }
             BlockContainer::Quote => {
-                let started = profiler.checkpoint();
-                let checkpoint = profiler.destination_checkpoint();
-                let tab_checkpoint = profiler.literal_tabs.checkpoint();
-                let (inner, used) = split_blockquote_lines_tracked(
-                    profiler.profile,
-                    &lines[i..],
-                    profiler.destinations.as_mut(),
-                    &mut profiler.lazy_line_padding,
-                    Some(&mut profiler.literal_tabs),
-                );
+                let (block, used) = parse_blockquote_container(&lines[i..], refs, profiler);
+                blocks.push(block);
                 i += used;
-                let inner_line_count = inner.len();
-                let inner_bytes = if profiler.enabled {
-                    inner.iter().map(|line| line.len()).sum()
-                } else {
-                    0
-                };
-                let inner_str_refs: Vec<&str> = inner.iter().map(|s| s.as_ref()).collect();
-                let inner_blocks = parse_blocks_bounded(&inner_str_refs, refs, profiler);
-                profiler.record_since(
-                    "blockquote_block",
-                    inner_line_count,
-                    inner_bytes,
-                    inner_line_count + inner_blocks.len(),
-                    "parse one blockquote and recursively parse its inner blocks",
-                    started,
-                );
-                blocks.push(Block::BlockQuote(inner_blocks));
-                profiler.literal_tabs.restore_checkpoint(tab_checkpoint);
-                profiler.destination_restore(checkpoint);
             }
             BlockContainer::List(marker) => {
                 let started = profiler.checkpoint();
@@ -2285,6 +2327,111 @@ fn parse_blocks_with_refs_profiled(
         }
     }
     blocks
+}
+
+#[inline(never)]
+fn parse_plain_footnote_paragraph(
+    body: &[&str],
+    refs: &ReferenceMap,
+    profiler: &mut ParseProfiler,
+) -> Vec<Block> {
+    let mut text = String::new();
+    let mut parts = profiler.destinations.is_some().then(Vec::new);
+    for (index, line) in body.iter().enumerate() {
+        // The plain-note shortcut historically trimmed the first
+        // line after its marker. Keep those bytes stable when no
+        // explicit hard break requires the physical-line parser.
+        let line = if index == 0 {
+            trim_end_space_tab(line)
+        } else {
+            *line
+        };
+        if index > 0 {
+            text.push(' ');
+        }
+        if let Some(parts) = &mut parts {
+            parts.push((text.len(), line));
+        }
+        text.push_str(line);
+    }
+    if let Some(parts) = parts {
+        profiler.destination_parts(&text, &parts);
+    }
+    vec![Block::Paragraph(parse_inlines_with_refs_profiled(
+        &text, refs, profiler,
+    ))]
+}
+
+#[inline(never)]
+fn parse_footnote_container(
+    lines: &[&str],
+    id: String,
+    content: &str,
+    refs: &ReferenceMap,
+    profiler: &mut ParseProfiler,
+) -> (Block, usize) {
+    let started = profiler.checkpoint();
+    let checkpoint = profiler.destination_checkpoint();
+    let (body, used) = footnote_body_lines(lines, content);
+    let byte_len = body.iter().map(|line| line.len()).sum();
+    let inner_blocks = if footnote_body_is_plain_paragraph(profiler.profile, &body) {
+        parse_plain_footnote_paragraph(&body, refs, profiler)
+    } else {
+        parse_blocks_bounded(&body, refs, profiler)
+    };
+    profiler.record_since(
+        "footnote_definition",
+        used,
+        byte_len,
+        inner_blocks.len(),
+        "parse one GFM footnote definition and its block content",
+        started,
+    );
+    profiler.destination_restore(checkpoint);
+    (
+        Block::FootnoteDefinition {
+            id,
+            blocks: inner_blocks,
+        },
+        used,
+    )
+}
+
+#[inline(never)]
+fn parse_blockquote_container(
+    lines: &[&str],
+    refs: &ReferenceMap,
+    profiler: &mut ParseProfiler,
+) -> (Block, usize) {
+    let started = profiler.checkpoint();
+    let checkpoint = profiler.destination_checkpoint();
+    let tab_checkpoint = profiler.literal_tabs.checkpoint();
+    let (inner, used) = split_blockquote_lines_tracked(
+        profiler.profile,
+        lines,
+        profiler.destinations.as_mut(),
+        &mut profiler.lazy_line_padding,
+        Some(&mut profiler.literal_tabs),
+    );
+    let inner_line_count = inner.len();
+    let inner_bytes = if profiler.enabled {
+        inner.iter().map(|line| line.len()).sum()
+    } else {
+        0
+    };
+    let inner_str_refs: Vec<&str> = inner.iter().map(|s| s.as_ref()).collect();
+    let inner_blocks = parse_blocks_bounded(&inner_str_refs, refs, profiler);
+    profiler.record_since(
+        "blockquote_block",
+        inner_line_count,
+        inner_bytes,
+        inner_line_count + inner_blocks.len(),
+        "parse one blockquote and recursively parse its inner blocks",
+        started,
+    );
+    profiler.literal_tabs.restore_checkpoint(tab_checkpoint);
+    profiler.destination_restore(checkpoint);
+    (Block::BlockQuote(inner_blocks), used)
 }
 
 /// Consume a whole run of leaf blocks and return before descending into
@@ -4887,6 +5034,7 @@ fn split_list_items_with_first_marker_tracked<'a>(
     }
 }
 
+#[inline(never)]
 fn parse_list_profiled_with_first_marker(
     lines: &[&str],
     refs: &ReferenceMap,
@@ -6999,12 +7147,17 @@ fn parse_link_like(
     let mark = profiler.destination_mark();
     let previous_limit = profiler.inline_work.limit;
     let previous_bracket_link = std::mem::take(&mut profiler.inline_bracket_link);
+    let previous_protect = profiler.protect_punctuation;
+    if image {
+        profiler.protect_punctuation = false;
+    }
     let content = parse_inlines_chars_nested(
         &chars[i + 1..close],
         refs,
         InlineContext::LinkLabel,
         profiler,
     );
+    profiler.protect_punctuation = previous_protect;
     let nested_link = !image && (profiler.inline_bracket_link || contains_link(&content));
     profiler.inline_bracket_link =
         previous_bracket_link || (!nested_link && (profiler.inline_bracket_link || !image));
@@ -7257,12 +7410,17 @@ fn parse_reference_link_like(
     let mark = profiler.destination_mark();
     let previous_limit = profiler.inline_work.limit;
     let previous_bracket_link = std::mem::take(&mut profiler.inline_bracket_link);
+    let previous_protect = profiler.protect_punctuation;
+    if image {
+        profiler.protect_punctuation = false;
+    }
     let content = parse_inlines_chars_nested(
         &chars[i + 1..close],
         refs,
         InlineContext::LinkLabel,
         profiler,
     );
+    profiler.protect_punctuation = previous_protect;
     let nested_link = !image && (profiler.inline_bracket_link || contains_link(&content));
     profiler.inline_bracket_link =
         previous_bracket_link || (!nested_link && (profiler.inline_bracket_link || !image));
@@ -10975,6 +11133,35 @@ mod footnote_tests {
             }
         }
         assert_eq!(depth, MAX_BLOCK_NESTING_DEPTH + 1);
+    }
+
+    #[test]
+    fn nested_footnote_definitions_fit_in_a_bounded_debug_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let source = format!("{}leaf", "[^a]: ".repeat(1024));
+                let mut document = crate::parse_markdown(&source);
+                let mut depth = 0;
+                while let Some(block) = document.blocks.pop() {
+                    match block {
+                        Block::FootnoteDefinition { blocks, .. } => {
+                            depth += 1;
+                            document.blocks = blocks;
+                        }
+                        Block::Paragraph(inlines) => {
+                            assert!(inlines.iter().any(
+                                |inline| matches!(inline, Inline::Text(text) if text.contains("leaf"))
+                            ));
+                        }
+                        other => panic!("unexpected nested note content: {other:?}"),
+                    }
+                }
+                assert_eq!(depth, MAX_BLOCK_NESTING_DEPTH + 1);
+            })
+            .expect("spawn bounded-stack parser test thread")
+            .join()
+            .expect("bounded-stack nested footnote parse panicked");
     }
 }
 

@@ -1,0 +1,13 @@
+flowchart LR
+    subgraph Client[Client apps]
+        UI[Browser]
+    end
+    subgraph Backend[Application]
+        API[API] --> Worker[Worker]
+        subgraph Data["Data & storage"]
+            Cache[Cache]
+        end
+        Worker --> Cache
+    end
+    UI -->|request| API
+    Cache -. reply .-> UI

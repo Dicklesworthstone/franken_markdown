@@ -1,0 +1,12 @@
+classDiagram
+    direction LR
+    class Document {
+        +String title
+        +render() String
+    }
+    class Renderer {
+        <<interface>>
+        +render() String
+    }
+    Renderer <|.. HtmlRenderer : implements
+    Document "1" *-- "1" HtmlRenderer : renders

@@ -6,8 +6,8 @@
 use super::diagnostic::Admission;
 use super::{DiagramError, DiagramErrorKind};
 use super::{
-    FlowDirection, FlowEdge, FlowNode, NodeShape, SvgNum, assign_flowchart_layers, escape_svg_text,
-    get_edge_endpoints, layout_flowchart_nodes, layout_flowchart_returns,
+    FlowDirection, FlowEdge, FlowNode, NodeShape, SvgNum, assign_flowchart_layers, escape_svg_attr,
+    escape_svg_text, get_edge_endpoints, layout_flowchart_nodes, layout_flowchart_returns,
 };
 use std::collections::BTreeMap;
 
@@ -921,14 +921,86 @@ fn draw(diagram: &Diagram) -> Option<String> {
             &mut canvas_width,
             &mut canvas_height,
         );
-        let mut scenes = Vec::new();
-        for (relation, index) in diagram.relations.iter().zip(indices) {
+        let mut from_offsets = vec![0.0_f32; diagram.relations.len()];
+        let mut to_offsets = vec![0.0_f32; diagram.relations.len()];
+        let mut face_groups: BTreeMap<(&str, bool), Vec<(usize, f32)>> = BTreeMap::new();
+        for (rel_idx, (relation, &route_idx)) in diagram.relations.iter().zip(&indices).enumerate()
+        {
             let from = nodes.get(&relation.from)?;
             let to = nodes.get(&relation.to)?;
-            let (x1, y1, x2, y2) = get_edge_endpoints(from, to, diagram.direction);
+            let route = routes.get(route_idx)?.as_ref();
+            let (peer_for_from, peer_for_to) = if let Some(route) = route {
+                let rail_cross = if horizontal {
+                    route.points[2].1
+                } else {
+                    route.points[2].0
+                };
+                (rail_cross, rail_cross)
+            } else if horizontal {
+                (to.y + to.height / 2.0, from.y + from.height / 2.0)
+            } else {
+                (to.x + to.width / 2.0, from.x + from.width / 2.0)
+            };
+            face_groups
+                .entry((relation.from.as_str(), true))
+                .or_default()
+                .push((rel_idx, peer_for_from));
+            face_groups
+                .entry((relation.to.as_str(), false))
+                .or_default()
+                .push((rel_idx, peer_for_to));
+        }
+        for ((class_id, outgoing), mut group) in face_groups {
+            if group.len() < 2 {
+                continue;
+            }
+            group.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+            let node = nodes.get(class_id)?;
+            let face = if horizontal { node.height } else { node.width };
+            let count = group.len();
+            let max_step = if horizontal { 26.0 } else { 28.0 };
+            let step = ((face - 20.0).max(0.0) / (count - 1) as f32).min(max_step);
+            let start = -step * (count - 1) as f32 / 2.0;
+            for (slot, (rel_idx, _)) in group.into_iter().enumerate() {
+                let offset = start + slot as f32 * step;
+                if outgoing {
+                    from_offsets[rel_idx] = offset;
+                } else {
+                    to_offsets[rel_idx] = offset;
+                }
+            }
+        }
+        let mut scenes = Vec::new();
+        for (rel_idx, (relation, index)) in diagram.relations.iter().zip(indices).enumerate() {
+            let from = nodes.get(&relation.from)?;
+            let to = nodes.get(&relation.to)?;
+            let (mut x1, mut y1, mut x2, mut y2) = get_edge_endpoints(from, to, diagram.direction);
+            let (dfx, dfy) = if horizontal {
+                (0.0, from_offsets[rel_idx])
+            } else {
+                (from_offsets[rel_idx], 0.0)
+            };
+            let (dtx, dty) = if horizontal {
+                (0.0, to_offsets[rel_idx])
+            } else {
+                (to_offsets[rel_idx], 0.0)
+            };
+            x1 += dfx;
+            y1 += dfy;
+            x2 += dtx;
+            y2 += dty;
             let route = routes.get(index)?.as_ref();
             let points = if let Some(route) = route {
-                route.points.to_vec()
+                let mut pts = route.points.to_vec();
+                pts[0].0 += dfx;
+                pts[0].1 += dfy;
+                pts[1].0 += dfx;
+                pts[1].1 += dfy;
+                pts[4].0 += dtx;
+                pts[4].1 += dty;
+                pts[5].0 += dtx;
+                pts[5].1 += dty;
+                pts
             } else if horizontal {
                 let mid = (x1 + x2) / 2.0;
                 vec![(x1, y1), (mid, y1), (mid, y2), (x2, y2)]
@@ -1063,7 +1135,11 @@ fn draw(diagram: &Diagram) -> Option<String> {
                 SvgNum(y)
             ));
         }
-        svg.push_str("\" class=\"fmd-class-relation\"");
+        svg.push_str(&format!(
+            "\" class=\"fmd-class-relation\" data-edge-from=\"{}\" data-edge-to=\"{}\"",
+            escape_svg_attr(&relation.from),
+            escape_svg_attr(&relation.to)
+        ));
         if relation.dashed {
             svg.push_str(" stroke-dasharray=\"5,4\"");
         }
@@ -1078,11 +1154,12 @@ fn draw(diagram: &Diagram) -> Option<String> {
         let node = nodes.get(id)?;
         let layout = layouts.get(id)?;
         svg.push_str(&format!(
-            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-class-node\"/>\n",
+            "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-class-node\" data-node-id=\"{}\"/>\n",
             SvgNum(node.x),
             SvgNum(node.y),
             SvgNum(node.width),
-            SvgNum(node.height)
+            SvgNum(node.height),
+            escape_svg_attr(id)
         ));
         for offset in [layout.header, layout.header + layout.attributes_height] {
             svg.push_str(&format!(

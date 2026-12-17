@@ -1,0 +1,17 @@
+erDiagram
+    direction LR
+    CUSTOMER {
+        int id PK
+        string email UK
+    }
+    ORDER {
+        int id PK
+        int customer_id FK "Account owner"
+    }
+    LINE_ITEM {
+        int order_id PK, FK
+        int sku_id PK, FK
+    }
+    CUSTOMER ||--o{ ORDER : places
+    ORDER ||--|{ LINE_ITEM : contains
+    PRODUCT }o..o{ LINE_ITEM : "appears in"

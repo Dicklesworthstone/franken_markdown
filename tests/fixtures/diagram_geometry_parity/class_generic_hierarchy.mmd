@@ -1,0 +1,12 @@
+classDiagram
+    class Repository~T~ {
+        +findAll() List~T~
+    }
+    class SqlRepository {
+        +connect()
+    }
+    class Service {
+        +run()
+    }
+    Repository <|.. SqlRepository : implements
+    Service --> Repository : uses

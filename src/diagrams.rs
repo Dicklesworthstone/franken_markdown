@@ -566,10 +566,19 @@ fn render_styled_flow_graph(
                 ""
             };
 
+            let edge_meta = if state {
+                String::new()
+            } else {
+                format!(
+                    " data-edge-from=\"{}\" data-edge-to=\"{}\"",
+                    escape_svg_attr(&edge.from),
+                    escape_svg_attr(&edge.to)
+                )
+            };
             if let Some(route) = return_route {
                 let [a, b, c, d, e, f] = route.points;
                 svg.push_str(&format!(
-                    "<path d=\"M {} {} L {} {} L {} {} L {} {} L {} {} L {} {}\" class=\"fmd-edge-path\"{dash_attr}{edge_style} />\n",
+                    "<path d=\"M {} {} L {} {} L {} {} L {} {} L {} {} L {} {}\" class=\"fmd-edge-path\"{edge_meta}{dash_attr}{edge_style} />\n",
                     SvgNum(a.0), SvgNum(a.1),
                     SvgNum(b.0), SvgNum(b.1),
                     SvgNum(c.0), SvgNum(c.1),
@@ -579,7 +588,7 @@ fn render_styled_flow_graph(
                 ));
             } else if (x1 - x2).abs() < 2.0 || (y1 - y2).abs() < 2.0 {
                 svg.push_str(&format!(
-                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" class=\"fmd-edge-path\"{dash_attr}{edge_style} />\n",
+                    "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" class=\"fmd-edge-path\"{edge_meta}{dash_attr}{edge_style} />\n",
                     SvgNum(x1),
                     SvgNum(y1),
                     SvgNum(x2),
@@ -597,7 +606,7 @@ fn render_styled_flow_graph(
                     }
                 };
                 svg.push_str(&format!(
-                    "<path d=\"M {} {} C {} {}, {} {}, {} {}\" class=\"fmd-edge-path\"{dash_attr}{edge_style} />\n",
+                    "<path d=\"M {} {} C {} {}, {} {}, {} {}\" class=\"fmd-edge-path\"{edge_meta}{dash_attr}{edge_style} />\n",
                     SvgNum(x1),
                     SvgNum(y1),
                     SvgNum(cx1),
@@ -645,10 +654,15 @@ fn render_styled_flow_graph(
                 .get(id)
                 .map_or_else(String::new, flowchart_style::Style::text_attribute);
 
+            let node_id_attr = if state {
+                String::new()
+            } else {
+                format!(" data-node-id=\"{}\"", escape_svg_attr(id))
+            };
             match node.shape {
                 NodeShape::Rectangle => {
                     svg.push_str(&format!(
-                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rect\"{shape_style} />\n",
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rect\"{node_id_attr}{shape_style} />\n",
                         SvgNum(node.x),
                         SvgNum(node.y),
                         SvgNum(node.width),
@@ -657,7 +671,7 @@ fn render_styled_flow_graph(
                 }
                 NodeShape::Rounded | NodeShape::Stadium => {
                     svg.push_str(&format!(
-                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rounded\"{shape_style} />\n",
+                        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-node-rounded\"{node_id_attr}{shape_style} />\n",
                         SvgNum(node.x),
                         SvgNum(node.y),
                         SvgNum(node.width),
@@ -677,14 +691,14 @@ fn render_styled_flow_graph(
                         SvgNum(cy)
                     );
                     svg.push_str(&format!(
-                        "<polygon points=\"{}\" class=\"fmd-node-diamond\"{shape_style} />\n",
+                        "<polygon points=\"{}\" class=\"fmd-node-diamond\"{node_id_attr}{shape_style} />\n",
                         pts
                     ));
                 }
                 NodeShape::Circle => {
                     let r = (node.width.min(node.height) / 2.0).max(18.0);
                     svg.push_str(&format!(
-                        "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"fmd-node-rounded\"{shape_style} />\n",
+                        "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" class=\"fmd-node-rounded\"{node_id_attr}{shape_style} />\n",
                         SvgNum(cx),
                         SvgNum(cy),
                         SvgNum(r)
@@ -799,15 +813,38 @@ fn layout_flowchart_nodes(
             }
             max_h = curr_y - layer_gap + margin;
 
-            // Center layers horizontally
-            for node_ids in layers.values() {
+            // Align each layer horizontally: center layer 0 (and layers without
+            // direct predecessors), and align subsequent layers to their direct
+            // predecessors' barycenter within [margin, max_w - margin] so spine
+            // chains stay aligned under their parent instead of drifting toward
+            // unrelated sibling branches.
+            for (&layer, node_ids) in &layers {
                 let layer_w: f32 = node_ids
                     .iter()
                     .filter_map(|id| nodes.get(id))
                     .map(|n| n.width)
                     .sum::<f32>()
                     + (node_ids.len().saturating_sub(1) as f32) * node_gap;
-                let offset = (max_w - layer_w) / 2.0 - margin;
+                let max_offset = (max_w - layer_w - 2.0 * margin).max(0.0);
+                let mut offset = (max_w - layer_w) / 2.0 - margin;
+                if layer > 0 && max_offset > 0.0 {
+                    let mut delta_sum = 0.0f32;
+                    let mut count = 0usize;
+                    for edge in edges {
+                        if let (Some(from), Some(to)) = (nodes.get(&edge.from), nodes.get(&edge.to))
+                            && to.layer == layer
+                            && from.layer + 1 == layer
+                        {
+                            let from_cx = from.x + from.width / 2.0;
+                            let to_cx = to.x + to.width / 2.0;
+                            delta_sum += from_cx - to_cx;
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        offset = (delta_sum / count as f32).clamp(0.0, max_offset);
+                    }
+                }
                 if offset > 0.0 {
                     for id in node_ids {
                         if let Some(node) = nodes.get_mut(id) {
@@ -847,15 +884,35 @@ fn layout_flowchart_nodes(
             }
             max_w = curr_x - layer_gap + margin;
 
-            // Center layers vertically
-            for node_ids in layers.values() {
+            // Align each layer vertically using direct predecessor barycenters
+            // within [margin, max_h - margin] (falling back to centering).
+            for (&layer, node_ids) in &layers {
                 let layer_h: f32 = node_ids
                     .iter()
                     .filter_map(|id| nodes.get(id))
                     .map(|n| n.height)
                     .sum::<f32>()
                     + (node_ids.len().saturating_sub(1) as f32) * node_gap;
-                let offset = (max_h - layer_h) / 2.0 - margin;
+                let max_offset = (max_h - layer_h - 2.0 * margin).max(0.0);
+                let mut offset = (max_h - layer_h) / 2.0 - margin;
+                if layer > 0 && max_offset > 0.0 {
+                    let mut delta_sum = 0.0f32;
+                    let mut count = 0usize;
+                    for edge in edges {
+                        if let (Some(from), Some(to)) = (nodes.get(&edge.from), nodes.get(&edge.to))
+                            && to.layer == layer
+                            && from.layer + 1 == layer
+                        {
+                            let from_cy = from.y + from.height / 2.0;
+                            let to_cy = to.y + to.height / 2.0;
+                            delta_sum += from_cy - to_cy;
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        offset = (delta_sum / count as f32).clamp(0.0, max_offset);
+                    }
+                }
                 if offset > 0.0 {
                     for id in node_ids {
                         if let Some(node) = nodes.get_mut(id) {
@@ -1214,6 +1271,24 @@ fn decode_mermaid_label(source: &str, limit: usize) -> Option<String> {
 fn escape_svg_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     push_escaped_svg_text(s, &mut out);
+    out
+}
+
+fn escape_svg_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            _ => out.push(ch),
+        }
+    }
     out
 }
 

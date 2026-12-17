@@ -8,8 +8,8 @@
 
 use super::flowchart::{ParsedGraph, Subgraph};
 use super::{
-    FlowDirection, FlowEdge, FlowNode, NodeShape, SvgNum, assign_flowchart_layers, escape_svg_text,
-    flowchart_label_width,
+    FlowDirection, FlowEdge, FlowNode, NodeShape, SvgNum, assign_flowchart_layers, escape_svg_attr,
+    escape_svg_text, flowchart_label_width,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
@@ -349,21 +349,28 @@ impl Scene {
             // Every crossed boundary inherits its parent's direction. The
             // endpoint's own group has already ended this branch at its box.
             debug_assert_eq!(layout.direction, direction);
-            let rail = layout.slots.get(&edge)?.rail?;
-            let gap = self.gap(container, child, edge, outgoing)?;
+            let slot = layout.slots.get(&edge)?;
             let last = *points.last()?;
-            append(
-                &mut points,
-                point(is_horizontal, gap, cross(is_horizontal, last)),
-            );
-            append(&mut points, point(is_horizontal, gap, rail));
             let boundary = layout.bounds.primary_start(is_horizontal)
                 + if end {
                     layout.bounds.primary_size(is_horizontal)
                 } else {
                     0.0
                 };
-            append(&mut points, point(is_horizontal, boundary, rail));
+            if let Some(rail) = slot.rail {
+                let gap = self.gap(container, child, edge, outgoing)?;
+                append(
+                    &mut points,
+                    point(is_horizontal, gap, cross(is_horizontal, last)),
+                );
+                append(&mut points, point(is_horizontal, gap, rail));
+                append(&mut points, point(is_horizontal, boundary, rail));
+            } else {
+                append(
+                    &mut points,
+                    point(is_horizontal, boundary, cross(is_horizontal, last)),
+                );
+            }
             child = Child::Group(container);
             container = self.parents[container];
         }
@@ -396,7 +403,16 @@ impl Scene {
                     .map(|_| point(is_horizontal, (depart + arrive) / 2.0, rail))
             } else {
                 append(&mut points, point(is_horizontal, depart, to_cross));
-                None
+                self.edges[edge].label.as_ref().and_then(|_| {
+                    let layout = &self.containers[ancestor];
+                    let to_layer = layout.layers.get(layout.child_layers.get(&to_child)?)?;
+                    let target_edge = if forward(layout.direction) {
+                        to_layer.0
+                    } else {
+                        to_layer.1
+                    };
+                    Some(point(is_horizontal, (depart + target_edge) / 2.0, to_cross))
+                })
             };
             for target in target.into_iter().rev() {
                 append(&mut points, target);
@@ -493,31 +509,6 @@ fn layout_container(
             },
         ));
     }
-    let gap = 40.0 + relevant.len() as f32 * SLOT_STEP * 2.0;
-    let max_label = relevant
-        .iter()
-        .filter(|&&edge| {
-            let (from, to) = endpoints[edge];
-            children_of[from].is_some() && children_of[to].is_some()
-        })
-        .filter_map(|&edge| edges[edge].label.as_deref())
-        .map(flowchart_label_width)
-        .fold(0.0, f32::max);
-    let primary_padding = gap + if is_horizontal { max_label / 2.0 } else { 0.0 };
-    let primary_content = layers
-        .values()
-        .map(|layer| {
-            layer
-                .iter()
-                .map(|(_, rect)| rect.primary_size(is_horizontal))
-                .fold(0.0, f32::max)
-        })
-        .sum::<f32>()
-        + (layers.len().saturating_sub(1)) as f32 * gap;
-    let mut primary_size = primary_content + 2.0 * primary_padding;
-    if is_horizontal {
-        primary_size = primary_size.max(title_width + 2.0 * PADDING);
-    }
     let body_cross = layers
         .values()
         .map(|layer| {
@@ -534,10 +525,153 @@ fn layout_container(
     } else {
         (title_width + 2.0 * PADDING).max(160.0)
     });
+
+    // Precompute each child's cross-axis center so direct labeled vertical
+    // edges can verify that their centered caption stays inside the container.
+    let mut child_cross_center = BTreeMap::new();
+    for list in layers.values() {
+        let layer_cross = list
+            .iter()
+            .map(|(_, rect)| rect.cross_size(is_horizontal))
+            .sum::<f32>()
+            + list.len().saturating_sub(1) as f32 * NODE_GAP;
+        let mut cross = (body_cross - layer_cross) / 2.0;
+        for &(child, rect) in list {
+            child_cross_center.insert(child, cross + rect.cross_size(is_horizontal) / 2.0);
+            cross += rect.cross_size(is_horizontal) + NODE_GAP;
+        }
+    }
+
+    // Decide which relevant edges stay direct (either adjacent-layer internal
+    // edges or title-free boundary pass-throughs) versus allocating a side rail.
+    let last_layer = layers.keys().next_back().copied().unwrap_or(0);
+    let mut pairs = BTreeSet::new();
+    let mut direct_labeled_gaps = BTreeSet::new();
+    let mut boundary_ports = BTreeSet::new();
+    let mut direct_flags = Vec::with_capacity(relevant.len());
+    let mut gap_orders = Vec::with_capacity(relevant.len());
+    let mut gap_edge_count = 0usize;
+    let mut has_rail = false;
+    let mut max_rail_order = 0usize;
+    let mut max_rail_label: f32 = 0.0;
+    let mut direct_gap_label_widths = BTreeMap::<usize, f32>::new();
+
+    for &edge in &relevant {
+        let (from, to) = endpoints[edge];
+        let (direct, uses_gap) = match (children_of[from], children_of[to]) {
+            (Some(a), Some(b)) if a != b => {
+                let adjacent = child_layers[&b] == child_layers[&a] + 1 && pairs.insert((from, to));
+                if !adjacent {
+                    (false, true)
+                } else if let Some(label) = edges[edge].label.as_deref() {
+                    let label_w = flowchart_label_width(label);
+                    let fits_cross = if is_horizontal {
+                        true
+                    } else {
+                        endpoint_children[to] == b
+                            && child_cross_center.get(&b).is_some_and(|&cx| {
+                                cx - label_w / 2.0 >= 4.0 && cx + label_w / 2.0 <= body_cross - 4.0
+                            })
+                    };
+                    if fits_cross && direct_labeled_gaps.insert(child_layers[&a]) {
+                        let entry = direct_gap_label_widths
+                            .entry(child_layers[&a])
+                            .or_insert(0.0);
+                        *entry = entry.max(label_w);
+                        (true, true)
+                    } else {
+                        (false, true)
+                    }
+                } else {
+                    (true, true)
+                }
+            }
+            (Some(a), None) => {
+                let title_free_exit = is_horizontal || dir == FlowDirection::TopToBottom;
+                if title_free_exit
+                    && child_layers[&a] == last_layer
+                    && boundary_ports.insert((a, true))
+                {
+                    (true, false)
+                } else {
+                    (false, true)
+                }
+            }
+            (None, Some(b)) => {
+                let title_free_entry = is_horizontal || dir == FlowDirection::BottomToTop;
+                if title_free_entry && child_layers[&b] == 0 && boundary_ports.insert((b, false)) {
+                    (true, false)
+                } else {
+                    (false, true)
+                }
+            }
+            _ => (false, true),
+        };
+        let order = if uses_gap {
+            let current = gap_edge_count;
+            gap_edge_count += 1;
+            current
+        } else {
+            0
+        };
+        if !direct {
+            has_rail = true;
+            max_rail_order = max_rail_order.max(order);
+            if children_of[from].is_some()
+                && children_of[to].is_some()
+                && let Some(label) = edges[edge].label.as_deref()
+            {
+                max_rail_label = max_rail_label.max(flowchart_label_width(label));
+            }
+        }
+        direct_flags.push(direct);
+        gap_orders.push(order);
+    }
+
+    let base_gap = 40.0 + gap_edge_count as f32 * SLOT_STEP * 2.0;
+    let layer_gap = |layer: usize| -> f32 {
+        let mut g = base_gap;
+        if let Some(&label_w) = direct_gap_label_widths.get(&layer) {
+            let min_for_label = if is_horizontal {
+                12.0 + gap_edge_count as f32 * SLOT_STEP + label_w + 20.0
+            } else {
+                12.0 + gap_edge_count as f32 * SLOT_STEP + 28.0
+            };
+            g = g.max(min_for_label);
+        }
+        g
+    };
+    let primary_padding = if has_rail {
+        (24.0 + max_rail_order as f32 * SLOT_STEP).max(PADDING)
+            + if is_horizontal {
+                max_rail_label / 2.0
+            } else {
+                0.0
+            }
+    } else {
+        PADDING
+    };
+    let mut primary_content = 0.0f32;
+    let layer_keys: Vec<usize> = layers.keys().copied().collect();
+    for (idx, &layer) in layer_keys.iter().enumerate() {
+        let list = &layers[&layer];
+        primary_content += list
+            .iter()
+            .map(|(_, rect)| rect.primary_size(is_horizontal))
+            .fold(0.0, f32::max);
+        if idx + 1 < layer_keys.len() {
+            primary_content += layer_gap(layer);
+        }
+    }
+    let mut primary_size = primary_content + 2.0 * primary_padding;
+    if is_horizontal {
+        primary_size = primary_size.max(title_width + 2.0 * PADDING);
+    }
     let mut placements = Vec::with_capacity(children.len());
     let mut layer_ranges = BTreeMap::new();
     let mut primary = (primary_size - primary_content) / 2.0;
-    for (&layer, list) in &layers {
+    for (idx, &layer) in layer_keys.iter().enumerate() {
+        let list = &layers[&layer];
         let size = list
             .iter()
             .map(|(_, rect)| rect.primary_size(is_horizontal))
@@ -566,21 +700,15 @@ fn layout_container(
             placements.push(Placement { child, rect });
             cross += rect.cross_size(is_horizontal) + NODE_GAP;
         }
-        primary += size + gap;
+        if idx + 1 < layer_keys.len() {
+            primary += size + layer_gap(layer);
+        }
     }
     let mut slots = BTreeMap::new();
-    let mut pairs = BTreeSet::new();
     let mut next_rail = body_cross;
-    for (order, edge) in relevant.into_iter().enumerate() {
+    let mut last_rail_edge = body_cross;
+    for ((edge, direct), order) in relevant.into_iter().zip(direct_flags).zip(gap_orders) {
         let (from, to) = endpoints[edge];
-        let direct = match (children_of[from], children_of[to]) {
-            (Some(a), Some(b)) if a != b => {
-                child_layers[&b] == child_layers[&a] + 1
-                    && edges[edge].label.is_none()
-                    && pairs.insert((from, to))
-            }
-            _ => false,
-        };
         let rail = if direct {
             None
         } else {
@@ -594,12 +722,17 @@ fn layout_container(
                 8.0
             };
             let rail = next_rail + half;
-            next_rail = rail + half + 16.0;
+            last_rail_edge = rail + half;
+            next_rail = last_rail_edge + 16.0;
             Some(rail + if is_horizontal { header } else { 0.0 })
         };
         slots.insert(edge, Slot { order, rail });
     }
-    let cross_size = next_rail + PADDING;
+    let cross_size = if has_rail {
+        last_rail_edge + PADDING
+    } else {
+        body_cross
+    };
     let bounds = if is_horizontal {
         Rect {
             width: primary_size,
@@ -631,7 +764,7 @@ fn layout_container(
             if is_horizontal {
                 primary_size / 2.0
             } else {
-                body_cross / 2.0
+                cross_size / 2.0
             },
             header / 2.0,
         ),
@@ -668,7 +801,7 @@ pub(super) fn render(
         // Keep shapes and text at the SVG root: the shared Flow inventory
         // deliberately accepts a closed primitive vocabulary, without groups.
         writeln!(svg, "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"6\" class=\"fmd-subgraph-box\" data-subgraph-id=\"{}\"{shape_style}/>",
-            SvgNum(rect.x), SvgNum(rect.y), SvgNum(rect.width), SvgNum(rect.height), escape_svg_text(&group.id)).ok()?;
+            SvgNum(rect.x), SvgNum(rect.y), SvgNum(rect.width), SvgNum(rect.height), escape_svg_attr(&group.id)).ok()?;
         writeln!(
             svg,
             "<text x=\"{}\" y=\"{}\" class=\"fmd-subgraph-title\"{text_style}>{}</text>",
@@ -690,7 +823,13 @@ pub(super) fn render(
             )
             .ok()?;
         }
-        svg.push_str("\" class=\"fmd-edge-path\"");
+        write!(
+            svg,
+            "\" class=\"fmd-edge-path\" data-edge-from=\"{}\" data-edge-to=\"{}\"",
+            escape_svg_attr(&edge.from),
+            escape_svg_attr(&edge.to)
+        )
+        .ok()?;
         if edge.dashed {
             svg.push_str(" stroke-dasharray=\"4,4\"");
         }
@@ -749,7 +888,7 @@ fn draw_node(
         style.map_or_else(String::new, super::flowchart_style::Style::shape_attribute);
     let text_style = style.map_or_else(String::new, super::flowchart_style::Style::text_attribute);
     let (cx, cy) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-    let id = escape_svg_text(id);
+    let id = escape_svg_attr(id);
     match node.shape {
         NodeShape::Rectangle | NodeShape::Rounded | NodeShape::Stadium => {
             let radius = if node.shape == NodeShape::Rectangle {

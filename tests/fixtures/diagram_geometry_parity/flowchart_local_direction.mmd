@@ -1,0 +1,10 @@
+flowchart LR
+    subgraph Review[Review]
+        direction TB
+        A[Draft] --> B[Audit]
+    end
+    subgraph Deploy[Deploy]
+        direction LR
+        C[Build] --> D[Ship]
+    end
+    Review --> Deploy

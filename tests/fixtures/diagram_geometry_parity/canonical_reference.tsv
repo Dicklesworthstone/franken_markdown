@@ -1,0 +1,113 @@
+# Canonical Mermaid reference geometry extracted from frankenmermaid (v0.7.0, rev d174a9bb)
+# Crates: fm-core, fm-parser, fm-layout (layout_diagram).
+# Consumed as static test data by tests/diagram_geometry_parity.rs without adding any parser dependency.
+#
+# Record formats (tab-separated):
+#   CASE    name  family  direction  canvas_w  canvas_h
+#   NODE    name  id  label  rank  order  nx  ny  nw  nh  member_tokens_pipe_sep
+#   CLUSTER name  id  title  members_comma_sep  nx  ny  nw  nh
+#   EDGE    name  from  to  authored_from  authored_to  label  start_nx  start_ny  end_nx  end_ny
+CASE	flowchart_subgraph	flowchart	TB	246.699997	586.099976
+NODE	flowchart_subgraph	A	User	0	0	0.293879	0.129756	0.412242	0.079338	
+NODE	flowchart_subgraph	B	Browser	1	0	0.247061	0.318290	0.505878	0.079338	
+NODE	flowchart_subgraph	C	API	1	0	0.297325	0.636581	0.405351	0.079338	
+NODE	flowchart_subgraph	D	Database	2	0	0.226996	0.825115	0.546007	0.079338	
+CLUSTER	flowchart_subgraph	Frontend	Frontend	A,B	0.133563	0.047773	0.732874	0.397628
+CLUSTER	flowchart_subgraph	Backend	Backend	C,D	0.113498	0.554598	0.773004	0.397628
+EDGE	flowchart_subgraph	A	B	A	B		0.500000	0.209094	0.500000	0.318290
+EDGE	flowchart_subgraph	C	D	C	D		0.500000	0.715919	0.500000	0.825115
+EDGE	flowchart_subgraph	B	C	B	C		0.500000	0.397628	0.500000	0.636581
+CASE	flowchart_nested_groups_lr	flowchart	LR	908.685059	258.600006
+NODE	flowchart_nested_groups_lr	UI	Browser	0	0	0.061628	0.541763	0.137341	0.179814	
+NODE	flowchart_nested_groups_lr	API	API	1	0	0.383422	0.541763	0.110049	0.179814	
+NODE	flowchart_nested_groups_lr	Worker	Worker	2	0	0.563903	0.541763	0.130986	0.179814	
+NODE	flowchart_nested_groups_lr	Cache	Cache	3	0	0.796134	0.541763	0.124631	0.179814	
+CLUSTER	flowchart_nested_groups_lr	Client	Client apps	UI	0.030814	0.355955	0.198969	0.473898
+CLUSTER	flowchart_nested_groups_lr	Backend	Application	API,Worker,Cache	0.352608	0.108275	0.616578	0.783449
+CLUSTER	flowchart_nested_groups_lr	Data	Data & storage	Cache	0.765320	0.355955	0.186258	0.473898
+EDGE	flowchart_nested_groups_lr	API	Worker	API	Worker		0.493471	0.631671	0.563903	0.631671
+EDGE	flowchart_nested_groups_lr	Worker	Cache	Worker	Cache		0.694889	0.631671	0.796134	0.631671
+EDGE	flowchart_nested_groups_lr	UI	API	UI	API	request	0.198969	0.631671	0.383422	0.631671
+EDGE	flowchart_nested_groups_lr	Cache	UI	Cache	UI	reply	0.796134	0.586717	0.198969	0.586717
+CASE	flowchart_group_boundary_tb	flowchart	TB	236.800003	807.099976
+NODE	flowchart_group_boundary_tb	Start	Start	0	0	0.281778	0.034692	0.436444	0.057614	
+NODE	flowchart_group_boundary_tb	A	Parse	1	0	0.267842	0.231136	0.464316	0.057614	
+NODE	flowchart_group_boundary_tb	B	Validate	2	0	0.236486	0.368046	0.527027	0.057614	
+NODE	flowchart_group_boundary_tb	C	Plan	2	0	0.288746	0.599182	0.422508	0.057614	
+NODE	flowchart_group_boundary_tb	D	Render	3	0	0.250422	0.736092	0.499155	0.057614	
+NODE	flowchart_group_boundary_tb	Finish	Finish	3	0	0.264358	0.907694	0.471284	0.057614	
+CLUSTER	flowchart_group_boundary_tb	Left	First stage	A,B	0.118243	0.171602	0.763514	0.288750
+CLUSTER	flowchart_group_boundary_tb	Right	Second stage	C,D	0.132179	0.539648	0.735642	0.288750
+EDGE	flowchart_group_boundary_tb	Start	A	Start	Left		0.569833	0.092306	0.569833	0.171602
+EDGE	flowchart_group_boundary_tb	A	B	A	B		0.500000	0.288750	0.500000	0.368046
+EDGE	flowchart_group_boundary_tb	C	D	C	D		0.500000	0.656796	0.500000	0.736092
+EDGE	flowchart_group_boundary_tb	A	C	Left	Right		0.500000	0.460352	0.500000	0.539648
+EDGE	flowchart_group_boundary_tb	C	Finish	Right	Finish		0.500000	0.828398	0.500000	0.907694
+CASE	flowchart_local_direction	flowchart	LR	604.400024	289.049988
+NODE	flowchart_local_direction	A	Draft	0	0	0.094019	0.263103	0.170996	0.160872	
+NODE	flowchart_local_direction	B	Audit	1	0	0.092654	0.645390	0.173726	0.160872	
+NODE	flowchart_local_direction	C	Build	1	0	0.464924	0.454247	0.170996	0.160872	
+NODE	flowchart_local_direction	D	Ship	2	0	0.741810	0.454247	0.165536	0.160872	
+CLUSTER	flowchart_local_direction	Review	Review	A,B	0.046327	0.096869	0.266380	0.806262
+CLUSTER	flowchart_local_direction	Deploy	Deploy	C,D	0.418597	0.288012	0.535076	0.423975
+EDGE	flowchart_local_direction	A	B	A	B		0.179517	0.423975	0.179517	0.645390
+EDGE	flowchart_local_direction	C	D	C	D		0.635920	0.534683	0.741810	0.534683
+EDGE	flowchart_local_direction	A	C	Review	Deploy		0.312707	0.500000	0.418597	0.500000
+CASE	class_inheritance	class	TB	371.168762	364.500000
+NODE	class_inheritance	Animal	Animal	0	0	0.287723	0.076818	0.449560	0.335391	int age|String gender|isMammal()
+NODE	class_inheritance	Duck	Duck	1	0	0.075437	0.587792	0.395684	0.335391	String beakColor|swim()|quack()
+NODE	class_inheritance	Fish	Fish	1	1	0.578889	0.587792	0.345673	0.279835	int sizeInFeet|canEat()
+EDGE	class_inheritance	Animal	Duck	Animal	Duck		0.493643	0.412208	0.273279	0.587792
+EDGE	class_inheritance	Animal	Fish	Animal	Fish		0.531362	0.412208	0.751726	0.587792
+CASE	class_basic	class	TB	169.250000	283.500000
+NODE	class_basic	Animal	Animal	0	0	0.165436	0.098765	0.669129	0.288360	name
+NODE	class_basic	Dog	Dog	1	0	0.204579	0.612875	0.590842	0.288360	bark()
+EDGE	class_basic	Animal	Dog	Animal	Dog		0.500000	0.387125	0.500000	0.612875
+CASE	class_child_inherits_parent	class	TB	301.049988	213.000000
+NODE	class_child_inherits_parent	Duck	Duck	0	0	0.093008	0.131455	0.348779	0.218310	
+NODE	class_child_inherits_parent	Animal	Animal	1	0	0.316019	0.650235	0.376183	0.218310	
+NODE	class_child_inherits_parent	Fish	Fish	0	1	0.574655	0.131455	0.332337	0.218310	
+EDGE	class_child_inherits_parent	Duck	Animal	Duck	Animal		0.267397	0.349765	0.480859	0.650235
+EDGE	class_child_inherits_parent	Fish	Animal	Fish	Animal		0.740824	0.349765	0.527363	0.650235
+CASE	class_interface_composition_lr	class	LR	495.808716	298.875000
+NODE	class_interface_composition_lr	Document	Document	0	0	0.056473	0.093685	0.283111	0.341280	String title|render()
+NODE	class_interface_composition_lr	Renderer	Renderer	0	1	0.056473	0.568800	0.283111	0.337516	render()|<<interface>>
+NODE	class_interface_composition_lr	HtmlRenderer	HtmlRenderer	1	0	0.625259	0.423149	0.318268	0.155583	
+EDGE	class_interface_composition_lr	Renderer	HtmlRenderer	Renderer	HtmlRenderer	implements	0.339584	0.737558	0.625259	0.544437
+EDGE	class_interface_composition_lr	Document	HtmlRenderer	Document	HtmlRenderer	renders	0.339584	0.264325	0.625259	0.457445
+CASE	class_generic_hierarchy	class	TB	223.699997	429.250000
+NODE	class_generic_hierarchy	Repository	Repository<T>	1	0	0.125168	0.404776	0.749665	0.190448	findAll()
+NODE	class_generic_hierarchy	SqlRepository	SqlRepository	2	0	0.136232	0.744321	0.727537	0.190448	connect()
+NODE	class_generic_hierarchy	Service	Service	0	0	0.228431	0.065230	0.543138	0.190448	run()
+EDGE	class_generic_hierarchy	Repository	SqlRepository	Repository	SqlRepository	implements	0.500000	0.595224	0.500000	0.744321
+EDGE	class_generic_hierarchy	Service	Repository	Service	Repository	uses	0.500000	0.255679	0.500000	0.404776
+CASE	class_aliased_members	class	TB	214.625000	283.500000
+NODE	class_aliased_members	Animal	Living record	0	0	0.130460	0.098765	0.739080	0.288360	int age
+NODE	class_aliased_members	Duck	Duck	1	0	0.255387	0.612875	0.489225	0.288360	quack()
+EDGE	class_aliased_members	Animal	Duck	Animal	Duck	specializes	0.500000	0.387125	0.500000	0.612875
+CASE	er_relationships	er	TB	384.746307	432.100006
+NODE	er_relationships	CUSTOMER	CUSTOMER	0	0	0.116626	0.064800	0.369399	0.177737	string|name|string|id
+NODE	er_relationships	ORDER	ORDER	1	0	0.072775	0.446193	0.457100	0.177737	int|orderNumber|date|created
+NODE	er_relationships	LINE-ITEM	LINE-ITEM	2	0	0.114481	0.827586	0.373688	0.107614	
+NODE	er_relationships	PRODUCT	PRODUCT	0	1	0.589990	0.064800	0.337235	0.107614	
+EDGE	er_relationships	CUSTOMER	ORDER	CUSTOMER	ORDER	places	0.301325	0.242536	0.301325	0.446193
+EDGE	er_relationships	ORDER	LINE-ITEM	ORDER	LINE-ITEM	contains	0.301325	0.623930	0.267537	0.827586
+EDGE	er_relationships	PRODUCT	LINE-ITEM	PRODUCT	LINE-ITEM	references	0.758607	0.172414	0.335114	0.827586
+CASE	er_basic	er	TB	199.774994	419.799988
+NODE	er_basic	USER	USER	0	0	0.156681	0.066698	0.686638	0.225822	int|id|string|name|string|email
+NODE	er_basic	ORDER	ORDER	1	0	0.216556	0.502144	0.566888	0.110767	
+NODE	er_basic	LINE_ITEM	LINE_ITEM	2	0	0.140158	0.822535	0.719685	0.110767	
+EDGE	er_basic	USER	ORDER	USER	ORDER	places	0.500000	0.292520	0.500000	0.502144
+EDGE	er_basic	ORDER	LINE_ITEM	ORDER	LINE_ITEM	contains	0.500000	0.612911	0.500000	0.822535
+CASE	er_direction_lr	er	LR	903.037292	219.300003
+NODE	er_direction_lr	CUSTOMER	CUSTOMER	0	0	0.031006	0.127679	0.157386	0.350205	int|id|string|email
+NODE	er_direction_lr	ORDER	ORDER	1	0	0.335507	0.127679	0.315803	0.350205	int|id|int|customer_id
+NODE	er_direction_lr	LINE_ITEM	LINE_ITEM	2	0	0.798424	0.127679	0.170569	0.350205	int|order_id|int|sku_id
+NODE	er_direction_lr	PRODUCT	PRODUCT	0	1	0.031006	0.660283	0.143682	0.212038	
+EDGE	er_direction_lr	CUSTOMER	ORDER	CUSTOMER	ORDER	places	0.188392	0.302782	0.335507	0.302782
+EDGE	er_direction_lr	ORDER	LINE_ITEM	ORDER	LINE_ITEM	contains	0.651309	0.302782	0.798424	0.243502
+EDGE	er_direction_lr	PRODUCT	LINE_ITEM	PRODUCT	LINE_ITEM	appears in	0.174688	0.766302	0.798424	0.362061
+CASE	er_aliased_tb	er	TB	247.625000	255.600006
+NODE	er_aliased_tb	CUSTOMER	Customer account	0	0	0.113074	0.109546	0.773852	0.300469	int|id|string|email
+NODE	er_aliased_tb	ORDER	ORDER	1	0	0.271328	0.660407	0.457345	0.230047	int|id
+EDGE	er_aliased_tb	CUSTOMER	ORDER	CUSTOMER	ORDER	places	0.500000	0.410016	0.500000	0.660407

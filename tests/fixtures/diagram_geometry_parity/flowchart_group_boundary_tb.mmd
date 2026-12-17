@@ -1,0 +1,10 @@
+flowchart TB
+    Start[Start] --> Left
+    subgraph Left[First stage]
+        A[Parse] --> B[Validate]
+    end
+    subgraph Right[Second stage]
+        C[Plan] --> D[Render]
+    end
+    Left --> Right
+    Right --> Finish[Finish]

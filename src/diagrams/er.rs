@@ -6,7 +6,9 @@
 
 use super::diagnostic::Admission;
 use super::{DiagramError, DiagramErrorKind};
-use super::{FlowDirection, FlowEdge, FlowNode, NodeShape, SvgInt, SvgNum, escape_svg_text};
+use super::{
+    FlowDirection, FlowEdge, FlowNode, NodeShape, SvgInt, SvgNum, escape_svg_attr, escape_svg_text,
+};
 use std::collections::BTreeMap;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
@@ -680,20 +682,98 @@ fn draw(diagram: Diagram<'_>) -> Option<String> {
         FlowDirection::LeftToRight => (1.0, 0.0),
         FlowDirection::RightToLeft => (-1.0, 0.0),
     };
-    for (relationship, route) in diagram.relationships.iter().zip(routes) {
+    let horizontal = axis.0 != 0.0;
+    let mut from_offsets = vec![0.0_f32; diagram.relationships.len()];
+    let mut to_offsets = vec![0.0_f32; diagram.relationships.len()];
+    let mut face_groups: BTreeMap<(&str, bool), Vec<(usize, f32)>> = BTreeMap::new();
+    for (index, (relationship, route)) in diagram.relationships.iter().zip(&routes).enumerate() {
+        let from = nodes.get(&relationship.edge.from)?;
+        let to = nodes.get(&relationship.edge.to)?;
+        let (peer_for_from, peer_for_to) = if let Some(route) = route {
+            let rail_cross = if horizontal {
+                route.points[2].1
+            } else {
+                route.points[2].0
+            };
+            (rail_cross, rail_cross)
+        } else if horizontal {
+            (to.y + to.height / 2.0, from.y + from.height / 2.0)
+        } else {
+            (to.x + to.width / 2.0, from.x + from.width / 2.0)
+        };
+        face_groups
+            .entry((relationship.edge.from.as_str(), true))
+            .or_default()
+            .push((index, peer_for_from));
+        face_groups
+            .entry((relationship.edge.to.as_str(), false))
+            .or_default()
+            .push((index, peer_for_to));
+    }
+    for ((entity_id, outgoing), mut group) in face_groups {
+        if group.len() < 2 {
+            continue;
+        }
+        group.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let measured = boxes.get(entity_id)?;
+        let face = if horizontal {
+            measured.height
+        } else {
+            measured.width
+        };
+        let count = group.len();
+        let step = ((face - 16.0).max(0.0) / (count - 1) as f32).min(24.0);
+        let start = -step * (count - 1) as f32 / 2.0;
+        for (slot, (edge_index, _)) in group.into_iter().enumerate() {
+            let offset = start + slot as f32 * step;
+            if outgoing {
+                from_offsets[edge_index] = offset;
+            } else {
+                to_offsets[edge_index] = offset;
+            }
+        }
+    }
+    for (index, (relationship, route)) in diagram.relationships.iter().zip(routes).enumerate() {
         let edge = &relationship.edge;
         let from = nodes.get(&edge.from)?;
         let to = nodes.get(&edge.to)?;
-        let (x1, y1, x2, y2) = super::get_edge_endpoints(from, to, diagram.dir);
+        let (mut x1, mut y1, mut x2, mut y2) = super::get_edge_endpoints(from, to, diagram.dir);
+        let (dfx, dfy) = if horizontal {
+            (0.0, from_offsets[index])
+        } else {
+            (from_offsets[index], 0.0)
+        };
+        let (dtx, dty) = if horizontal {
+            (0.0, to_offsets[index])
+        } else {
+            (to_offsets[index], 0.0)
+        };
+        x1 += dfx;
+        y1 += dfy;
+        x2 += dtx;
+        y2 += dty;
         let dash = if edge.dashed {
             " stroke-dasharray=\"4,4\""
         } else {
             ""
         };
+        let edge_meta = format!(
+            " data-edge-from=\"{}\" data-edge-to=\"{}\"",
+            escape_svg_attr(&edge.from),
+            escape_svg_attr(&edge.to)
+        );
         let (label_x, label_y, label_width) = if let Some(route) = route {
-            let [a, b, c, d, e, f] = route.points;
+            let [mut a, mut b, c, d, mut e, mut f] = route.points;
+            a.0 += dfx;
+            a.1 += dfy;
+            b.0 += dfx;
+            b.1 += dfy;
+            e.0 += dtx;
+            e.1 += dty;
+            f.0 += dtx;
+            f.1 += dty;
             svg.push_str(&format!(
-                "<path d=\"M {} {} L {} {} L {} {} L {} {} L {} {} L {} {}\" class=\"fmd-er-edge\"{dash} />\n",
+                "<path d=\"M {} {} L {} {} L {} {} L {} {} L {} {} L {} {}\" class=\"fmd-er-edge\"{edge_meta}{dash} />\n",
                 SvgNum(a.0), SvgNum(a.1), SvgNum(b.0), SvgNum(b.1),
                 SvgNum(c.0), SvgNum(c.1), SvgNum(d.0), SvgNum(d.1),
                 SvgNum(e.0), SvgNum(e.1), SvgNum(f.0), SvgNum(f.1)
@@ -706,7 +786,7 @@ fn draw(diagram: Diagram<'_>) -> Option<String> {
                 ((x1 + x2) / 2.0, y1, (x1 + x2) / 2.0, y2)
             };
             svg.push_str(&format!(
-                "<path d=\"M {} {} C {} {}, {} {}, {} {}\" class=\"fmd-er-edge\"{dash} />\n",
+                "<path d=\"M {} {} C {} {}, {} {}, {} {}\" class=\"fmd-er-edge\"{edge_meta}{dash} />\n",
                 SvgNum(x1),
                 SvgNum(y1),
                 SvgNum(cx1),
@@ -746,7 +826,7 @@ fn draw(diagram: Diagram<'_>) -> Option<String> {
         }
     }
     for id in &diagram.order {
-        draw_entity(&mut svg, nodes.get(id)?, boxes.get(id)?);
+        draw_entity(&mut svg, id, nodes.get(id)?, boxes.get(id)?);
     }
     svg.push_str("</svg>\n");
     Some(svg)
@@ -798,7 +878,7 @@ fn endpoint(svg: &mut String, origin: (f32, f32), axis: (f32, f32), card: Cardin
     }
 }
 
-fn draw_entity(svg: &mut String, node: &FlowNode, measured: &EntityBox) {
+fn draw_entity(svg: &mut String, id: &str, node: &FlowNode, measured: &EntityBox) {
     let (x, y) = (node.x + PORT_SPACE, node.y + PORT_SPACE);
     rect(
         svg,
@@ -867,14 +947,14 @@ fn draw_entity(svg: &mut String, node: &FlowNode, measured: &EntityBox) {
         }
         cell_x += width;
     }
-    rect(
-        svg,
-        x,
-        y,
-        measured.width,
-        measured.height,
-        "fmd-er-entity-border",
-    );
+    svg.push_str(&format!(
+        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" class=\"fmd-er-entity-border\" data-node-id=\"{}\" />\n",
+        SvgNum(x),
+        SvgNum(y),
+        SvgNum(measured.width),
+        SvgNum(measured.height),
+        escape_svg_attr(id)
+    ));
 }
 
 fn rect(svg: &mut String, x: f32, y: f32, width: f32, height: f32, class: &str) {

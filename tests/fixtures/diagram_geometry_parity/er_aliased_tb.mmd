@@ -1,0 +1,10 @@
+erDiagram
+    direction TB
+    CUSTOMER["Customer account"] {
+        int id PK
+        string email UK
+    }
+    ORDER {
+        int id PK
+    }
+    CUSTOMER ||--o{ ORDER : places

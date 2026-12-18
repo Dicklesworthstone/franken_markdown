@@ -32,6 +32,88 @@ pub struct CffOutline {
     pub lsb: i16,
 }
 
+impl CffOutline {
+    /// Exact signed area of each closed contour in design units squared via
+    /// Green's theorem over straight and cubic Bézier commands (including any
+    /// implicit closing segment back to the contour's `Move` point).
+    ///
+    /// Coordinates are shifted relative to each contour's `Move` origin to
+    /// preserve precision. In y-up design units, clockwise contours have
+    /// negative signed area and counter-clockwise contours have positive area.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SubsetError`] with [`SubsetErrorKind::Malformed`](crate::SubsetErrorKind::Malformed)
+    /// if a drawing command precedes `Move` or contains non-finite/out-of-range
+    /// coordinates.
+    pub fn contour_signed_areas(&self) -> Result<Vec<f64>, SubsetError> {
+        let valid_point =
+            |p: Point| p.x.is_finite() && p.y.is_finite() && p.x.abs() <= 1e9 && p.y.abs() <= 1e9;
+        let sub = |p: Point, origin: Point| Point {
+            x: p.x - origin.x,
+            y: p.y - origin.y,
+        };
+        let cross = |a: Point, b: Point| a.x * b.y - a.y * b.x;
+
+        let mut areas = Vec::new();
+        // (origin, current_shifted, area, has_segments)
+        let mut open: Option<(Point, Point, f64, bool)> = None;
+        let finish = |open: &mut Option<(Point, Point, f64, bool)>, areas: &mut Vec<f64>| {
+            if let Some((_, _, area, true)) = open.take() {
+                // Closing edge from `current_shifted` back to origin `(0, 0)`
+                // has zero cross product, so `area` is already exact.
+                areas.push(area);
+            }
+        };
+
+        for command in &self.commands {
+            match command {
+                &Command::Move(p) => {
+                    if !valid_point(p) {
+                        return Err(malformed(0));
+                    }
+                    finish(&mut open, &mut areas);
+                    open = Some((p, Point { x: 0.0, y: 0.0 }, 0.0, false));
+                }
+                &Command::Line(to) => {
+                    if !valid_point(to) {
+                        return Err(malformed(0));
+                    }
+                    let (origin, cur, area, has_seg) = open.as_mut().ok_or(malformed(0))?;
+                    let next = sub(to, *origin);
+                    *area += cross(*cur, next) * 0.5;
+                    *cur = next;
+                    *has_seg = true;
+                }
+                &Command::Curve(c1, c2, to) => {
+                    if !valid_point(c1) || !valid_point(c2) || !valid_point(to) {
+                        return Err(malformed(0));
+                    }
+                    let (origin, cur, area, has_seg) = open.as_mut().ok_or(malformed(0))?;
+                    let p0 = *cur;
+                    let p1 = sub(c1, *origin);
+                    let p2 = sub(c2, *origin);
+                    let p3 = sub(to, *origin);
+                    *area += (6.0 * cross(p0, p1)
+                        + 3.0 * cross(p0, p2)
+                        + cross(p0, p3)
+                        + 3.0 * cross(p1, p2)
+                        + 3.0 * cross(p1, p3)
+                        + 6.0 * cross(p2, p3))
+                        / 20.0;
+                    *cur = p3;
+                    *has_seg = true;
+                }
+                Command::Close => {
+                    finish(&mut open, &mut areas);
+                }
+            }
+        }
+        finish(&mut open, &mut areas);
+        Ok(areas)
+    }
+}
+
 fn include_point(bounds: &mut Option<[f64; 4]>, p: Point) {
     *bounds = Some(match *bounds {
         None => [p.x, p.y, p.x, p.y],

@@ -94,6 +94,44 @@ pub struct Contour {
     pub segments: Vec<Segment>,
 }
 
+impl Contour {
+    /// Exact signed area in design units squared via Green's theorem over
+    /// straight and quadratic Bézier segments.
+    ///
+    /// In y-up font coordinates, clockwise outer TrueType contours have
+    /// negative signed area and counter-clockwise inner counters have positive
+    /// signed area.
+    #[must_use]
+    pub fn signed_area(&self) -> f64 {
+        let origin = self.start;
+        let sub = |p: Point| Point {
+            x: p.x - origin.x,
+            y: p.y - origin.y,
+        };
+        let cross = |a: Point, b: Point| a.x * b.y - a.y * b.x;
+        let mut area = 0.0;
+        let mut from = sub(origin);
+        for &segment in &self.segments {
+            match segment {
+                Segment::Line { to } => {
+                    let p1 = sub(to);
+                    area += cross(from, p1) * 0.5;
+                    from = p1;
+                }
+                Segment::Quad { ctrl, to } => {
+                    let c = sub(ctrl);
+                    let p1 = sub(to);
+                    area += (cross(from, p1) + 2.0 * (cross(from, c) + cross(c, p1))) / 6.0;
+                    from = p1;
+                }
+            }
+        }
+        // Close explicitly if caller constructed an open Contour manually.
+        area += cross(from, Point { x: 0.0, y: 0.0 }) * 0.5;
+        area
+    }
+}
+
 /// A decoded glyph: quadratic contours plus phantom-point-correct metrics.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlyphOutline {

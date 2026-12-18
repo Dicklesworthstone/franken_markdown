@@ -94,6 +94,13 @@ fi
 if ! printf '%s\n' "$batch_crates" | grep -Fxq asupersync; then
   fail "the --features batch graph must include asupersync (feature wiring broken)"
 fi
+asupersync_lines="$(cargo tree --features batch --prefix none --edges normal 2>/dev/null \
+  | grep -E '^asupersync v' | sed 's/ (\*)$//' | sort -u)"
+asupersync_count="$(printf '%s\n' "$asupersync_lines" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
+if [ "$asupersync_count" -ne 1 ]; then
+  printf '%s\n' "$asupersync_lines" >&2
+  fail "expected exactly 1 unified asupersync package line under --features batch, found $asupersync_count"
+fi
 
 echo "fmd policy check: no native build script"
 for crate_dir in . fmd-font fmd-math; do

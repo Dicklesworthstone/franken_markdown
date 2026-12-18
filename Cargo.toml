@@ -139,10 +139,11 @@ wasm-bindgen = { version = "=0.2.130", optional = true }
 # Native-only, opt-in via the `batch` feature. Justification: the project's own
 # orchestration framework (the Franken suite), used solely for the native batch
 # renderer's structured concurrency / cancellation / budget semantics; it never
-# enters the render core or any wasm/no-default build. Use the published crate,
-# not a moving git checkout, so default installs and release builds do not fetch
-# unrelated repository fixtures before compiling `fmd`.
-asupersync = { version = "0.6.2", optional = true }
+# enters the render core or any wasm/no-default build. Use the published crate
+# on the UCR-19 unified `asupersync` 0.7.0 package line with `default-features = false`
+# (keeping `nightly-outcome-try` and proc-macros off by default; downstream suite
+# consumers unify any extra features onto the same package identity).
+asupersync = { version = "0.7.0", default-features = false, optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

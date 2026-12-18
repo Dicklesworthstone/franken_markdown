@@ -215,8 +215,11 @@ that bounds concurrency deterministically:
   it and the remaining shard files are marked `skipped`. The CLI reaches this path
   via `--timeout <secs>`: a plain OS-thread watchdog (no `unsafe`, so no POSIX
   signal handler) flips the same flag once the deadline passes, and the receipt is
-  marked `cancelled`. A host embedding `render_batch` can also cancel through its
-  own `Cx`.
+  marked `cancelled`. A host embedding `render_batch` on its own `asupersync`
+  (`0.7.0`, UCR-19 unified package line, `default-features = false`) runtime can
+  also cancel mid-batch through its own `&Cx`, which is cloned into each worker
+  shard and checked at every per-file checkpoint without constructing a parallel
+  executor.
 - Receipts are reassembled in input order from `(index, FileEntry)` pairs, so the
   output is independent of completion/scheduling order.
 

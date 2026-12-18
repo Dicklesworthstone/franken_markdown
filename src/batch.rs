@@ -1648,6 +1648,14 @@ async fn render_batch_with_protected_inputs(
         });
     }
 
+    // Acquire the caller's ambient runtime handle BEFORE allocating preflight
+    // state or spawning the timeout watchdog so off-runtime calls fail
+    // immediately with `BatchError::NoContext` and leak no background threads.
+    let handle = match Runtime::current_handle() {
+        Some(h) => h,
+        None => return Outcome::Err(BatchError::NoContext),
+    };
+
     let workers = budget.workers.max(1);
     let collisions = Arc::new(detect_output_collisions(
         &plan.inputs,
@@ -1693,18 +1701,16 @@ async fn render_batch_with_protected_inputs(
     ));
     let inputs = Arc::new(plan.inputs);
 
-    // Spawn through the runtime handle (the documented `block_on` spawn path);
-    // on a multi-thread runtime each worker task lands on its own worker thread,
-    // so the blocking synchronous renders run in parallel.
-    let handle = match Runtime::current_handle() {
-        Some(h) => h,
-        None => return Outcome::Err(BatchError::NoContext),
-    };
-
+    // Spawn onto the caller's runtime handle (never constructing a parallel
+    // executor). Clone the caller-owned `Cx` into every worker shard so
+    // mid-batch cancellation on the caller's `Cx` propagates immediately to
+    // per-file checkpoints even though `handle.spawn` assigns each shard its
+    // own task-local `Cx`.
     let mut tasks = Vec::with_capacity(workers);
     for w in 0..workers {
         let inputs = Arc::clone(&inputs);
         let cancelled = Arc::clone(&cancelled);
+        let caller_cx = cx.clone();
         let collisions = Arc::clone(&collisions);
         let overwrite_errors = Arc::clone(&overwrite_errors);
         let options = BatchRenderOptions {
@@ -1727,6 +1733,7 @@ async fn render_batch_with_protected_inputs(
                 let mut warnings = Vec::new();
                 let cancel_now = stop
                     || cancelled.load(Ordering::Relaxed)
+                    || caller_cx.checkpoint().is_err()
                     || Cx::current().is_some_and(|tcx| tcx.checkpoint().is_err());
                 let entry = if cancel_now {
                     stop = true;
